@@ -24,8 +24,8 @@
    2a. 作る前に見本を撮って見る。`--at 0.5` と `--at 1.0` は別の出力ディレクトリに分ける:
    `PYTHONPATH=<kit> python3 -B <kit>/example/conveyor/build.py > conveyor.html && python3 -B <kit>/shot.py conveyor.html conveyor-shots-mid/ --at 0.5 && python3 -B <kit>/shot.py conveyor.html conveyor-shots-end/ --at 1.0`
    この密度に合わせる: 舞台（背景）は全ステップで固定し、各ステップの秒数の大半で何かが動き続ける（最初の1〜2秒で止めない）。
-3. `PYTHONPATH=<kit> python3 -B build.py > story.html`
-4. `python3 -B <kit>/check.py story.html` が error 0 になるまで直す（助言用 linter で、rvw の validator ではない。warning は読んで判断する）。
+3. コピーした雛形ディレクトリへ移動してから生成する: `cd "$HOME/mystory" && PYTHONPATH=<kit> python3 -B build.py > story.html`
+4. `python3 -B <kit>/check.py story.html` が error 0 になるまで直す（助言用 linter で、rvw の validator ではない。warning は読んで判断する）。絵の中の文字数は数えない。文字の密度は、このガイドと `example/conveyor` に合わせる。
 5. **自己確認（必須・最大3周）**: 各ステップの最終静止を撮る。`google-chrome --headless --screenshot` は環境によって終わらないので使わない。
 
    ```

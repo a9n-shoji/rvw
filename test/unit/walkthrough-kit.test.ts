@@ -1,7 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { MAX_WALKTHROUGH_BODY_BYTES } from "../../src/shared/constants.js";
 import { transformWalkthroughCss } from "../../src/shared/walkthrough-css.js";
@@ -166,51 +175,32 @@ describeKit("animated walkthrough kit", () => {
     expect(checked.stdout).toContain("OK");
   });
 
-  it("warns, and still exits 0, when one step shows more than 120 in-picture characters", () => {
-    const words = "word ".repeat(40);
+  it("rejects a small font in a later inline SVG", () => {
     const checked = checkHtml(
-      "step-chars",
-      `<input class="pick" type="radio" name="step" id="s1" checked>` +
-        `<style>#s1:checked ~ .stage .label { animation: k1label 1s both; }</style>` +
-        `<svg><text class="label" font-size="14">${words}</text></svg>\n`,
+      "second-svg",
+      '<svg><text font-size="16">ok</text></svg><svg><text font-size="8">tiny</text></svg>\n',
     );
-    expect(checked.status).toBe(0);
-    expect(checked.stdout).toContain("WARN");
-    expect(checked.stdout).toContain("above 120 chars");
-    expect(checked.stdout).toContain("OK");
+    expect(checked.status).not.toBe(0);
+    expect(checked.stdout).toContain("below 14px");
+    expect(checked.stdout).toContain("tiny");
   });
 
-  it("counts a static step separately from an animated step", () => {
+  it("rejects a filter in a later inline SVG", () => {
     const checked = checkHtml(
-      "static-step",
-      [
-        '<input class="pick" type="radio" name="step" id="s1" checked>',
-        '<input class="pick" type="radio" name="step" id="s2">',
-        "<style>#s1:checked ~ .stage .move { animation: k1move 1s both; }</style>",
-        '<svg><text class="move" font-size="14">MOVE</text><text class="still" font-size="14">STATIC</text>',
-        '<g class="sub sub2"><text font-size="14">CAP</text></g></svg>',
-      ].join(""),
+      "second-svg-filter",
+      '<svg><rect fill="#111"/></svg><svg><filter id="f"/><rect filter="url(#f)"/></svg>\n',
     );
-    expect(checked.status).toBe(0);
-    expect(checked.stdout).toContain("chars/step {1: 10, 2: 9}");
+    expect(checked.status).not.toBe(0);
+    expect(checked.stdout).toContain("gradient / shadow / filter");
   });
 
-  it("does not merge the same class when each step's selector names a different context", () => {
+  it("counts hues in a later inline SVG", () => {
     const checked = checkHtml(
-      "class-reuse",
-      [
-        '<input class="pick" type="radio" name="step" id="s1" checked>',
-        '<input class="pick" type="radio" name="step" id="s2">',
-        "<style>",
-        "#s1:checked ~ .stage .only1.item { animation: k1item 1s both; }",
-        "#s2:checked ~ .stage .only2.item { animation: k2item 1s both; }",
-        "</style>",
-        '<svg><text class="only1 item" font-size="14">AAAA</text>',
-        '<text class="only2 item" font-size="14">BB</text></svg>',
-      ].join(""),
+      "second-svg-hues",
+      '<svg><rect fill="#111"/></svg><svg><rect fill="rgb(255,0,0)"/><rect fill="rgb(0,255,0)"/><rect fill="rgb(0,0,255)"/></svg>\n',
     );
-    expect(checked.status).toBe(0);
-    expect(checked.stdout).toContain("chars/step {1: 4, 2: 2}");
+    expect(checked.status).not.toBe(0);
+    expect(checked.stdout).toContain("3 accent hues");
   });
 });
 
@@ -322,4 +312,183 @@ describeShot("shot.py", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("exits non-zero when a step radio id is not sN", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "rvw-shot-broken-"));
+    try {
+      const htmlPath = path.join(directory, "broken.html");
+      writeFileSync(
+        htmlPath,
+        [
+          "<!doctype html><html><body>",
+          '<input class="pick" type="radio" name="step" id="s1" checked>',
+          '<input class="pick" type="radio" name="step" id="broken">',
+          "</body></html>",
+        ].join(""),
+      );
+      const result = runPython(
+        [shotScript, htmlPath, path.join(directory, "out"), "--chrome", chrome!],
+        30_000,
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("step radio ids");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("exits non-zero and leaves no step PNGs when s2 is missing", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "rvw-shot-gap-"));
+    try {
+      const htmlPath = path.join(directory, "gap.html");
+      writeFileSync(
+        htmlPath,
+        [
+          "<!doctype html><html><body>",
+          '<input class="pick" type="radio" name="step" id="s1" checked>',
+          '<input class="pick" type="radio" name="step" id="s3">',
+          "</body></html>",
+        ].join(""),
+      );
+      const shots = path.join(directory, "out");
+      const result = runPython([shotScript, htmlPath, shots, "--chrome", chrome!], 30_000);
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("missing");
+      expect(result.stderr).toContain("s2");
+      const names = existsSync(shots) ? readdirSync(shots) : [];
+      expect(names.filter((name) => /^step\d+\.png$/u.test(name))).toEqual([]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("shows conveyor captions at --at 1.0 and replaces stale step PNGs", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "rvw-shot-caption-"));
+    try {
+      const built = runPython([path.join(kitDir, "example", "conveyor", "build.py")], 30_000);
+      if (built.status !== 0) throw new Error(built.stdout + built.stderr);
+      const htmlPath = path.join(directory, "conveyor.html");
+      writeFileSync(htmlPath, built.stdout);
+      const shots = path.join(directory, "shots");
+      mkdirSync(shots);
+      writeFileSync(path.join(shots, "step9.png"), "stale");
+      const result = runPython(
+        [shotScript, htmlPath, shots, "--chrome", chrome!, "--at", "1.0"],
+        120_000,
+      );
+      if (result.status !== 0) throw new Error(result.stdout + result.stderr);
+      expect(existsSync(path.join(shots, "step9.png"))).toBe(false);
+      for (const step of [1, 2, 3, 4, 5]) {
+        const png = path.join(shots, `step${step}.png`);
+        const amber = amberPixelsInInkBand(png);
+        expect(amber, `step ${step} caption pixels`).toBeGreaterThan(20);
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
+
+function paeth(left: number, up: number, upLeft: number): number {
+  const estimate = left + up - upLeft;
+  const leftDistance = Math.abs(estimate - left);
+  const upDistance = Math.abs(estimate - up);
+  const diagonal = Math.abs(estimate - upLeft);
+  if (leftDistance <= upDistance && leftDistance <= diagonal) return left;
+  if (upDistance <= diagonal) return up;
+  return upLeft;
+}
+
+function decodePng(file: string): { width: number; height: number; rgb: Buffer } {
+  const buf = readFileSync(file);
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  let interlace = 0;
+  const idat: Buffer[] = [];
+  while (offset + 8 <= buf.length) {
+    const length = buf.readUInt32BE(offset);
+    const type = buf.toString("ascii", offset + 4, offset + 8);
+    const data = buf.subarray(offset + 8, offset + 8 + length);
+    if (type === "IHDR") {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8] ?? 0;
+      colorType = data[9] ?? 0;
+      interlace = data[12] ?? 0;
+    } else if (type === "IDAT") {
+      idat.push(Buffer.from(data));
+    } else if (type === "IEND") {
+      break;
+    }
+    offset += 12 + length;
+  }
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6) || interlace !== 0) {
+    throw new Error(
+      `unsupported PNG bitDepth=${bitDepth} colorType=${colorType} interlace=${interlace}`,
+    );
+  }
+  const channels = colorType === 6 ? 4 : 3;
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const rgb = Buffer.alloc(width * height * 3);
+  let source = 0;
+  let destination = 0;
+  let previous = Buffer.alloc(stride);
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[source] ?? 0;
+    source += 1;
+    const row = Buffer.from(raw.subarray(source, source + stride));
+    source += stride;
+    for (let index = 0; index < stride; index += 1) {
+      const left = index >= channels ? (row[index - channels] ?? 0) : 0;
+      const up = previous[index] ?? 0;
+      const upLeft = index >= channels ? (previous[index - channels] ?? 0) : 0;
+      const value = row[index] ?? 0;
+      if (filter === 1) row[index] = (value + left) & 255;
+      else if (filter === 2) row[index] = (value + up) & 255;
+      else if (filter === 3) row[index] = (value + Math.floor((left + up) / 2)) & 255;
+      else if (filter === 4) row[index] = (value + paeth(left, up, upLeft)) & 255;
+      else if (filter !== 0) throw new Error(`unsupported PNG filter ${filter}`);
+    }
+    previous = row;
+    for (let x = 0; x < width; x += 1) {
+      const index = x * channels;
+      rgb[destination] = row[index] ?? 0;
+      rgb[destination + 1] = row[index + 1] ?? 0;
+      rgb[destination + 2] = row[index + 2] ?? 0;
+      destination += 3;
+    }
+  }
+  return { width, height, rgb };
+}
+
+function amberPixelsInInkBand(file: string): number {
+  const { width, height, rgb } = decodePng(file);
+  const inkRows: number[] = [];
+  for (let y = 0; y < height; y += 1) {
+    let ink = 0;
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 3;
+      const red = rgb[index] ?? 0;
+      const green = rgb[index + 1] ?? 0;
+      const blue = rgb[index + 2] ?? 0;
+      if (Math.abs(red - 27) < 28 && Math.abs(green - 36) < 28 && Math.abs(blue - 48) < 28)
+        ink += 1;
+    }
+    if (ink / width > 0.35) inkRows.push(y);
+  }
+  let amber = 0;
+  for (const y of inkRows) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 3;
+      const red = rgb[index] ?? 0;
+      const green = rgb[index + 1] ?? 0;
+      const blue = rgb[index + 2] ?? 0;
+      if (red > 140 && red > blue + 70 && green > 40 && green < 220 && blue < 110) amber += 1;
+    }
+  }
+  return amber;
+}

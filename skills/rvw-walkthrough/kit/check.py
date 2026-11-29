@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
 絵の密度を機械で数える助言用 linter。rvw の validator ではない。
-  usage: python3 -B check.py story.html [--min-font 14] [--max-hues 2] [--max-tracks 6] [--max-step-chars 120]
+  usage: python3 -B check.py story.html [--min-font 14] [--max-hues 2] [--max-tracks 6]
 errors (exit 1): 絵の中の最小フォント未満 / 色相が max-hues 超 / グラデーション・影・filter / カメラ（.cam）が動く
-warnings       : 1ステップに見える絵の中の文字数が --max-step-chars 超 / 帰属できない文字（unmeasured） / 1ステップのアニメ対象(キーフレーム名)が max-tracks 超 / 読めない font-size
+warnings       : 1ステップのアニメ対象(キーフレーム名)が max-tracks 超 / 読めない font-size
  info           : 図形数・文字数・色数（比較用）
+1ステップあたりの文字数は数えない。セレクタでは帰属が確実でないので、文字の密度はガイドと example に任せる。
+font-size・色・効果は、文書中のすべての inline SVG を見る。
 色相は「彩度のある色（max-min >= 48）」を色相角で束ねた数。束の幅は 30° まで（隣同士を連鎖させて1色にしない）。
 インク/紙/グレーなど無彩色は数えない。解釈できない font-size は warning で、例外にはしない。
 """
@@ -211,144 +213,33 @@ def picture_has_effects(pic):
         return True
     return False
 
-def split_animations(value):
-    parts, buf, depth = [], [], 0
-    for ch in value:
-        if ch == '(': depth += 1
-        elif ch == ')' and depth: depth -= 1
-        if ch == ',' and depth == 0:
-            parts.append(''.join(buf).strip()); buf = []
-        else:
-            buf.append(ch)
-    tail = ''.join(buf).strip()
-    if tail: parts.append(tail)
-    return [part for part in parts if part]
-
-def step_radios(src):
-    steps = []
-    for m in re.finditer(r'<input\b([^>]*)>', src, re.I):
-        attrs = m.group(1)
-        if (attr_value(attrs, 'type') or '').lower() != 'radio':
-            continue
-        classes = set((attr_value(attrs, 'class') or '').split())
-        if 'pa' in classes or 'pick' not in classes:
-            continue
-        if (attr_value(attrs, 'name') or '') != 'step':
-            continue
-        ident = attr_value(attrs, 'id') or ''
-        number = re.fullmatch(r's(\d+)', ident)
-        if number: steps.append(int(number.group(1)))
-    return sorted(set(steps))
-
-def style_animates(style):
-    return bool(re.search(r'(?:^|;)\s*animation(?:-name)?\s*:', style or '', re.I))
-
-def step_chars(src):
-    """Count in-picture <text> characters per step radio.
-
-    A rule counts only for the single #sN it names, and only for elements that carry every class/id in that
-    selector. The same class in another step is a different rule. Inline style animations and declarations
-    with more than one animation are reported as unmeasured instead of being guessed.
-    """
-    from html.parser import HTMLParser
-    steps = step_radios(src)
-    css = ' '.join(re.findall(r'<style>(.*?)</style>', src, re.S))
-    css = re.sub(r'@keyframes\s+[\w-]+\s*\{(?:[^{}]|\{[^{}]*\})*\}', ' ', css)
-    rules, unmeasured = {}, False
-    for sel, body in re.findall(r'([^{}@][^{}]*)\{([^{}]*)\}', css):
-        declared = re.search(r'(?:^|[;{\s])animation\s*:\s*([^;}]+)', body, re.I)
-        if not declared:
-            declared = re.search(r'(?:^|[;{\s])animation-name\s*:\s*([^;}]+)', body, re.I)
-        if not declared:
-            continue
-        parts = split_animations(declared.group(1))
-        names = []
-        for part in parts:
-            found = re.search(r'\bk(\d+)(?!\d)', part)
-            if found: names.append(int(found.group(1)))
-        radios = [int(n) for n in re.findall(r'#s(\d+)\b', sel)]
-        tokens = set(re.findall(r'[.#][\w-]+', re.sub(r'#s\d+\b', ' ', sel))) - {'.stage'}
-        if len(parts) != 1 or len(set(names)) != 1 or len(radios) != 1 or names[0] != radios[0] or not tokens:
-            unmeasured = True
-            continue
-        rules.setdefault(radios[0], []).append(tokens)
-    class P(HTMLParser):
-        def __init__(self):
-            super().__init__(); self.stack = []; self.texts = []
-        def handle_starttag(self, tag, attrs):
-            d = dict(attrs)
-            toks = {'.' + c for c in (d.get('class') or '').split()} | ({'#' + d['id']} if d.get('id') else set())
-            self.stack.append((tag, toks, d.get('style') or ''))
-            if tag == 'text':
-                toks_all, styles = set(), []
-                for _, tok, style in self.stack:
-                    toks_all |= tok
-                    if style: styles.append(style)
-                self.texts.append((toks_all, '', any(style_animates(style) for style in styles)))
-            elif self.texts and any(item[0] == 'text' for item in self.stack) and style_animates(d.get('style') or ''):
-                toks, text, _flagged = self.texts[-1]
-                self.texts[-1] = (toks, text, True)
-        def handle_endtag(self, tag):
-            if self.stack and self.stack[-1][0] == tag: self.stack.pop()
-        def handle_data(self, data):
-            if self.texts and any(item[0] == 'text' for item in self.stack):
-                toks, text, flagged = self.texts[-1]
-                self.texts[-1] = (toks, text + data, flagged)
-    texts = []
-    for svg in re.findall(r'<svg\b.*?</svg>', src, re.S):
-        parser = P(); parser.feed(svg); texts.extend(parser.texts)
-    if not steps:
-        return {}, True
-    out = {n: 0 for n in steps}
-    for toks, text, inline_anim in texts:
-        count = len(re.sub(r'\s', '', text))
-        if inline_anim:
-            unmeasured = True
-            continue
-        caption = [int(m) for token in toks for m in re.findall(r'^\.sub(\d+)$', token)]
-        if caption:
-            if caption[0] in out: out[caption[0]] += count
-            continue
-        matched = False
-        for step, token_sets in rules.items():
-            if step in out and any(needed <= toks for needed in token_sets):
-                out[step] += count
-                matched = True
-        if not matched:
-            for step in steps: out[step] += count
-    return out, unmeasured
-
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('html'); ap.add_argument('--min-font', type=float, default=14)
-    ap.add_argument('--max-hues', type=int, default=2); ap.add_argument('--max-step-chars', type=int, default=120); ap.add_argument('--max-tracks', type=int, default=6)
+    ap.add_argument('--max-hues', type=int, default=2); ap.add_argument('--max-tracks', type=int, default=6)
     a = ap.parse_args(); src = open(a.html, encoding='utf-8').read()
-    m = re.search(r'<svg\b.*?</svg>', src, re.S)
-    if not m: sys.exit('no <svg> found')
-    svg = m.group(0); err, warn = [], []
+    svgs = re.findall(r'<svg\b.*?</svg>', src, re.S)
+    if not svgs: sys.exit('no <svg> found')
+    err, warn = [], []
     css_svg = ' '.join(r for r in re.findall(r'[^{}]*svg[^{}]*\{[^{}]*\}', src) if 'svg' in r)   # story CSS rules that style the picture
-    pic = svg + ' ' + css_svg
+    pic = '\n'.join(svgs) + ' ' + css_svg
 
-    small, parsed_sizes = [], []
-    for t in re.finditer(r'<(text|tspan)\b([^>]*)>', svg, re.S):
-        label = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', svg[t.end():t.end() + 48])).strip()[:24]
-        got = declared_size(t.group(2))
-        if got is None:
-            continue
-        kind, value = got
-        if kind == 'bad':
-            warn.append(f'unparsable font-size "{value}" on {label or t.group(1)}')
-            continue
-        parsed_sizes.append(value)
-        if value < a.min_font:
-            small.append((value, label))
-    texts = re.findall(r'<text\b[^>]*>(.*?)</text>', svg, re.S)
+    small, parsed_sizes, texts = [], [], []
+    for svg in svgs:
+        for t in re.finditer(r'<(text|tspan)\b([^>]*)>', svg, re.S):
+            label = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', svg[t.end():t.end() + 48])).strip()[:24]
+            got = declared_size(t.group(2))
+            if got is None:
+                continue
+            kind, value = got
+            if kind == 'bad':
+                warn.append(f'unparsable font-size "{value}" on {label or t.group(1)}')
+                continue
+            parsed_sizes.append(value)
+            if value < a.min_font:
+                small.append((value, label))
+        texts.extend(re.findall(r'<text\b[^>]*>(.*?)</text>', svg, re.S))
     chars = sum(len(re.sub(r'\s', '', re.sub(r'<[^>]+>', '', t))) for t in texts)
     if small: err.append(f'in-picture text below {a.min_font:g}px: ' + ', '.join(f'{s:g}px "{t}"' for s, t in sorted(small)[:8]) + (f' …(+{len(small)-8})' if len(small) > 8 else ''))
-
-    per_step_chars, unmeasured = step_chars(src)
-    if unmeasured: warn.append('unmeasured in-picture text (inline style animation, multiple animations, or a selector check.py cannot attribute)')
-    over_chars = {n: c for n, c in per_step_chars.items() if c > a.max_step_chars}
-    if over_chars: warn.append(f'in-picture text per step above {a.max_step_chars} chars (move words to the panel; keep the picture to the point): ' + ', '.join(f'step {n}: {c}' for n, c in sorted(over_chars.items())))
 
     cols = colors_in(pic); groups = hue_clusters(cols)
     names = ' '.join(f'[{", ".join(c for _, c in g)}]' for g in groups)
@@ -367,9 +258,9 @@ def main():
     over = {s: len(v) for s, v in per.items() if len(v) > a.max_tracks}
     if over: warn.append(f'steps with more than {a.max_tracks} animated targets: ' + ', '.join(f'step {s}: {c}' for s, c in sorted(over.items())))
 
-    shapes = len(re.findall(r'<(?:rect|circle|ellipse|path|line|polygon|polyline|text)\b', svg))
+    shapes = sum(len(re.findall(r'<(?:rect|circle|ellipse|path|line|polygon|polyline|text)\b', svg)) for svg in svgs)
     print(f'{a.html}: {shapes} shapes, {len(texts)} text, {chars} chars, {len(set(cols))} colours, {len(groups)} accent hue(s) {names}, '
-          f'min font {min(parsed_sizes or [0]):g}px, chars/step {dict(sorted(per_step_chars.items()))}, tracks/step {dict(sorted((s, len(v)) for s, v in per.items()))}, {len(src.encode())} bytes')
+          f'min font {min(parsed_sizes or [0]):g}px, tracks/step {dict(sorted((s, len(v)) for s, v in per.items()))}, {len(src.encode())} bytes')
     for w in warn: print('WARN ', w)
     for e in err: print('ERROR', e)
     if not err: print('OK    density rules (check.py)')

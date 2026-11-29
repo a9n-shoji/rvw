@@ -241,7 +241,7 @@ appearance and reproducibility over consistency with the viewer chrome.
 - Choose visual hierarchy, metaphor, diagrams, or dense analytical layouts according to the explanation.
   For an ELI5 request, prioritize comprehension; do not apply one visual template to unrelated content.
 
-For animated walkthroughs, use [`kit/AUTHORING.md`](../kit/AUTHORING.md) and [`kit/template/`](../kit/template/).
+For animated walkthroughs, use [`kit/AUTHORING.md`](../kit/AUTHORING.md) and [`kit/template/`](../kit/template/). In-picture text density is carried by that guide and [`kit/example/conveyor/`](../kit/example/conveyor/); `kit/check.py` does not count characters per step.
 
 One possible compact comparison (not a required visual template):
 
