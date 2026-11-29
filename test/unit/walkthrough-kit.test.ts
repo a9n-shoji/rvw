@@ -15,11 +15,28 @@ const stories = [
   { name: "conveyor", build: path.join(kitDir, "example", "conveyor", "build.py") },
 ] as const;
 
+function python3Available(): boolean {
+  try {
+    execFileSync("python3", ["-c", "0"], { stdio: "ignore", timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const hasPython3 = python3Available();
+
 function runPython(args: string[]): { status: number; stdout: string; stderr: string } {
   try {
-    const stdout = execFileSync("python3", args, {
+    const stdout = execFileSync("python3", ["-B", ...args], {
       encoding: "utf8",
-      env: { ...process.env, PYTHONPATH: kitDir, PYTHONDONTWRITEBYTECODE: "1" },
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        PYTHONPATH: kitDir,
+        PYTHONIOENCODING: "utf-8",
+        PYTHONDONTWRITEBYTECODE: "1",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     return { status: 0, stdout, stderr: "" };
@@ -45,7 +62,24 @@ function stylesheet(html: string): string {
   return style;
 }
 
-describe("animated walkthrough kit", () => {
+function checkHtml(name: string, html: string): { status: number; stdout: string; stderr: string } {
+  const directory = mkdtempSync(path.join(tmpdir(), "rvw-walkthrough-kit-"));
+  try {
+    const htmlPath = path.join(directory, `${name}.html`);
+    writeFileSync(htmlPath, html);
+    return runPython([checkScript, htmlPath]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+if (!hasPython3) {
+  it.skip("python3 is not on PATH; the walkthrough kit checks need python3", () => {});
+}
+
+const describeKit = hasPython3 ? describe : describe.skip;
+
+describeKit("animated walkthrough kit", () => {
   it.each(stories)(
     "$name HTML passes check.py, the walkthrough validators, and the body size limit",
     ({ name, build }) => {
@@ -84,18 +118,48 @@ describe("animated walkthrough kit", () => {
   );
 
   it("rejects in-picture text smaller than 14px", () => {
-    const directory = mkdtempSync(path.join(tmpdir(), "rvw-walkthrough-kit-small-"));
-    try {
-      const htmlPath = path.join(directory, "small.html");
-      writeFileSync(
-        htmlPath,
-        '<svg viewBox="0 0 1040 585"><text font-size="13">tiny</text></svg>\n',
-      );
-      const checked = runPython([checkScript, htmlPath]);
-      expect(checked.status).not.toBe(0);
-      expect(checked.stdout).toContain("below 14px");
-    } finally {
-      rmSync(directory, { recursive: true, force: true });
-    }
+    const checked = checkHtml(
+      "small",
+      '<svg viewBox="0 0 1040 585"><text font-size="13">tiny</text></svg>\n',
+    );
+    expect(checked.status).not.toBe(0);
+    expect(checked.stdout).toContain("below 14px");
+  });
+
+  it("rejects a nested tspan whose font-size is 4px", () => {
+    const checked = checkHtml(
+      "tspan",
+      '<svg><text font-size="16"><tspan font-size="4px">tiny</tspan></text></svg>\n',
+    );
+    expect(checked.status).not.toBe(0);
+    expect(checked.stdout).toContain("below 14px");
+  });
+
+  it("rejects three rgb hues", () => {
+    const checked = checkHtml(
+      "hues",
+      '<svg><rect fill="rgb(255,0,0)"/><rect fill="rgb(0,255,0)"/><rect fill="rgb(0,0,255)"/></svg>\n',
+    );
+    expect(checked.status).not.toBe(0);
+    expect(checked.stdout).toContain("3 accent hues");
+  });
+
+  it("rejects a camera keyframe that only sets to", () => {
+    const checked = checkHtml(
+      "camera",
+      "<style>@keyframes k1cam { to { transform: translate(8px, 0px); } }</style><svg></svg>\n",
+    );
+    expect(checked.status).not.toBe(0);
+    expect(checked.stdout).toContain("camera moves");
+  });
+
+  it("allows clip-path:url(#id) fragment references", () => {
+    const checked = checkHtml(
+      "clip",
+      '<style>svg rect { clip-path: url(#clip); }</style><svg><rect clip-path="url(#c)" fill="#111"/></svg>\n',
+    );
+    if (checked.status !== 0) throw new Error(checked.stdout + checked.stderr);
+    expect(checked.status).toBe(0);
+    expect(checked.stdout).toContain("OK");
   });
 });

@@ -12,7 +12,7 @@ example/conveyor/ お手本（5ステップ、ベルトコンベアと検品ゲ�
 publish.sh        登録/更新（どのcwdからでも動く）
 ```
 
-始め方: `cp -r template mystory && cd mystory && python3 build.py > mystory.html && python3 ../check.py mystory.html`（雛形は `../kit.py` を相対で読む。`mystory` は **このディレクトリ直下**に置く）。
+始め方: 物語は **このスキルディレクトリの外**に置く（中に書くと `__pycache__` がインストール先と npm パッケージに混ざる）。`template/` を外へコピーし、`PYTHONPATH=<この kit ディレクトリ> python3 -B build.py > mystory.html` のあと `python3 -B <kit>/check.py mystory.html`。
 物語ファイル（build.py）の差し替え対象は **TOKENS / ART（SVG()とCSSの初期状態）/ TIMELINES / TEXT の4つ**。`kit.py` は触らない。足りない動きだけ物語側に関数を足す。ゼロから書かない。**お手本（example/conveyor）より要素が増えそうなら、増やす前に削る。**
 
 ## 0. 守る制約（rvw 0.17 のvalidatorで実測）
@@ -22,7 +22,7 @@ publish.sh        登録/更新（どのcwdからでも動く）
 - SVG属性 `stroke-dasharray / stroke-linecap / stroke-linejoin / stroke-dashoffset / letter-spacing` は**属性としては拒否**される（hast側の属性名と許可リストの大文字小文字が合っていないとみられる）。**CSSで書く**。`style=""` と class は使える。
 - 使える主なSVG要素: g, rect, circle, ellipse, path, line, polygon, polyline, text, tspan, defs, linearGradient, radialGradient, stop, clipPath, mask, marker, symbol, use。`filter` 要素・`pattern` は無し（CSSの `filter: drop-shadow()` は通る）。
 - CSS: `@keyframes @media @supports @layer @property @starting-style @font-face` 可。`url()` は `#fragment` のみ。
-- 本文 256KiB 以内（この例は約72KB）。`rvw-ref:` 参照は publish 時に実コードの行範囲を検証される（sourceOid のコミットに存在する行だけ）。
+- 登録される本文は 256KiB 以内（`MAX_WALKTHROUGH_BODY_BYTES`）。`--html` の取り込みは、fence を足す前の HTML ファイルがそれより 64 bytes 小さいこと（`MAX_WALKTHROUGH_BODY_BYTES - 64`）を要求する。雛形は約 16 KB、お手本 conveyor は約 47 KB。`rvw-ref:` 参照は publish 時に実コードの行範囲を検証される（sourceOid のコミットに存在する行だけ）。
 - 画像は使わず全部SVG/CSSで描くと、アセット管理（5MiB/ファイル、20MiB合計）が要らない。
 - 再生ボタン（もう一度）は作れない（スクリプト無し）。同じstepを再クリックしても再生し直さない。戻る→進むで再生する。
 - `vh` 単位は使わない（iframeが内容に合わせて伸びるため循環する）。`animation-timeline: scroll()/view()` も当てにしない。
@@ -42,9 +42,10 @@ publish.sh        登録/更新（どのcwdからでも動く）
 3. **比喩の対応表を先に書く**（コードの何が絵の何か）。例: リクエスト=箱、検査条件=ゲートのランプ、throw=赤いビンへの落下、保存=台帳の行。**1つの比喩に絞る**。比喩が崩れる所は、パネルの `.note` に「比喩の限界」として書く（ごまかさない）。**ゲートの検査と、検査の外の後段（保存後の振り分けなど）は、絵の上でも別の領域に分ける**（破線の枠＋ラベル）。
 4. **ビートに割る**（§1b）。各ビート=1ステップ=1 radio。
 5. `build.py` の TOKENS / ART / TIMELINES / TEXT を書く（§2〜§5）。
-6. `python3 build.py > x.html` → `./publish.sh x.html refs.json`（どのcwdからでも可。`RVW="node /path/to/rvw/dist/cli.mjs"` のようにCLIの呼び方は環境変数で指定。更新は第3引数に `rvw://walkthrough/<id>`。`pullRequest` キーは update 時に publish.sh が自動で外す: CLI は update でこのキーを拒否する）。
-7. **目で確認**（§7）。
-8. **`python3 check.py x.html` を通す**（§2b）。error が出たら絵を直す（基準をゆるめない）。
+6. `PYTHONPATH=<kit> python3 -B build.py > x.html`。
+7. **`python3 -B <kit>/check.py x.html` を通す**（§2b）。error が出たら絵を直す（基準をゆるめない）。check.py は助言用の linter であり、rvw が強制する validator ではない。
+8. 生成した HTML を `file://` で開き、ラジオ（`label.l<N>`）を押して目で確認する（§7。viewer の親側の挙動、コメントやアンカーはここでは確認できない）。
+9. `<kit>/publish.sh x.html refs.json`（物語ディレクトリで `./publish.sh` とはしない。どの cwd からでも、kit の `publish.sh` をパスで呼ぶ。`RVW="node /path/to/rvw/dist/cli.mjs"` のように CLI の呼び方は環境変数で指定。更新は第3引数に `rvw://walkthrough/<id>`。`pullRequest` キーは update 時に publish.sh が自動で外す: CLI は update でこのキーを拒否する）。
 
 ### 1b. ビート数
 
@@ -113,12 +114,12 @@ publish.sh        登録/更新（どのcwdからでも動く）
 - 手描きSVGはクリップアート水準。だから人物や質感は描かず、箱・ゲート・ランプのような幾何形だけにする。写真・実写は不可（画像アセットは可だが、本ガイドでは使っていない）。
 - 更新（本文差し替え）するとHTMLアンカーのコメントは Outdated になる（スレッドは残る）。
 - 同じ ステップを再クリックしても再生し直さない。確認するときは、別のステップへ行ってから戻る。
-- **通し再生（任意・CSSのみ）**: `kit.play_all()` を `timelines()` の前、`text = play_all_apply(TEXT, N)` を後に呼ぶと、「▶ 通し再生」（1→N を1本の時間軸で連続再生し、最後のステップの最終静止で止まる）、一時停止チェックボックス（再生中の全体を止める）、各パネルの「▶ ここから通し再生」が付く。字幕・ナビ・パネル・進捗バーも現在のステップに追従する。ステップのラベル（や前へ/次へ）を押すと通し再生を抜けて、従来どおりそのステップだけを表示する。条件: ステップは**連続再生される**ので、各ステップの T は末尾の静止を含めて決める／1ステップ内のトラックの T は揃える（揃っていないとビルド時にエラー）。制限: 通し再生中は再開始できない（▶ はグレーアウト。先にステップを押す）。代償: キーフレームを別名（`_a`）で複製するため HTML が増える（お手本 conveyor は全体で 47 KB）。使わなければ出力は変わらない。
+- **通し再生（任意・CSSのみ）**: `from kit import *` した物語では `play_all()` を `timelines()` の前、`text = play_all_apply(TEXT, N)` を後に呼ぶと、「▶ 通し再生」（1→N を1本の時間軸で連続再生し、最後のステップの最終静止で止まる）、一時停止チェックボックス（再生中の全体を止める）、各パネルの「▶ ここから通し再生」が付く。字幕・ナビ・パネル・進捗バーも現在のステップに追従する。ステップのラベル（や前へ/次へ）を押すと通し再生を抜けて、従来どおりそのステップだけを表示する。条件: ステップは**連続再生される**ので、各ステップの T は末尾の静止を含めて決める／1ステップ内のトラックの T は揃える（揃っていないとビルド時にエラー）。制限: 通し再生中は再開始できない（▶ はグレーアウト。先にステップを押す）。代償: キーフレームを別名（`_a`）で複製するため HTML が増える（お手本 conveyor は全体で 47 KB）。外すときは `play_all()` と `play_all_apply` を消した次の1行にする: `print(page(css(), TEXT.replace("__SVG__", SVG())))`。
 
 ## 7. 検証ループ（必須）
 
-1. publish が通ること（validatorが一番厳しい審査員）。
-2. ウォークスルーを rvw で開いて目で確認する。各ステップの長さを読んで、20/50/80/97% の時刻を見る。自己批評の観点: ①主役が一目で分かるか ②端で切れていないか ③重なり（ラベル/チップ/ゲートの柱） ④色の意味が守られているか ⑤静止区間で絵だけで話が分かるか ⑥字幕の長さ。
-3. コメントを確かめるなら、rvw 上で段落を選択してコメントし、別のステップへ行ってから戻る。その後 `rvw comment list <PR-URL> --json` に walkthrough kind で出ること。**コメントは DB に残る**ので、検証用のデータベースでだけ行う。
-4. publish なしで先に見たいだけなら、生成した HTML を `file://` で開き、ラジオ（`label.l<N>`）を押して確認してよい（viewer の親側の挙動、コメントやアンカーは確認できない）。
-5. **密度チェック**: `python3 check.py story.html`。error が0であること。画面で見て、重なり（ラベルとゲートの柱、チップと箱）、見切れ、ラベルの読みやすさを確かめる。
+1. **密度チェック**: `python3 -B <kit>/check.py story.html`。error が0であること。check.py は助言用の linter であり、rvw が強制する validator ではない。画面で見て、重なり（ラベルとゲートの柱、チップと箱）、見切れ、ラベルの読みやすさを確かめる。
+2. 生成した HTML を `file://` で開き、ラジオ（`label.l<N>`）を押して確認する（viewer の親側の挙動、コメントやアンカーはここでは確認できない）。
+3. publish が通ること（validatorが一番厳しい審査員）。
+4. ウォークスルーを rvw で開いて目で確認する。各ステップの長さを読んで、20/50/80/97% の時刻を見る。自己批評の観点: ①主役が一目で分かるか ②端で切れていないか ③重なり（ラベル/チップ/ゲートの柱） ④色の意味が守られているか ⑤静止区間で絵だけで話が分かるか ⑥字幕の長さ。
+5. コメントを確かめるなら、rvw 上で段落を選択してコメントし、別のステップへ行ってから戻る。その後 `rvw comment list <PR-URL> --json` に walkthrough kind で出ること。**コメントは DB に残る**ので、検証用のデータベースでだけ行う。

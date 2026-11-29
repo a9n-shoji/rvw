@@ -247,7 +247,7 @@ def all_css(C, n, accents=None):
   #pause:checked ~ .pbar .pz .a {{ display:none; }} #pause:checked ~ .pbar .pz .b {{ display:inline; }}
   .hereline {{ margin-top:.7rem; }} .here {{ display:inline-block; background:var(--sand); color:#475467; }}
   {ALL} ~ .pbar .pgo {{ opacity:.35; pointer-events:none; }} {ALL} ~ .panels .hereline {{ display:none; }}
-  #pause:checked ~ .stage *, #pause:checked ~ nav *, #pause:checked ~ .panels *, #pause:checked ~ .progress i {{ animation-play-state:paused !important; }}
+  #pause:checked ~ {ALL} ~ .stage *, #pause:checked ~ {ALL} ~ nav *, #pause:checked ~ {ALL} ~ .panels *, #pause:checked ~ {ALL} ~ .progress i {{ animation-play-state:paused !important; }}
   @keyframes navon {{ from, to {{ background:var(--ink); color:#fff; border-color:var(--ink); }} }}
   @keyframes navonb {{ from, to {{ background:var(--accent); color:var(--ink); }} }}
   @keyframes pvis {{ from, to {{ visibility:visible; }} }}

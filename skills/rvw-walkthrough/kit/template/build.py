@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """
-雛形（3ステップ、そのまま動く）:  cp -r template mystory && cd mystory && python3 build.py > mystory.html && python3 ../check.py mystory.html
+雛形（3ステップ、そのまま動く）。物語はスキルディレクトリの外に置く。
+  PYTHONPATH=<kit dir> python3 -B build.py > mystory.html && python3 -B <kit>/check.py mystory.html
+  <kit>/publish.sh mystory.html refs.json [rvw://walkthrough/<id> で更新]
 密度ルール（AUTHORING.md §2b）に沿った最小の絵: ベルト1本 + 検品ゲート（ランプ1つ）+ 赤いビン + 箱1つ。固定フレーム。
-物語 = TOKENS / ART(SVG と CSS の初期状態) / TIMELINES / TEXT の4つ。汎用 helper は ../kit.py（物語ごとに編集しない）。
+物語 = TOKENS / ART(SVG と CSS の初期状態) / TIMELINES / TEXT の4つ。汎用 helper は kit.py（物語ごとに編集しない）。
 ステップ数 = N。足すなら timelines() にブロック、TEXT に radio/label/panel、SVG に sub() を足す（ほかにステップ数を数える所は無い）。
-  ../publish.sh mystory.html refs.json [rvw://walkthrough/<id> で更新]
+通し再生を外すとき、main の print はこの1行にする:
+  print(page(css(), TEXT.replace("__SVG__", SVG())))
 """
-import os, sys
+import sys
+sys.dont_write_bytecode = True
+import os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from kit import *
 
@@ -47,7 +52,7 @@ def css():
   svg .trap {{ transform-origin:{GX-70}px {BY+5}px; }}
   svg .sub {{ opacity:0; }}
   {sub_on(N)} {{ opacity:1; animation:subin .7s {E['out']} .1s both; }}
-  @media (prefers-reduced-motion: reduce) {{ svg *, .panel {{ animation-duration:.01s !important; animation-delay:0s !important; }} }}
+  @media (prefers-reduced-motion: reduce) {{ svg *, .panel {{ animation-duration:.01s !important; animation-timing-function:steps(1,end) !important; }} }}
 '''
     return page_css(C, N, story, accents={3: C['deny']})
 
@@ -105,7 +110,7 @@ TEXT = '''
 '''
 
 def main():
-    play_all()          # 通し再生 / 一時停止 / ここから通し再生（不要なら play_all と play_all_apply の2行を消す）
+    play_all()          # 通し再生 / 一時停止 / ここから通し再生。外すときは下の print を docstring の1行にする
     timelines()
     print(page(css(), play_all_apply(TEXT, N).replace("__SVG__", SVG())))
 

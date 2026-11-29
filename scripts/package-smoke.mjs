@@ -331,6 +331,10 @@ try {
         file.startsWith("skills/"),
       `unexpected package file: ${file}`,
     );
+    assert.ok(
+      !file.split("/").includes("__pycache__") && !file.endsWith(".pyc"),
+      `package ships Python bytecode: ${file}`,
+    );
   }
 
   runNpm(

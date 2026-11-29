@@ -2,10 +2,15 @@
 """
 お手本: createComment の許可チェック (rvw-service.ts L1717) を、ベルトコンベア + 検品ゲートで説明する5ステップ。
 AUTHORING.md §2b の密度ルールに従う: 固定フレーム / 色相は琥珀と赤だけ / 1場面の主役は箱1つ(+ランプ) / 絵の中の文字は 14px 以上で最小限。
-  cd example/conveyor && python3 build.py > conveyor.html && python3 ../../check.py conveyor.html
-  ../../publish.sh conveyor.html refs.json [rvw://walkthrough/<id>]
+物語はスキルディレクトリの外に置く。
+  PYTHONPATH=<kit dir> python3 -B build.py > conveyor.html && python3 -B <kit>/check.py conveyor.html
+  <kit>/publish.sh conveyor.html refs.json [rvw://walkthrough/<id>]
+通し再生を外すとき、main の print はこの1行にする:
+  print(page(css(), TEXT.replace("__SVG__", SVG())))
 """
-import os, sys, re
+import sys
+sys.dont_write_bytecode = True
+import os, re
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from kit import *
 
@@ -140,7 +145,7 @@ def css():
   svg .trap {{ transform-origin:{GX-66}px {BY+5}px; }}
   svg .sub {{ opacity:0; }}
   {sub_on(N)} {{ opacity:1; animation:subin .7s {E['out']} .1s both; }}
-  @media (prefers-reduced-motion: reduce) {{ svg *, .panel {{ animation-duration:.01s !important; animation-delay:0s !important; }} }}
+  @media (prefers-reduced-motion: reduce) {{ svg *, .panel {{ animation-duration:.01s !important; animation-timing-function:steps(1,end) !important; }} }}
 '''
     return page_css(C, N, story, accents={3: C['deny'], 4: C['amber'], 5: C['slate']})
 
@@ -211,7 +216,7 @@ TEXT = '''
 '''
 
 def main():
-    play_all()          # 通し再生 / 一時停止 / ここから通し再生（任意。不要なら play_all と play_all_apply の2行を消す）
+    play_all()          # 通し再生 / 一時停止 / ここから通し再生。外すときは下の print を docstring の1行にする
     timelines()
     print(page(css(), play_all_apply(TEXT, N).replace("__SVG__", SVG())))
 
