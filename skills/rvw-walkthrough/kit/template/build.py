@@ -3,7 +3,7 @@
 雛形（3ステップ、そのまま動く）。物語はスキルディレクトリの外に置く。
   PYTHONPATH=<kit dir> python3 -B build.py > mystory.html && python3 -B <kit>/check.py mystory.html
   <kit>/publish.sh mystory.html refs.json [rvw://walkthrough/<id> で更新]
-密度ルール（AUTHORING.md §2b）に沿った最小の絵: ベルト1本 + 検品ゲート（ランプ1つ）+ 赤いビン + 箱1つ。固定フレーム。
+check.py の密度ルールに沿った最小の絵: ベルト1本 + 検品ゲート（ランプ1つ）+ 赤いビン + 箱1つ。固定フレーム。
 物語 = TOKENS / ART(SVG と CSS の初期状態) / TIMELINES / TEXT の4つ。汎用 helper は kit.py（物語ごとに編集しない）。
 ステップ数 = N。足すなら timelines() にブロック、TEXT に radio/label/panel、SVG に sub() を足す（ほかにステップ数を数える所は無い）。
 通し再生を外すとき、main の print はこの1行にする:
@@ -25,7 +25,7 @@ cfg.update(cam_focus=(520, 300), y=0)
 def SVG():
     gl, gr = GX - 70, GX + 70     # the trapdoor gap under the gate
     return f'''
-<svg viewBox="0 0 {W} {H}" role="img" aria-label="TEMPLATE: 絵の比喩を1文で（読み上げ用）">
+<svg viewBox="0 0 {W} {H}" role="img" aria-label="TEMPLATE: 絵が何を表すかを1文で（読み上げ用）">
   <g class="cam">
     <rect x="30" y="{BY}" width="{gl-30}" height="10" rx="5" fill="{GRY}"/><rect x="{gr}" y="{BY}" width="{W-gr-30}" height="10" rx="5" fill="{GRY}"/>
     <rect x="{gl}" y="410" width="{gr-gl}" height="76" rx="8" fill="{RED}"/><text x="{GX}" y="454" text-anchor="middle" class="t-mono" font-size="14" font-weight="800" fill="#fff">throw</text>
@@ -68,11 +68,11 @@ def timelines():
     op(3, ".lamp", "k3lamp", T, [(0, 1)])
     track(3, ".trap", "k3trap", T, [(0, "transform:scaleX(1)", None), (1.4, "transform:scaleX(1)", E['inout']), (1.9, "transform:scaleX(0)", None)])
 
-# ============================================================ 4. TEXT  (real code terms; the metaphor is explained once, in the lead)
+# ============================================================ 4. TEXT
 TEXT = '''
   <main>
     <h1>TEMPLATE: これが何を説明するか（コードの言葉で1行）</h1>
-    <p class="lead">絵は比喩です（箱 = 入力、ゲートのランプ = <code>cond</code>、赤いビン = <code>throw</code>）。見出し・字幕・解説は実際のコードの言葉で書きます。文中のチップは実際のコード行です。スクリプトなし（CSS と SVG だけ）。</p>
+    <p class="lead">TEMPLATE: 絵の読み方（絵の要素とコードの対応）を1〜2文で。文中のチップは実際のコード行です。</p>
 
     <input class="pick" type="radio" name="step" id="s1" checked>
     <input class="pick" type="radio" name="step" id="s2">
@@ -102,7 +102,7 @@ TEXT = '''
       <section class="panel p3">
         <h2><span>3</span>結果</h2>
         <p>条件が成り立つと <a href="rvw-ref:r2">この throw</a> が実行されます。</p>
-        <p class="note">比喩の限界: 絵がコードのどこまで正しいかをここに書く。</p>
+        <p class="note">絵の限界: 絵がコードのどこまで正しいかをここに書く。</p>
         <div class="go"><label class="ghost" for="s2">◀ 前へ</label><span></span></div>
       </section>
     </div>
@@ -110,7 +110,7 @@ TEXT = '''
 '''
 
 def main():
-    play_all()          # 通し再生 / 一時停止 / ここから通し再生。外すときは下の print を docstring の1行にする
+    play_all()          # 通し再生 / 一時停止 / ここから通し再生。既定ON（外さない）
     timelines()
     print(page(css(), play_all_apply(TEXT, N).replace("__SVG__", SVG())))
 

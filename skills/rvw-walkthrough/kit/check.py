@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-AUTHORING.md §2b の密度ルールを機械で確かめる助言用 linter。rvw の validator ではない。
-  usage: python3 -B check.py story.html [--min-font 14] [--max-hues 2] [--max-tracks 6]
- errors (exit 1): 絵の中の最小フォント未満 / 色相が max-hues 超 / グラデーション・影・filter / カメラ（.cam）が動く
- warnings       : 1ステップのアニメ対象(キーフレーム名)が max-tracks 超 / 読めない font-size
+絵の密度を機械で数える助言用 linter。rvw の validator ではない。
+  usage: python3 -B check.py story.html [--min-font 14] [--max-hues 2] [--max-tracks 6] [--max-step-chars 120]
+errors (exit 1): 絵の中の最小フォント未満 / 色相が max-hues 超 / グラデーション・影・filter / カメラ（.cam）が動く
+warnings       : 1ステップに見える絵の中の文字数が --max-step-chars 超 / 1ステップのアニメ対象(キーフレーム名)が max-tracks 超 / 読めない font-size
  info           : 図形数・文字数・色数（比較用）
 色相は「彩度のある色（max-min >= 48）」を色相角で束ねた数。束の幅は 30° まで（隣同士を連鎖させて1色にしない）。
 インク/紙/グレーなど無彩色は数えない。解釈できない font-size は warning で、例外にはしない。
@@ -211,9 +211,52 @@ def picture_has_effects(pic):
         return True
     return False
 
+def step_chars(svg, css):
+    """In-picture <text> characters visible in each step: always-visible texts + texts animated in that step (k<N> keyframes)
+    + the step's own caption (.sub<N>). Heuristic: a text belongs to a step when it, or an ancestor, carries a class/id that the
+    last compound of a selector animating a k<N>* keyframe names."""
+    from html.parser import HTMLParser
+    anim = {}   # step -> set of class/id tokens
+    for sel, body in re.findall(r'([^{}@][^{}]*)\{([^{}]*)\}', css):
+        names = re.findall(r'animation(?:-name)?\s*:\s*[^;}]*?\bk(\d+)', body)
+        if not names: continue
+        for part in sel.split(','):
+            last = part.split()[-1] if part.split() else ''
+            toks = set(re.findall(r'[.#][\w-]+', last)) - {'.stage'}
+            for n in names: anim.setdefault(int(n), set()).update(toks)
+    class P(HTMLParser):
+        def __init__(self):
+            super().__init__(); self.stack = []; self.texts = []; self.cur = None
+        def handle_starttag(self, tag, attrs):
+            d = dict(attrs); toks = {'.' + c for c in (d.get('class') or '').split()} | ({'#' + d['id']} if d.get('id') else set())
+            self.stack.append((tag, toks))
+            if tag == 'text': self.cur = [set().union(*[t for _, t in self.stack]), '']
+        def handle_endtag(self, tag):
+            if tag == 'text' and self.cur is not None:
+                self.texts.append(self.cur); self.cur = None
+            if self.stack and self.stack[-1][0] == tag: self.stack.pop()
+        def handle_data(self, data):
+            if self.cur is not None: self.cur[1] += data
+    p = P(); p.feed(svg)
+    steps = sorted(anim)
+    if not steps: return {}
+    all_animated = set().union(*anim.values())
+    out = {n: 0 for n in steps}
+    for toks, text in p.texts:
+        c = len(re.sub(r'\s', '', text))
+        cap = [int(m) for t in toks for m in re.findall(r'^\.sub(\d+)$', t)]
+        if cap:
+            if cap[0] in out: out[cap[0]] += c
+        elif toks & all_animated:
+            for n in steps:
+                if toks & anim[n]: out[n] += c
+        else:
+            for n in steps: out[n] += c
+    return out
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('html'); ap.add_argument('--min-font', type=float, default=14)
-    ap.add_argument('--max-hues', type=int, default=2); ap.add_argument('--max-tracks', type=int, default=6)
+    ap.add_argument('--max-hues', type=int, default=2); ap.add_argument('--max-step-chars', type=int, default=120); ap.add_argument('--max-tracks', type=int, default=6)
     a = ap.parse_args(); src = open(a.html, encoding='utf-8').read()
     m = re.search(r'<svg\b.*?</svg>', src, re.S)
     if not m: sys.exit('no <svg> found')
@@ -238,6 +281,11 @@ def main():
     chars = sum(len(re.sub(r'\s', '', re.sub(r'<[^>]+>', '', t))) for t in texts)
     if small: err.append(f'in-picture text below {a.min_font:g}px: ' + ', '.join(f'{s:g}px "{t}"' for s, t in sorted(small)[:8]) + (f' …(+{len(small)-8})' if len(small) > 8 else ''))
 
+    css_all = ' '.join(re.findall(r'<style>(.*?)</style>', src, re.S))
+    per_step_chars = step_chars(svg, css_all)
+    over_chars = {n: c for n, c in per_step_chars.items() if c > a.max_step_chars}
+    if over_chars: warn.append(f'in-picture text per step above {a.max_step_chars} chars (move words to the panel; keep the picture to the point): ' + ', '.join(f'step {n}: {c}' for n, c in sorted(over_chars.items())))
+
     cols = colors_in(pic); groups = hue_clusters(cols)
     names = ' '.join(f'[{", ".join(c for _, c in g)}]' for g in groups)
     if len(groups) > a.max_hues: err.append(f'{len(groups)} accent hues (max {a.max_hues}): {names}')
@@ -257,10 +305,10 @@ def main():
 
     shapes = len(re.findall(r'<(?:rect|circle|ellipse|path|line|polygon|polyline|text)\b', svg))
     print(f'{a.html}: {shapes} shapes, {len(texts)} text, {chars} chars, {len(set(cols))} colours, {len(groups)} accent hue(s) {names}, '
-          f'min font {min(parsed_sizes or [0]):g}px, tracks/step {dict(sorted((s, len(v)) for s, v in per.items()))}, {len(src.encode())} bytes')
+          f'min font {min(parsed_sizes or [0]):g}px, chars/step {dict(sorted(per_step_chars.items()))}, tracks/step {dict(sorted((s, len(v)) for s, v in per.items()))}, {len(src.encode())} bytes')
     for w in warn: print('WARN ', w)
     for e in err: print('ERROR', e)
-    if not err: print('OK    density rules (AUTHORING.md §2b)')
+    if not err: print('OK    density rules (check.py)')
     sys.exit(1 if err else 0)
 
 main()

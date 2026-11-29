@@ -297,6 +297,7 @@ try {
     "skills/rvw-walkthrough/kit/check.py",
     "skills/rvw-walkthrough/kit/kit.py",
     "skills/rvw-walkthrough/kit/publish.sh",
+    "skills/rvw-walkthrough/kit/shot.py",
     "skills/rvw-walkthrough/kit/example/conveyor/build.py",
     "skills/rvw-walkthrough/kit/example/conveyor/refs.json",
     "skills/rvw-walkthrough/kit/template/build.py",

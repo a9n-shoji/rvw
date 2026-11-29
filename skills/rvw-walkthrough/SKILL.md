@@ -34,7 +34,7 @@ a valid path or line range alone does not prove the prose attached to it. When s
 different answer inside the same question and scope, use that answer. When an essential claim is
 unsupported or contradicted and resolving it would materially change the review question or cross an
 exclusion, do not publish it; report the conflict to the requester or upstream composer. Do not broaden
-the Walkthrough to cover the whole Pull Request, decide the Pull Request's Artifact count or Walkthrough
+the Walkthrough to cover the whole Pull Request unless the user explicitly asks for the whole Pull Request, decide the Pull Request's Artifact count or Walkthrough
 / Structure mix, guarantee other review-subject coverage, or publish companion Artifacts.
 
 When invoked directly without an upstream brief, derive one bounded Walkthrough subject from the
@@ -134,7 +134,7 @@ Read the complete current body, source OID, diagram bindings, references, and Pu
    question. Do not add a cosmetic diagram or force a local fact into one. Treat every participant,
    state, arrow, order, guard, branch, and endpoint as a source claim to verify, not as permission to
    simplify the implementation into a tidier model.
-10. Create new Walkthroughs as one full-document `html-preview` fence containing static HTML and CSS. Own the visual design: choose typography, palette, spacing, layout, and diagrams for the content and readers; rvw theme variables and example layouts are optional. Use standalone HTML and bundled WOFF2/images when useful; keep existing Markdown and Mermaid documents readable and preserve their format on updates unless conversion is requested. Follow the HTML visual rules in the authoring guide; do not generate JavaScript or network resources. For animated metaphor walkthroughs, use `kit/AUTHORING.md` and `kit/template/`.
+10. Create new Walkthroughs as one full-document `html-preview` fence containing static HTML and CSS. Own the visual design: choose typography, palette, spacing, layout, and diagrams for the content and readers; rvw theme variables and example layouts are optional. Use standalone HTML and bundled WOFF2/images when useful; keep existing Markdown and Mermaid documents readable and preserve their format on updates unless conversion is requested. Follow the HTML visual rules in the authoring guide; do not generate JavaScript or network resources. For animated walkthroughs, use `kit/AUTHORING.md` and `kit/template/`.
 11. Ensure every supplied reference is used by at least one Markdown or HTML `rvw-ref:` link or a
     Mermaid binding whose key is an actual supported node-like element in the body: a flowchart node,
     classDiagram class, sequenceDiagram participant/actor, stateDiagram-v2 state, erDiagram entity, or

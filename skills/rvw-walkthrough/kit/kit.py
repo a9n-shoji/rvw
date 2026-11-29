@@ -1,5 +1,5 @@
 """
-kit.py: the generic half of a metaphor-step walkthrough generator for rvw.
+kit.py: the generic half of an animated step walkthrough generator for rvw.
 Static artifact rules apply (no script, CSS + inline SVG only). Nothing here knows about any story;
 a story (build.py) does `from kit import *`, sets `cfg`, and supplies its own art, timelines and text.
 

@@ -162,4 +162,17 @@ describeKit("animated walkthrough kit", () => {
     expect(checked.status).toBe(0);
     expect(checked.stdout).toContain("OK");
   });
+
+  it("warns, and still exits 0, when one step shows more than 120 in-picture characters", () => {
+    const words = "word ".repeat(40);
+    const checked = checkHtml(
+      "step-chars",
+      `<style>#s1:checked ~ .stage .label { animation: k1label 1s both; }</style>` +
+        `<svg><text class="label" font-size="14">${words}</text></svg>\n`,
+    );
+    expect(checked.status).toBe(0);
+    expect(checked.stdout).toContain("WARN");
+    expect(checked.stdout).toContain("above 120 chars");
+    expect(checked.stdout).toContain("OK");
+  });
 });

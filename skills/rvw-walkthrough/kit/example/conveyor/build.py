@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 お手本: createComment の許可チェック (rvw-service.ts L1717) を、ベルトコンベア + 検品ゲートで説明する5ステップ。
-AUTHORING.md §2b の密度ルールに従う: 固定フレーム / 色相は琥珀と赤だけ / 1場面の主役は箱1つ(+ランプ) / 絵の中の文字は 14px 以上で最小限。
+check.py の密度ルールに従う: 固定フレーム / 色相は琥珀と赤だけ / 1場面の主役は箱1つ(+ランプ) / 絵の中の文字は 14px 以上で最小限。
 物語はスキルディレクトリの外に置く。
   PYTHONPATH=<kit dir> python3 -B build.py > conveyor.html && python3 -B <kit>/check.py conveyor.html
   <kit>/publish.sh conveyor.html refs.json [rvw://walkthrough/<id>]
