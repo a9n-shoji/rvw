@@ -6,8 +6,10 @@
 check.py の密度ルールに沿った最小の絵: ベルト1本 + 検品ゲート（ランプ1つ）+ 赤いビン + 箱1つ。固定フレーム。
 物語 = TOKENS / ART(SVG と CSS の初期状態) / TIMELINES / TEXT の4つ。汎用 helper は kit.py（物語ごとに編集しない）。
 ステップ数 = N。足すなら timelines() にブロック、TEXT に radio/label/panel、SVG に sub() を足す（ほかにステップ数を数える所は無い）。
-通し再生を外すとき、main の print はこの1行にする:
-  print(page(css(), TEXT.replace("__SVG__", SVG())))
+通し再生は既定で ON。外すときは play_all() を呼ばず、main を次にする:
+  def main():
+      timelines()
+      print(page(css(), TEXT.replace("__SVG__", SVG())))
 """
 import sys
 sys.dont_write_bytecode = True

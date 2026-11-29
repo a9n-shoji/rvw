@@ -26,11 +26,14 @@ function python3Available(): boolean {
 
 const hasPython3 = python3Available();
 
-function runPython(args: string[]): { status: number; stdout: string; stderr: string } {
+function runPython(
+  args: string[],
+  timeout = 30_000,
+): { status: number; stdout: string; stderr: string } {
   try {
     const stdout = execFileSync("python3", ["-B", ...args], {
       encoding: "utf8",
-      timeout: 30_000,
+      timeout,
       env: {
         ...process.env,
         PYTHONPATH: kitDir,
@@ -167,12 +170,156 @@ describeKit("animated walkthrough kit", () => {
     const words = "word ".repeat(40);
     const checked = checkHtml(
       "step-chars",
-      `<style>#s1:checked ~ .stage .label { animation: k1label 1s both; }</style>` +
+      `<input class="pick" type="radio" name="step" id="s1" checked>` +
+        `<style>#s1:checked ~ .stage .label { animation: k1label 1s both; }</style>` +
         `<svg><text class="label" font-size="14">${words}</text></svg>\n`,
     );
     expect(checked.status).toBe(0);
     expect(checked.stdout).toContain("WARN");
     expect(checked.stdout).toContain("above 120 chars");
     expect(checked.stdout).toContain("OK");
+  });
+
+  it("counts a static step separately from an animated step", () => {
+    const checked = checkHtml(
+      "static-step",
+      [
+        '<input class="pick" type="radio" name="step" id="s1" checked>',
+        '<input class="pick" type="radio" name="step" id="s2">',
+        "<style>#s1:checked ~ .stage .move { animation: k1move 1s both; }</style>",
+        '<svg><text class="move" font-size="14">MOVE</text><text class="still" font-size="14">STATIC</text>',
+        '<g class="sub sub2"><text font-size="14">CAP</text></g></svg>',
+      ].join(""),
+    );
+    expect(checked.status).toBe(0);
+    expect(checked.stdout).toContain("chars/step {1: 10, 2: 9}");
+  });
+
+  it("does not merge the same class when each step's selector names a different context", () => {
+    const checked = checkHtml(
+      "class-reuse",
+      [
+        '<input class="pick" type="radio" name="step" id="s1" checked>',
+        '<input class="pick" type="radio" name="step" id="s2">',
+        "<style>",
+        "#s1:checked ~ .stage .only1.item { animation: k1item 1s both; }",
+        "#s2:checked ~ .stage .only2.item { animation: k2item 1s both; }",
+        "</style>",
+        '<svg><text class="only1 item" font-size="14">AAAA</text>',
+        '<text class="only2 item" font-size="14">BB</text></svg>',
+      ].join(""),
+    );
+    expect(checked.status).toBe(0);
+    expect(checked.stdout).toContain("chars/step {1: 4, 2: 2}");
+  });
+});
+
+function findChrome(): string | null {
+  for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
+    try {
+      const found = execFileSync("which", [name], { encoding: "utf8", timeout: 5_000 }).trim();
+      if (found) return found;
+    } catch {
+      // try the next executable name
+    }
+  }
+  return null;
+}
+
+const chrome = findChrome();
+const shotScript = path.join(kitDir, "shot.py");
+
+if (hasPython3 && !chrome) {
+  it.skip("Chrome is not available; shot.py checks need Chrome", () => {});
+}
+
+const describeShot = hasPython3 && chrome ? describe : describe.skip;
+
+describeShot("shot.py", () => {
+  it("exits non-zero when the HTML file is missing", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "rvw-shot-missing-"));
+    try {
+      const result = runPython(
+        [
+          shotScript,
+          path.join(directory, "missing.html"),
+          path.join(directory, "out"),
+          "--chrome",
+          chrome!,
+        ],
+        20_000,
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("not a regular file");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("exits non-zero when the page has no step radios", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "rvw-shot-noradio-"));
+    try {
+      const htmlPath = path.join(directory, "none.html");
+      writeFileSync(htmlPath, "<!doctype html><html><body><p>no radios</p></body></html>\n");
+      const result = runPython(
+        [shotScript, htmlPath, path.join(directory, "out"), "--chrome", chrome!],
+        30_000,
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("no step radios");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("times k1 without taking k10's duration, and includes the delay", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "rvw-shot-timing-"));
+    try {
+      const htmlPath = path.join(directory, "timing.html");
+      writeFileSync(
+        htmlPath,
+        [
+          "<!doctype html><html><head><style>",
+          ".a { animation: k1box 1s linear 0.5s both; }",
+          ".b { animation: k10long 8s linear both; }",
+          "@keyframes k1box { from { opacity: 0; } to { opacity: 1; } }",
+          "@keyframes k10long { to { opacity: 0.2; } }",
+          "</style></head><body>",
+          '<input class="pick" type="radio" name="step" id="s1" checked>',
+          '<div class="a">a</div><div class="b">b</div>',
+          "</body></html>",
+        ].join(""),
+      );
+      const result = runPython(
+        [shotScript, htmlPath, path.join(directory, "out"), "--chrome", chrome!, "--at", "1"],
+        30_000,
+      );
+      if (result.status !== 0) throw new Error(result.stdout + result.stderr);
+      expect(result.stdout).toContain("(1.5s, shot at 1.5s)");
+      expect(result.stdout).not.toContain("(8.0s");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("shoots one PNG per conveyor step", () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "rvw-shot-conveyor-"));
+    try {
+      const built = runPython([path.join(kitDir, "example", "conveyor", "build.py")], 30_000);
+      if (built.status !== 0) throw new Error(built.stdout + built.stderr);
+      const htmlPath = path.join(directory, "conveyor.html");
+      writeFileSync(htmlPath, built.stdout);
+      const shots = path.join(directory, "shots");
+      const result = runPython(
+        [shotScript, htmlPath, shots, "--chrome", chrome!, "--at", "0"],
+        90_000,
+      );
+      if (result.status !== 0) throw new Error(result.stdout + result.stderr);
+      for (const step of [1, 2, 3, 4, 5]) {
+        expect(result.stdout).toContain(`step${step}.png`);
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

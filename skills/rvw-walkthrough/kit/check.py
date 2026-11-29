@@ -3,7 +3,7 @@
 絵の密度を機械で数える助言用 linter。rvw の validator ではない。
   usage: python3 -B check.py story.html [--min-font 14] [--max-hues 2] [--max-tracks 6] [--max-step-chars 120]
 errors (exit 1): 絵の中の最小フォント未満 / 色相が max-hues 超 / グラデーション・影・filter / カメラ（.cam）が動く
-warnings       : 1ステップに見える絵の中の文字数が --max-step-chars 超 / 1ステップのアニメ対象(キーフレーム名)が max-tracks 超 / 読めない font-size
+warnings       : 1ステップに見える絵の中の文字数が --max-step-chars 超 / 帰属できない文字（unmeasured） / 1ステップのアニメ対象(キーフレーム名)が max-tracks 超 / 読めない font-size
  info           : 図形数・文字数・色数（比較用）
 色相は「彩度のある色（max-min >= 48）」を色相角で束ねた数。束の幅は 30° まで（隣同士を連鎖させて1色にしない）。
 インク/紙/グレーなど無彩色は数えない。解釈できない font-size は warning で、例外にはしない。
@@ -211,48 +211,112 @@ def picture_has_effects(pic):
         return True
     return False
 
-def step_chars(svg, css):
-    """In-picture <text> characters visible in each step: always-visible texts + texts animated in that step (k<N> keyframes)
-    + the step's own caption (.sub<N>). Heuristic: a text belongs to a step when it, or an ancestor, carries a class/id that the
-    last compound of a selector animating a k<N>* keyframe names."""
+def split_animations(value):
+    parts, buf, depth = [], [], 0
+    for ch in value:
+        if ch == '(': depth += 1
+        elif ch == ')' and depth: depth -= 1
+        if ch == ',' and depth == 0:
+            parts.append(''.join(buf).strip()); buf = []
+        else:
+            buf.append(ch)
+    tail = ''.join(buf).strip()
+    if tail: parts.append(tail)
+    return [part for part in parts if part]
+
+def step_radios(src):
+    steps = []
+    for m in re.finditer(r'<input\b([^>]*)>', src, re.I):
+        attrs = m.group(1)
+        if (attr_value(attrs, 'type') or '').lower() != 'radio':
+            continue
+        classes = set((attr_value(attrs, 'class') or '').split())
+        if 'pa' in classes or 'pick' not in classes:
+            continue
+        if (attr_value(attrs, 'name') or '') != 'step':
+            continue
+        ident = attr_value(attrs, 'id') or ''
+        number = re.fullmatch(r's(\d+)', ident)
+        if number: steps.append(int(number.group(1)))
+    return sorted(set(steps))
+
+def style_animates(style):
+    return bool(re.search(r'(?:^|;)\s*animation(?:-name)?\s*:', style or '', re.I))
+
+def step_chars(src):
+    """Count in-picture <text> characters per step radio.
+
+    A rule counts only for the single #sN it names, and only for elements that carry every class/id in that
+    selector. The same class in another step is a different rule. Inline style animations and declarations
+    with more than one animation are reported as unmeasured instead of being guessed.
+    """
     from html.parser import HTMLParser
-    anim = {}   # step -> set of class/id tokens
+    steps = step_radios(src)
+    css = ' '.join(re.findall(r'<style>(.*?)</style>', src, re.S))
+    css = re.sub(r'@keyframes\s+[\w-]+\s*\{(?:[^{}]|\{[^{}]*\})*\}', ' ', css)
+    rules, unmeasured = {}, False
     for sel, body in re.findall(r'([^{}@][^{}]*)\{([^{}]*)\}', css):
-        names = re.findall(r'animation(?:-name)?\s*:\s*[^;}]*?\bk(\d+)', body)
-        if not names: continue
-        for part in sel.split(','):
-            last = part.split()[-1] if part.split() else ''
-            toks = set(re.findall(r'[.#][\w-]+', last)) - {'.stage'}
-            for n in names: anim.setdefault(int(n), set()).update(toks)
+        declared = re.search(r'(?:^|[;{\s])animation\s*:\s*([^;}]+)', body, re.I)
+        if not declared:
+            declared = re.search(r'(?:^|[;{\s])animation-name\s*:\s*([^;}]+)', body, re.I)
+        if not declared:
+            continue
+        parts = split_animations(declared.group(1))
+        names = []
+        for part in parts:
+            found = re.search(r'\bk(\d+)(?!\d)', part)
+            if found: names.append(int(found.group(1)))
+        radios = [int(n) for n in re.findall(r'#s(\d+)\b', sel)]
+        tokens = set(re.findall(r'[.#][\w-]+', re.sub(r'#s\d+\b', ' ', sel))) - {'.stage'}
+        if len(parts) != 1 or len(set(names)) != 1 or len(radios) != 1 or names[0] != radios[0] or not tokens:
+            unmeasured = True
+            continue
+        rules.setdefault(radios[0], []).append(tokens)
     class P(HTMLParser):
         def __init__(self):
-            super().__init__(); self.stack = []; self.texts = []; self.cur = None
+            super().__init__(); self.stack = []; self.texts = []
         def handle_starttag(self, tag, attrs):
-            d = dict(attrs); toks = {'.' + c for c in (d.get('class') or '').split()} | ({'#' + d['id']} if d.get('id') else set())
-            self.stack.append((tag, toks))
-            if tag == 'text': self.cur = [set().union(*[t for _, t in self.stack]), '']
+            d = dict(attrs)
+            toks = {'.' + c for c in (d.get('class') or '').split()} | ({'#' + d['id']} if d.get('id') else set())
+            self.stack.append((tag, toks, d.get('style') or ''))
+            if tag == 'text':
+                toks_all, styles = set(), []
+                for _, tok, style in self.stack:
+                    toks_all |= tok
+                    if style: styles.append(style)
+                self.texts.append((toks_all, '', any(style_animates(style) for style in styles)))
+            elif self.texts and any(item[0] == 'text' for item in self.stack) and style_animates(d.get('style') or ''):
+                toks, text, _flagged = self.texts[-1]
+                self.texts[-1] = (toks, text, True)
         def handle_endtag(self, tag):
-            if tag == 'text' and self.cur is not None:
-                self.texts.append(self.cur); self.cur = None
             if self.stack and self.stack[-1][0] == tag: self.stack.pop()
         def handle_data(self, data):
-            if self.cur is not None: self.cur[1] += data
-    p = P(); p.feed(svg)
-    steps = sorted(anim)
-    if not steps: return {}
-    all_animated = set().union(*anim.values())
+            if self.texts and any(item[0] == 'text' for item in self.stack):
+                toks, text, flagged = self.texts[-1]
+                self.texts[-1] = (toks, text + data, flagged)
+    texts = []
+    for svg in re.findall(r'<svg\b.*?</svg>', src, re.S):
+        parser = P(); parser.feed(svg); texts.extend(parser.texts)
+    if not steps:
+        return {}, True
     out = {n: 0 for n in steps}
-    for toks, text in p.texts:
-        c = len(re.sub(r'\s', '', text))
-        cap = [int(m) for t in toks for m in re.findall(r'^\.sub(\d+)$', t)]
-        if cap:
-            if cap[0] in out: out[cap[0]] += c
-        elif toks & all_animated:
-            for n in steps:
-                if toks & anim[n]: out[n] += c
-        else:
-            for n in steps: out[n] += c
-    return out
+    for toks, text, inline_anim in texts:
+        count = len(re.sub(r'\s', '', text))
+        if inline_anim:
+            unmeasured = True
+            continue
+        caption = [int(m) for token in toks for m in re.findall(r'^\.sub(\d+)$', token)]
+        if caption:
+            if caption[0] in out: out[caption[0]] += count
+            continue
+        matched = False
+        for step, token_sets in rules.items():
+            if step in out and any(needed <= toks for needed in token_sets):
+                out[step] += count
+                matched = True
+        if not matched:
+            for step in steps: out[step] += count
+    return out, unmeasured
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('html'); ap.add_argument('--min-font', type=float, default=14)
@@ -281,8 +345,8 @@ def main():
     chars = sum(len(re.sub(r'\s', '', re.sub(r'<[^>]+>', '', t))) for t in texts)
     if small: err.append(f'in-picture text below {a.min_font:g}px: ' + ', '.join(f'{s:g}px "{t}"' for s, t in sorted(small)[:8]) + (f' …(+{len(small)-8})' if len(small) > 8 else ''))
 
-    css_all = ' '.join(re.findall(r'<style>(.*?)</style>', src, re.S))
-    per_step_chars = step_chars(svg, css_all)
+    per_step_chars, unmeasured = step_chars(src)
+    if unmeasured: warn.append('unmeasured in-picture text (inline style animation, multiple animations, or a selector check.py cannot attribute)')
     over_chars = {n: c for n, c in per_step_chars.items() if c > a.max_step_chars}
     if over_chars: warn.append(f'in-picture text per step above {a.max_step_chars} chars (move words to the panel; keep the picture to the point): ' + ', '.join(f'step {n}: {c}' for n, c in sorted(over_chars.items())))
 
