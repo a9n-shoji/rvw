@@ -1,0 +1,79 @@
+{
+  "pullRequest": "https://github.com/a9n-shoji/rvw/pull/125",
+  "sourceOid": "4d63eecbf75e12efa45d445b9c1b745a1ebeabe0",
+  "title": "[conveyor-v2] createComment の変更許可チェック（シンプル版）",
+  "references": [
+    {
+      "id": "sig",
+      "label": "createComment 入口",
+      "path": "src/application/rvw-service.ts",
+      "startLine": 1707,
+      "endLine": 1716,
+      "description": "コメント作成の入口"
+    },
+    {
+      "id": "gate",
+      "label": "ゲートの条件",
+      "path": "src/application/rvw-service.ts",
+      "startLine": 1717,
+      "endLine": 1719,
+      "description": "allowChanges と lastModifiedBy の検査"
+    },
+    {
+      "id": "deny",
+      "label": "throw",
+      "path": "src/application/rvw-service.ts",
+      "startLine": 1718,
+      "endLine": 1718,
+      "description": "両方 true のときのエラー"
+    },
+    {
+      "id": "cli",
+      "label": "CLI 経由は agent",
+      "path": "src/application/rvw-service.ts",
+      "startLine": 1759,
+      "endLine": 1759,
+      "description": "createCommentForReference は lastModifiedBy を agent に固定"
+    },
+    {
+      "id": "route",
+      "label": "human を付ける",
+      "path": "src/server/app.ts",
+      "startLine": 573,
+      "endLine": 573,
+      "description": "HTTP作成ルートは lastModifiedBy human"
+    },
+    {
+      "id": "store",
+      "label": "許可の保存",
+      "path": "src/application/rvw-service.ts",
+      "startLine": 1735,
+      "endLine": 1735,
+      "description": "human のときだけ true を保存"
+    },
+    {
+      "id": "proto",
+      "label": "Agentへ渡す値",
+      "path": "src/cli/comment-protocol.ts",
+      "startLine": 165,
+      "endLine": 165,
+      "description": "rootPost.allowChanges"
+    },
+    {
+      "id": "reply",
+      "label": "返信のゲート",
+      "path": "src/application/rvw-service.ts",
+      "startLine": 2970,
+      "endLine": 2972,
+      "description": "replyToComment も同じ形"
+    },
+    {
+      "id": "decide",
+      "label": "decisions.md 2026-11-01",
+      "path": "docs/decisions.md",
+      "startLine": 3990,
+      "endLine": 3994,
+      "description": "Per-post change permission"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "pullRequest": "https://github.com/OWNER/REPO/pull/N",
+  "sourceOid": "<pullRequest.headOid from `rvw walkthrough list <PR-URL> --json`>",
+  "title": "TEMPLATE: a title nobody else uses",
+  "references": [
+    {
+      "id": "r1",
+      "label": "entry point",
+      "path": "path/in/repo.ts",
+      "startLine": 10,
+      "endLine": 20,
+      "description": "what the reader sees here"
+    },
+    {
+      "id": "r2",
+      "label": "the condition",
+      "path": "path/in/repo.ts",
+      "startLine": 21,
+      "endLine": 23,
+      "description": "inclusive range at sourceOid; every id used as rvw-ref:<id> in the text must be listed"
+    }
+  ]
+}

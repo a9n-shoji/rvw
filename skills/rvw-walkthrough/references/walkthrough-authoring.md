@@ -241,6 +241,8 @@ appearance and reproducibility over consistency with the viewer chrome.
 - Choose visual hierarchy, metaphor, diagrams, or dense analytical layouts according to the explanation.
   For an ELI5 request, prioritize comprehension; do not apply one visual template to unrelated content.
 
+For animated metaphor walkthroughs, use [`kit/AUTHORING.md`](../kit/AUTHORING.md) and [`kit/template/`](../kit/template/).
+
 One possible compact comparison (not a required visual template):
 
 ````markdown

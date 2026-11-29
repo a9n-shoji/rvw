@@ -81,6 +81,11 @@ code入口から始め、小さな説明または図を得てsourceで確かめ�
 主体間interactionと時間順というように、図法は答える問いから選ぶ。図もAgentのclaimであり、矢印、状態、
 順序をsourceより整ったモデルへ美化しない。小さな局所変更では図を作らない判断も同じく正当である。
 
+動きのあるWalkthroughも、rvwの第一級の強みである。それはcodeを読む前の地図であり、code readingの
+代わりにはしない。各ステップは`sourceOid`に実在する行へ`rvw-ref:`で結ぶ。画面上の文字はcodeの
+言葉のままにし、比喩は絵の中だけに置く。動きはCSSとinline SVGだけで作り、scriptは入れない。
+アプリ内のAI chatは置かない。
+
 Structureは、PRに関係するboundedなbehaviorまたはreview questionを、stableな全体像とfocus-relativeな
 局所lensの間で往復できるspatial explanationである。通常Structureはfactualなcode entrypointから依存、
 contract、side effectへ辿る。PR全体のdefault compositionはこれとは別に、実在fileを1 Nodeずつ表し、
