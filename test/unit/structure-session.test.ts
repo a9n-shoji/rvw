@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Structure } from "../../src/domain/models.js";
 import {
+  STRUCTURE_NODE_HEIGHT,
+  STRUCTURE_NODE_WIDTH,
+} from "../../src/domain/structure-projection.js";
+import {
   createStructureSession,
   deleteStructureSessions,
   getStructureSession,
@@ -121,7 +125,8 @@ describe("Structure pane sessions", () => {
       surfaceSize: { width: 900, height: 600 },
     });
     expect(
-      viewport.y + (session.positions["read-first"]!.y + 112 / 2) * viewport.scale,
+      viewport.y +
+        (session.positions["read-first"]!.y + STRUCTURE_NODE_HEIGHT / 2) * viewport.scale,
     ).toBeCloseTo(308);
     expect(viewport.scale).toBeLessThanOrEqual(1.25);
   });
@@ -382,9 +387,13 @@ describe("Structure pane sessions", () => {
       { x: 700, y: 500 },
     ]) {
       expect(viewport.x + point.x * viewport.scale).toBeGreaterThanOrEqual(35);
-      expect(viewport.x + (point.x + 228) * viewport.scale).toBeLessThanOrEqual(865);
+      expect(viewport.x + (point.x + STRUCTURE_NODE_WIDTH) * viewport.scale).toBeLessThanOrEqual(
+        865,
+      );
       expect(viewport.y + point.y * viewport.scale).toBeGreaterThanOrEqual(51);
-      expect(viewport.y + (point.y + 112) * viewport.scale).toBeLessThanOrEqual(565);
+      expect(viewport.y + (point.y + STRUCTURE_NODE_HEIGHT) * viewport.scale).toBeLessThanOrEqual(
+        565,
+      );
     }
   });
 
@@ -961,8 +970,8 @@ describe("Structure pane sessions", () => {
     const xs = Object.values(reconciled.positions).map(({ x }) => x);
     const ys = Object.values(reconciled.positions).map(({ y }) => y);
     const center = {
-      x: (Math.min(...xs) + Math.max(...xs) + 228) / 2,
-      y: (Math.min(...ys) + Math.max(...ys) + 112) / 2,
+      x: (Math.min(...xs) + Math.max(...xs) + STRUCTURE_NODE_WIDTH) / 2,
+      y: (Math.min(...ys) + Math.max(...ys) + STRUCTURE_NODE_HEIGHT) / 2,
     };
     expect(reconciled.focusId).toBeNull();
     expect(reconciled.viewport.scale).toBe(session.viewport.scale);

@@ -5322,8 +5322,8 @@ path.structure-edge-label-leader.selected,
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
-  width: 228px;
-  height: 112px;
+  width: var(--structure-node-width);
+  height: var(--structure-node-height);
   border-radius: 9px;
   --structure-node-theme: var(--accent);
   --structure-node-outline: var(--line-strong);
