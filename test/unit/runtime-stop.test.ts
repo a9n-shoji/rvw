@@ -675,6 +675,66 @@ describe("explicit runtime stop", () => {
     expect(existsSync(databasePath)).toBe(false);
   });
 
+  it.each(["ECONNRESET", "EPIPE", "ECONNABORTED"])(
+    "converges when the socket resets before the stop request is written (%s)",
+    async (code) => {
+      writeFileSync(
+        `${socketPath}.owner`,
+        JSON.stringify({ pid: process.pid, token: ownerToken }),
+        { mode: 0o600 },
+      );
+      mockConnectionFailure(code, () => rmSync(`${socketPath}.owner`));
+      await expect(stopRuntime(databasePath, stopOptions)).resolves.toEqual({
+        ok: true,
+        stopped: false,
+        databasePath,
+      });
+      expect(existsSync(`${socketPath}.owner`)).toBe(false);
+      expect(existsSync(databasePath)).toBe(false);
+    },
+  );
+
+  it("times out rather than failing closed when a pre-request reset leaves the owner live", async () => {
+    writeFileSync(`${socketPath}.owner`, JSON.stringify({ pid: process.pid, token: ownerToken }), {
+      mode: 0o600,
+    });
+    mockConnectionFailure("ECONNRESET");
+    await expect(
+      stopRuntime(databasePath, { timeoutMs: 40, pollIntervalMs: 5 }),
+    ).rejects.toMatchObject({ code: "PROCESS_TIMEOUT" });
+    expect(existsSync(`${socketPath}.owner`)).toBe(true);
+  });
+
+  it("fails closed when an undelivered stop finds an owner lock with no pid", async () => {
+    writeFileSync(`${socketPath}.owner`, JSON.stringify({ token: ownerToken }), { mode: 0o600 });
+    mockConnectionFailure("ECONNRESET");
+    await expect(stopRuntime(databasePath, stopOptions)).rejects.toMatchObject({
+      code: "AGENT_SOCKET_UNAVAILABLE",
+      details: { reason: "unreadable-owner" },
+    });
+    expect(existsSync(`${socketPath}.owner`)).toBe(true);
+  });
+
+  it("rejects a replacement owner after a reset before the stop request is written", async () => {
+    writeFileSync(`${socketPath}.owner`, JSON.stringify({ pid: process.pid, token: ownerToken }), {
+      mode: 0o600,
+    });
+    mockConnectionFailure("ECONNRESET", () => {
+      writeFileSync(
+        `${socketPath}.owner`,
+        JSON.stringify({ pid: process.pid, token: replacementToken }),
+      );
+    });
+    await expect(stopRuntime(databasePath, stopOptions)).rejects.toMatchObject({
+      code: "AGENT_SOCKET_UNAVAILABLE",
+      details: { reason: "owner-changed" },
+    });
+    expect(JSON.parse(readFileSync(`${socketPath}.owner`, "utf8"))).toEqual({
+      pid: process.pid,
+      token: replacementToken,
+    });
+  });
+
   it.each([null, "ECONNRESET", "EPIPE"])(
     "waits for the pinned owner to disappear after a response-less disconnect (%s)",
     async (code) => {

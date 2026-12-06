@@ -780,6 +780,26 @@ function sameOwnerIdentity(
   return sameIdentity(left, right) && left?.token === right?.token;
 }
 
+// A reset before `connect` means the stop request was never written. That is not
+// an uncertain acknowledgement, so it follows the same path as a refused connection.
+function stopRequestWasNotDelivered(
+  response: Extract<AgentSocketResult<unknown>, { available: false }>,
+): boolean {
+  if (
+    response.reason === "socket-not-found" ||
+    response.reason === "connection-refused" ||
+    response.reason === "connection-closed"
+  ) {
+    return true;
+  }
+  if (response.reason !== "connection-error") return false;
+  const code =
+    response.details !== null && typeof response.details === "object" && "code" in response.details
+      ? response.details.code
+      : undefined;
+  return code === "ECONNRESET" || code === "ECONNABORTED" || code === "EPIPE";
+}
+
 /** Stop only the database-matched owner over its private socket. Never signal a recorded PID. */
 export async function stopRuntime(
   databaseFilePath = databasePathConfiguration().filePath,
@@ -904,7 +924,7 @@ export async function stopRuntime(
       while (sameOwnerIdentity(inspectOwnerIdentity(), parsed.data.ownerIdentity)) await wait();
       return { ok: true, stopped: true, databasePath };
     }
-    if (!["socket-not-found", "connection-refused"].includes(response.reason)) {
+    if (!stopRequestWasNotDelivered(response)) {
       throw unavailable(response.reason, response.details);
     }
     const currentOwner = inspectOwnerIdentity();
@@ -916,7 +936,15 @@ export async function stopRuntime(
     }
     if (observedOwner) {
       const ownerPid = socketOwnerPid(lockPath);
-      if (ownerPid === null) throw unavailable("unreadable-owner");
+      if (ownerPid === null) {
+        // The lock can disappear between the identity read and this pid read while another
+        // stop releases it. A second read that finds no owner has converged; a still-present
+        // lock with no pid stays fail-closed.
+        const reread = inspectOwnerIdentity();
+        if (reread === null) return { ok: true, stopped: false, databasePath };
+        if (!sameOwnerIdentity(reread, observedOwner)) throw unavailable("owner-changed");
+        throw unavailable("unreadable-owner");
+      }
       if (processIsAlive(ownerPid)) {
         await wait();
         continue;
