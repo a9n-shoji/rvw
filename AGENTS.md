@@ -33,6 +33,8 @@
 - Do not stop at a spike.
 - Prefer explicit errors over silent fallbacks.
 - Do not introduce Skill-less prompt support.
+- Follow `docs/releasing.md` for npm releases.
+- Do not publish to npm from local development or ordinary CI.
 
 ## Documentation
 
