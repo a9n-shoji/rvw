@@ -32,15 +32,15 @@ describe("git output bounds", () => {
   });
 
   it("rejects an unknown name-status code and a non-integer similarity", () => {
-    const invalid = expect.objectContaining({ code: "INTERNAL_ERROR" });
+    const invalid = { code: "INTERNAL_ERROR" } as const;
     expect(() => parseNameStatus(Buffer.from(["U", "conflict.ts", ""].join("\0")))).toThrow(
-      invalid,
+      expect.objectContaining(invalid),
     );
     expect(() => parseNameStatus(Buffer.from(["R1e2", "old.ts", "new.ts", ""].join("\0")))).toThrow(
-      invalid,
+      expect.objectContaining(invalid),
     );
     expect(() => parseNameStatus(Buffer.from(["R101", "old.ts", "new.ts", ""].join("\0")))).toThrow(
-      invalid,
+      expect.objectContaining(invalid),
     );
   });
 });
