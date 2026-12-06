@@ -1,4 +1,8 @@
-import type { CommentExactSource } from "../application/rvw-service.js";
+import type {
+  CommentExactSource,
+  CommentListContext,
+  WalkthroughListContext,
+} from "../application/rvw-service.js";
 import type {
   CodeReference,
   CommentPlacement,
@@ -8,6 +12,7 @@ import type {
   MappedRange,
   ReviewComment,
   Walkthrough,
+  WalkthroughListItem,
 } from "../domain/models.js";
 import type { SourceExcerpt } from "../domain/source-excerpt.js";
 import { htmlCommentAnchorSchema } from "../shared/html-comment-anchor.js";
@@ -313,21 +318,49 @@ export const commentGetOutputSchema = z
   })
   .strict();
 
+const commentListPageOutputSchema = z
+  .object({
+    offset: z.number().int().min(0),
+    limit: z.number().int().min(1).max(MAX_COMMENT_LIST_LIMIT),
+    returned: z.number().int().min(0),
+    total: z.number().int().min(0),
+    hasMore: z.boolean(),
+    nextOffset: z.number().int().min(0).nullable(),
+  })
+  .strict();
+
+const walkthroughListItemOutputSchema = z
+  .object({
+    id: z.uuid(),
+    ref: z
+      .string()
+      .regex(
+        /^rvw:\/\/walkthrough\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+      ),
+    title: z.string(),
+    sourceOid: z.string().regex(/^[0-9a-f]{40,64}$/i),
+    authorLabel: z.string().nullable(),
+    createdAt: z.string(),
+  })
+  .strict();
+
+const walkthroughListPageOutputSchema = z
+  .object({
+    offset: z.number().int().min(0),
+    limit: z.number().int().min(1).max(MAX_WALKTHROUGH_LIST_LIMIT),
+    returned: z.number().int().min(0),
+    total: z.number().int().min(0),
+    hasMore: z.boolean(),
+    nextOffset: z.number().int().min(0).nullable(),
+  })
+  .strict();
+
 export const commentListOutputSchema = z
   .object({
     ok: z.literal(true),
     pullRequest: commentPullRequestOutputSchema,
     state: z.enum(["unresolved", "resolved", "all"]),
-    page: z
-      .object({
-        offset: z.number().int().min(0),
-        limit: z.number().int().min(1).max(MAX_COMMENT_LIST_LIMIT),
-        returned: z.number().int().min(0),
-        total: z.number().int().min(0),
-        hasMore: z.boolean(),
-        nextOffset: z.number().int().min(0).nullable(),
-      })
-      .strict(),
+    page: commentListPageOutputSchema,
     comments: z.array(
       z
         .object({
@@ -363,32 +396,8 @@ export const walkthroughListOutputSchema = z
   .object({
     ok: z.literal(true),
     pullRequest: commentPullRequestOutputSchema,
-    walkthroughs: z.array(
-      z
-        .object({
-          id: z.uuid(),
-          ref: z
-            .string()
-            .regex(
-              /^rvw:\/\/walkthrough\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-            ),
-          title: z.string(),
-          sourceOid: z.string().regex(/^[0-9a-f]{40,64}$/i),
-          authorLabel: z.string().nullable(),
-          createdAt: z.string(),
-        })
-        .strict(),
-    ),
-    page: z
-      .object({
-        offset: z.number().int().min(0),
-        limit: z.number().int().min(1).max(MAX_WALKTHROUGH_LIST_LIMIT),
-        returned: z.number().int().min(0),
-        total: z.number().int().min(0),
-        hasMore: z.boolean(),
-        nextOffset: z.number().int().min(0).nullable(),
-      })
-      .strict(),
+    walkthroughs: z.array(walkthroughListItemOutputSchema),
+    page: walkthroughListPageOutputSchema,
   })
   .strict();
 
@@ -400,11 +409,35 @@ export type WalkthroughListOutput = z.infer<typeof walkthroughListOutputSchema>;
 // comment get passes these domain values through a strict schema. A key that
 // exists on the value and not on the schema is rejected at runtime (see the
 // Walkthrough `assets` omission fixed in 0.15.2). Structural assignability
-// allows extra keys, so the check is key-wise. Unions are checked per member:
-// keyof of a union is only the keys every member shares.
-type OutputSchemaKeys<Value> = Value extends unknown ? keyof Value : never;
+// allows extra keys, so the check is key-wise. A union member is compared with
+// the schema member that shares its discriminant. A key that only a sibling
+// variant declares does not cover it.
+type OutputVariantTag<Value> = Value extends {
+  kind: "document";
+  documentKind: infer DocumentKind extends string;
+}
+  ? { kind: "document"; documentKind: DocumentKind }
+  : Value extends { kind: infer Kind extends string }
+    ? { kind: Kind }
+    : Value extends { outdated: infer Outdated extends boolean }
+      ? { outdated: Outdated }
+      : never;
+
+type SchemaVariantFor<Parsed, Variant> = Parsed extends unknown
+  ? [OutputVariantTag<Parsed>, OutputVariantTag<Variant>] extends [
+      OutputVariantTag<Variant>,
+      OutputVariantTag<Parsed>,
+    ]
+    ? Parsed
+    : never
+  : never;
+
 type MissingOutputSchemaKeys<Value, Parsed> = Value extends unknown
-  ? Exclude<keyof Value, OutputSchemaKeys<Parsed>>
+  ? [OutputVariantTag<Value>] extends [never]
+    ? Exclude<keyof Value, keyof Parsed>
+    : [SchemaVariantFor<Parsed, Value>] extends [never]
+      ? keyof Value
+      : Exclude<keyof Value, keyof SchemaVariantFor<Parsed, Value>>
   : never;
 
 function assertOutputSchemaCovers<Value, Schema extends z.ZodType>(
@@ -522,5 +555,17 @@ assertOutputSchemaCovers<CommentExactSource, typeof exactSourceOutputSchema>(
 );
 assertOutputSchemaCovers<SourceExcerpt, typeof sourceExcerptOutputSchema>(
   sourceExcerptOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<WalkthroughListItem, typeof walkthroughListItemOutputSchema>(
+  walkthroughListItemOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<CommentListContext["page"], typeof commentListPageOutputSchema>(
+  commentListPageOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<WalkthroughListContext["page"], typeof walkthroughListPageOutputSchema>(
+  walkthroughListPageOutputSchema,
   true,
 );
