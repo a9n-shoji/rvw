@@ -15,8 +15,10 @@ describe("stored comment targets", () => {
   });
 
   it("rejects a target or document kind outside the schema", () => {
-    const invalid = expect.objectContaining({ code: "DATABASE_ERROR" });
-    expect(() => storedCommentTargetKind("repository_file")).toThrow(invalid);
-    expect(() => storedDocumentKind("walkthrough")).toThrow(invalid);
+    const invalid = { code: "DATABASE_ERROR" } as const;
+    expect(() => storedCommentTargetKind("repository_file")).toThrow(
+      expect.objectContaining(invalid),
+    );
+    expect(() => storedDocumentKind("walkthrough")).toThrow(expect.objectContaining(invalid));
   });
 });
