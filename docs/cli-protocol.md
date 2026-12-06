@@ -805,8 +805,8 @@ explicit socket makes the transport unavailable. Both expose `socketPath`, `sock
 `selectedTransport`, `selectedDatabasePath`, `fallbackReason`, and any OS-level `connectionDetails`.
 The non-JSON output shows the same diagnostic fields. The same socket also carries private
 `viewer.open` and `runtime.stop` lifecycle requests for `rvw` / `rvw open` and `rvw stop`.
-They are not advertised Agent capabilities. Internal socket protocol 8 rejects older, browser-owned
-runtimes; public Agent protocol 6 and its capabilities are unchanged.
+They are not advertised Agent capabilities. Internal socket protocol 9 rejects older, browser-owned
+runtimes; the public Agent protocol is 7.
 An atomic owner lock is acquired before Runtime, SQLite, or HTTP initialization. Exactly one runtime may
 serve a database path, while different database paths may have independent owners. A concurrent loser
 delegates its requested target to the owner and exits; if the owner is stopping, it retries ownership

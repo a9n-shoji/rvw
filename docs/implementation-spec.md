@@ -1664,7 +1664,7 @@ chmodしない。rvwが不足directory/fileを新規作成する場合はchmod�
 runtimeを持てる。通常の`rvw`と`rvw open`はこのsocketの内部`viewer.open`操作でactive runtimeを発見し、
 一覧またはrequested PRを同じHTTP originへ追加してURLを受け取る。`rvw stop`は同じsocketの内部
 `runtime.stop`操作で現在のdatabaseのruntimeだけを停止する。これらの内部操作は公開Agent capabilityにしない。
-内部socket protocolは8とし、旧browser管理runtimeとの混在を拒否する。一覧targetでは`list: true`を送り、
+内部socketは旧browser管理runtimeとの混在を拒否する。一覧targetでは`list: true`を送り、
 responseの`pullRequestId`は`null`にする。PR targetでは従来どおりreferenceを解決する。
 `viewer.open`はviewer leaseやstartup reservationを作らない。現在は投稿ごとの変更許可に合わせて公開CLI protocol 7、内部socket protocol 9を要求する。
 Agent CLIはDBを直接開く前に

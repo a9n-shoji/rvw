@@ -196,8 +196,8 @@ owner lock's release after cleanup; timeout is an error. A fresh UUID in each ow
 alongside file identity in the stop request, acknowledgement, and completion poll, preventing a
 replacement runtime from being targeted even if an inode is reused. Accepted application work drains
 even after its HTTP or socket client disconnects. `RVW_DATABASE_PATH` scopes
-both startup and stop. Private socket protocol 8 prevents reuse of older browser-owned runtimes; the
-public Agent protocol remains 6, and stop is not an advertised Agent capability. Explicit stop,
+both startup and stop. Private socket protocol 9 prevents reuse of older browser-owned runtimes; the
+public Agent protocol remains 7, and stop is not an advertised Agent capability. Explicit stop,
 SIGINT/SIGTERM, and process exit end the runtime; there is no browser-tab idle timeout.
 
 `--foreground` explicitly owns a terminal-attached runtime and conflicts with an existing owner.
