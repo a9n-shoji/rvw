@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { changedFilePath } from "../../domain/changed-file.js";
@@ -2403,6 +2404,12 @@ export function StructureViewer({
       data-neighborhood-depth={depth}
       data-label-spacing-pressure-count={labelSpacingPressureCount}
       data-label-fallback-count={labelFallbackCount}
+      style={
+        {
+          "--structure-node-width": `${STRUCTURE_NODE_WIDTH}px`,
+          "--structure-node-height": `${STRUCTURE_NODE_HEIGHT}px`,
+        } as CSSProperties
+      }
     >
       <header className="structure-header">
         <div className="structure-header-main">
