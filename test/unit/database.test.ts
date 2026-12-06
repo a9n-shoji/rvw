@@ -215,6 +215,16 @@ describe("RvwDatabase", () => {
     db.close();
   });
 
+  it("rejects a writer key whose branch percent-encoding is malformed", () => {
+    const db = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
+    const task = randomUUID();
+    db.activateCommentWatchTask(task);
+    expect(() => db.reserveCommentWatchWriter(task, 1, randomUUID(), "acme/repo#%")).toThrow(
+      expect.objectContaining({ code: "INVALID_INPUT" }),
+    );
+    db.close();
+  });
+
   it("upgrades saved v5 Regions without changing graph identity or other review tables", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-remove-regions-"));
     const filePath = path.join(directory, "rvw.db");
