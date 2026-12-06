@@ -399,18 +399,76 @@ export type WalkthroughListOutput = z.infer<typeof walkthroughListOutputSchema>;
 
 // comment get passes these domain values through a strict schema. A key that
 // exists on the value and not on the schema is rejected at runtime (see the
-// Walkthrough `assets` omission fixed in 0.15.2).
+// Walkthrough `assets` omission fixed in 0.15.2). Structural assignability
+// allows extra keys, so the check is key-wise. Unions are checked per member:
+// keyof of a union is only the keys every member shares.
+type OutputSchemaKeys<Value> = Value extends unknown ? keyof Value : never;
+type MissingOutputSchemaKeys<Value, Parsed> = Value extends unknown
+  ? Exclude<keyof Value, OutputSchemaKeys<Parsed>>
+  : never;
+
 function assertOutputSchemaCovers<Value, Schema extends z.ZodType>(
   schema: Schema,
-  proof: [Exclude<keyof Value, keyof z.infer<Schema>>] extends [never]
+  proof: [MissingOutputSchemaKeys<Value, z.infer<Schema>>] extends [never]
     ? true
     : {
         error: "Add these keys to the strict output schema before it parses the value";
-        missing: Exclude<keyof Value, keyof z.infer<Schema>>;
+        missing: MissingOutputSchemaKeys<Value, z.infer<Schema>>;
       },
 ): Schema {
   void proof;
   return schema;
+}
+
+// Zod's `.optional()` includes `| undefined` in the value. exactOptionalPropertyTypes
+// keeps that off the domain property, so compare the variants with undefined removed.
+type NormalizeOutputVariant<Value> = Value extends readonly unknown[]
+  ? Value
+  : Value extends object
+    ? { [Key in keyof Value]: Exclude<Value[Key], undefined> }
+    : Value;
+
+// A new union member is not caught by a key check when its keys already appear
+// on another member. Both directions fail that case: a domain variant the
+// schema cannot parse, or a schema variant the domain does not have.
+type OutputSchemaUnionGap<Domain, Parsed> = [NormalizeOutputVariant<Domain>] extends [
+  NormalizeOutputVariant<Parsed>,
+]
+  ? [NormalizeOutputVariant<Parsed>] extends [NormalizeOutputVariant<Domain>]
+    ? true
+    : {
+        error: "Remove the strict output schema variant that is not part of the domain union";
+        extra: Exclude<NormalizeOutputVariant<Parsed>, NormalizeOutputVariant<Domain>>;
+      }
+  : {
+      error: "Add a strict output schema variant before it parses this domain variant";
+      missing: Exclude<NormalizeOutputVariant<Domain>, NormalizeOutputVariant<Parsed>>;
+    };
+
+function assertOutputSchemaUnionMatches<Domain, Parsed>(
+  proof: OutputSchemaUnionGap<Domain, Parsed>,
+): void {
+  void proof;
+}
+
+// `resolved` is added by the CLI and is not a ReviewComment field. Dropping it
+// from the strict schema must fail here; a spread payload would still typecheck.
+type CliAddedField<Value, Key extends PropertyKey> = Key extends keyof Value
+  ? undefined extends Value[Key]
+    ? {
+        error: "This CLI-added field must be required on the strict output schema";
+        key: Key;
+      }
+    : true
+  : {
+      error: "Add this CLI-added field to the strict output schema before it parses the value";
+      missing: Key;
+    };
+
+function assertCliAddedField<Value, Key extends PropertyKey>(
+  proof: CliAddedField<Value, Key>,
+): void {
+  void proof;
 }
 
 assertOutputSchemaCovers<Walkthrough, typeof walkthroughOutputSchema>(
@@ -433,34 +491,27 @@ assertOutputSchemaCovers<CodeReference, typeof codeReferenceOutputSchema>(
   codeReferenceOutputSchema,
   true,
 );
-assertOutputSchemaCovers<
-  Extract<CommentTarget, { kind: "pull-request" }>,
-  typeof pullRequestCommentTargetOutputSchema
->(pullRequestCommentTargetOutputSchema, true);
-assertOutputSchemaCovers<
-  Extract<CommentTarget, { kind: "walkthrough" }>,
-  typeof walkthroughCommentTargetOutputSchema
->(walkthroughCommentTargetOutputSchema, true);
-assertOutputSchemaCovers<
-  Extract<CommentTarget, { documentKind: "pull-request-markdown" }>,
-  typeof pullRequestMarkdownCommentTargetOutputSchema
->(pullRequestMarkdownCommentTargetOutputSchema, true);
-assertOutputSchemaCovers<
-  Extract<CommentTarget, { documentKind: "repository-file" }>,
-  typeof repositoryCommentTargetOutputSchema
->(repositoryCommentTargetOutputSchema, true);
+assertOutputSchemaCovers<CommentTarget, typeof commentTargetOutputSchema>(
+  commentTargetOutputSchema,
+  true,
+);
+assertOutputSchemaUnionMatches<CommentTarget, z.infer<typeof commentTargetOutputSchema>>(true);
 assertOutputSchemaCovers<HtmlCommentAnchor, typeof htmlCommentAnchorSchema>(
   htmlCommentAnchorSchema,
   true,
 );
-assertOutputSchemaCovers<
-  Extract<CommentPlacement, { outdated: false }>,
-  typeof currentCommentPlacementOutputSchema
->(currentCommentPlacementOutputSchema, true);
-assertOutputSchemaCovers<
-  Extract<CommentPlacement, { outdated: true }>,
-  typeof outdatedCommentPlacementOutputSchema
->(outdatedCommentPlacementOutputSchema, true);
+assertOutputSchemaCovers<CommentPlacement, typeof commentPlacementOutputSchema>(
+  commentPlacementOutputSchema,
+  true,
+);
+assertOutputSchemaUnionMatches<CommentPlacement, z.infer<typeof commentPlacementOutputSchema>>(
+  true,
+);
+assertCliAddedField<z.infer<typeof reviewCommentOutputSchema>, "resolved">(true);
+assertCliAddedField<
+  z.infer<typeof commentListOutputSchema>["comments"][number]["comment"],
+  "resolved"
+>(true);
 assertOutputSchemaCovers<MappedRange, typeof mappedRangeOutputSchema>(
   mappedRangeOutputSchema,
   true,

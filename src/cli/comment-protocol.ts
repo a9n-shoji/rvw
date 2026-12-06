@@ -5,6 +5,7 @@ import type {
 } from "../application/rvw-service.js";
 import type { CommentTarget, PullRequest } from "../domain/models.js";
 import { MAX_COMMENT_LIST_BODY_PREVIEW_BYTES } from "../shared/constants.js";
+import { z } from "zod";
 import {
   commentGetOutputSchema,
   commentListOutputSchema,
@@ -92,7 +93,7 @@ export function formatCommentGetOutput(
   result: CommentReviewContext,
   options: { includePrBody?: boolean } = {},
 ): CommentGetOutput {
-  return commentGetOutputSchema.parse({
+  const output = {
     ok: true,
     pullRequest: formatPullRequest(result.pullRequest, {
       includeBody: options.includePrBody ?? false,
@@ -130,7 +131,8 @@ export function formatCommentGetOutput(
           }
         : null,
     },
-  });
+  } satisfies z.input<typeof commentGetOutputSchema>;
+  return commentGetOutputSchema.parse(output);
 }
 
 export function formatCommentWatchEvent(item: CommentWatchEventContext) {
@@ -144,7 +146,7 @@ export function formatCommentListOutput(
   result: CommentListContext,
   state: CommentListOptions["state"],
 ): CommentListOutput {
-  return commentListOutputSchema.parse({
+  const output = {
     ok: true,
     pullRequest: formatPullRequest(result.pullRequest),
     state,
@@ -172,5 +174,6 @@ export function formatCommentListOutput(
         latestPlacement,
       };
     }),
-  });
+  } satisfies z.input<typeof commentListOutputSchema>;
+  return commentListOutputSchema.parse(output);
 }
