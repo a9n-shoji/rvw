@@ -18,6 +18,7 @@ import {
   sourceAnchorFingerprint,
   structureSourceAnchor,
 } from "../../src/domain/source-reference.ts";
+import { DEFAULT_VIEWER_PORT } from "../../src/shared/constants.ts";
 import {
   walkthroughRepositoryPaths,
   walkthroughRepositorySources,
@@ -26,7 +27,7 @@ import {
 } from "./walkthrough-fixture.mjs";
 
 const host = "127.0.0.1";
-const port = Number(process.env.RVW_E2E_PORT ?? 43117);
+const port = Number(process.env.RVW_E2E_PORT ?? DEFAULT_VIEWER_PORT);
 const scenarioName = process.env.RVW_FIXTURE_SCENARIO ?? "contract";
 if (!new Set(["contract", "realistic", "dogfood"]).has(scenarioName)) {
   throw new Error(
