@@ -1,6 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { contractSemanticAnchors } from "../fixtures/contract/contract-structures.mjs";
+import {
+  STRUCTURE_NODE_HEIGHT,
+  STRUCTURE_NODE_WIDTH,
+} from "../../src/domain/structure-projection.js";
 
 const pullRequestId = "11111111-1111-4111-8111-111111111111";
 const primaryStructureId = "80000000-0000-4000-8000-000000000001";
@@ -634,31 +638,39 @@ test("maps a backend response contract into frontend React rendering", async ({ 
   }
 
   await viewer.getByRole("button", { name: "表示中を収める" }).click();
-  const compactMap = await viewer.evaluate((element) => {
-    const positions = [...element.querySelectorAll<HTMLElement>(".structure-node")].map((node) => ({
-      id: node.dataset.nodeId!,
-      x: Number.parseFloat(node.style.left),
-      y: Number.parseFloat(node.style.top),
-    }));
-    const byId = new Map(positions.map((point) => [point.id, point]));
-    const coreLandmarks = [
-      "order-detail-route",
-      "get-order-query",
-      "order-detail-contract",
-      "order-api-client",
-      "order-detail-page",
-    ].map((nodeId) => byId.get(nodeId)!);
-    const width =
-      Math.max(...positions.map(({ x }) => x + 228)) - Math.min(...positions.map(({ x }) => x));
-    const height =
-      Math.max(...positions.map(({ y }) => y + 112)) - Math.min(...positions.map(({ y }) => y));
-    return {
-      aspectRatio: width / height,
-      distinctCoreLandmarks: new Set(coreLandmarks.map(({ x, y }) => `${x}:${y}`)).size,
-      coreVerticalSpread:
-        Math.max(...coreLandmarks.map(({ y }) => y)) - Math.min(...coreLandmarks.map(({ y }) => y)),
-    };
-  });
+  const compactMap = await viewer.evaluate(
+    (element, nodeSize) => {
+      const positions = [...element.querySelectorAll<HTMLElement>(".structure-node")].map(
+        (node) => ({
+          id: node.dataset.nodeId!,
+          x: Number.parseFloat(node.style.left),
+          y: Number.parseFloat(node.style.top),
+        }),
+      );
+      const byId = new Map(positions.map((point) => [point.id, point]));
+      const coreLandmarks = [
+        "order-detail-route",
+        "get-order-query",
+        "order-detail-contract",
+        "order-api-client",
+        "order-detail-page",
+      ].map((nodeId) => byId.get(nodeId)!);
+      const width =
+        Math.max(...positions.map(({ x }) => x + nodeSize.width)) -
+        Math.min(...positions.map(({ x }) => x));
+      const height =
+        Math.max(...positions.map(({ y }) => y + nodeSize.height)) -
+        Math.min(...positions.map(({ y }) => y));
+      return {
+        aspectRatio: width / height,
+        distinctCoreLandmarks: new Set(coreLandmarks.map(({ x, y }) => `${x}:${y}`)).size,
+        coreVerticalSpread:
+          Math.max(...coreLandmarks.map(({ y }) => y)) -
+          Math.min(...coreLandmarks.map(({ y }) => y)),
+      };
+    },
+    { width: STRUCTURE_NODE_WIDTH, height: STRUCTURE_NODE_HEIGHT },
+  );
   expect(compactMap.aspectRatio).toBeLessThanOrEqual(2.6);
   expect(compactMap.distinctCoreLandmarks).toBe(5);
   expect(compactMap.coreVerticalSpread).toBeGreaterThan(300);
