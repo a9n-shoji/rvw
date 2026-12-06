@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
+import { DEFAULT_VIEWER_PORT } from "../../src/shared/constants.ts";
 
-const defaultPort = Number(process.env.RVW_E2E_PORT ?? 43117);
+const defaultPort = Number(process.env.RVW_E2E_PORT ?? DEFAULT_VIEWER_PORT);
 const fixtureBaseURL = `http://127.0.0.1:${defaultPort}`;
 const pullRequestId = "11111111-1111-4111-8111-111111111111";
 
