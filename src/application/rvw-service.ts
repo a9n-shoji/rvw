@@ -192,7 +192,7 @@ export interface CommentUpdateRequest {
   commentRef: string;
   reply: string;
   resolve: boolean;
-  authorLabel?: string | null;
+  authorLabel?: string | null | undefined;
   references?: CodeReference[] | undefined;
   idempotencyKey?: string | undefined;
 }
@@ -201,8 +201,8 @@ export interface CommentCreateRequest {
   pullRequest: string;
   target: CommentTargetRequest;
   body: string;
-  authorLabel?: string | null;
-  relatedCommitOid?: string | null;
+  authorLabel?: string | null | undefined;
+  relatedCommitOid?: string | null | undefined;
   references?: CodeReference[] | undefined;
 }
 
@@ -274,12 +274,12 @@ export interface CommentWatchContext {
 }
 
 export interface WalkthroughContentRequest {
-  assets?: WalkthroughAssetInput[];
+  assets?: WalkthroughAssetInput[] | undefined;
   sourceOid: string;
   title: string;
   body: string;
-  authorLabel?: string | null;
-  diagramBindings?: Record<string, string>;
+  authorLabel?: string | null | undefined;
+  diagramBindings?: Record<string, string> | undefined;
   references: WalkthroughReference[];
 }
 
@@ -1151,9 +1151,9 @@ export class RvwService {
 
   async syncPullRequest(input: {
     pullRequest: string;
-    commentUpdates?: CommentUpdateRequest[];
-    repositoryPath?: string;
-    allowUntracked?: boolean;
+    commentUpdates?: CommentUpdateRequest[] | undefined;
+    repositoryPath?: string | undefined;
+    allowUntracked?: boolean | undefined;
   }): Promise<SyncResult> {
     const current = this.resolveStoredPullRequest(input.pullRequest);
     const repository = input.repositoryPath
@@ -2766,11 +2766,15 @@ export class RvwService {
     pullRequest: PullRequest,
     input: WalkthroughContentRequest,
     existing?: Walkthrough,
-  ): Promise<
-    Omit<WalkthroughContentRequest, "diagramBindings"> & {
-      diagramBindings: Record<string, string>;
-    }
-  > {
+  ): Promise<{
+    sourceOid: string;
+    title: string;
+    body: string;
+    assets?: WalkthroughAssetInput[];
+    authorLabel?: string | null;
+    diagramBindings: Record<string, string>;
+    references: WalkthroughReference[];
+  }> {
     await this.assertCommitAvailable(pullRequest, input.sourceOid);
     const title = input.title.trim();
     if (title.length === 0 || title.length > MAX_WALKTHROUGH_TITLE_CHARACTERS) {
@@ -2958,13 +2962,13 @@ export class RvwService {
     uriOrId: string,
     input: {
       body: string;
-      allowChanges?: boolean;
-      relatedCommitOid?: string | null;
-      authorLabel?: string | null;
-      references?: CodeReference[];
-      idempotencyKey?: string;
-      lastModifiedBy?: CommentPostModifier;
-      watchTask?: CommentWatchTaskFence;
+      allowChanges?: boolean | undefined;
+      relatedCommitOid?: string | null | undefined;
+      authorLabel?: string | null | undefined;
+      references?: CodeReference[] | undefined;
+      idempotencyKey?: string | undefined;
+      lastModifiedBy?: CommentPostModifier | undefined;
+      watchTask?: CommentWatchTaskFence | undefined;
     },
   ) {
     if (input.allowChanges === true && input.lastModifiedBy !== "human") {
@@ -2987,14 +2991,18 @@ export class RvwService {
     });
     const write = (): CommentPost =>
       this.database.insertReply(id, {
-        ...input,
         allowChanges: input.allowChanges === true && input.lastModifiedBy === "human",
         body,
         references,
+        ...(input.relatedCommitOid === undefined
+          ? {}
+          : { relatedCommitOid: input.relatedCommitOid }),
+        ...(input.authorLabel === undefined ? {} : { authorLabel: input.authorLabel }),
         ...(input.lastModifiedBy === undefined ? {} : { lastModifiedBy: input.lastModifiedBy }),
         ...(input.idempotencyKey === undefined
           ? {}
           : {
+              idempotencyKey: input.idempotencyKey,
               idempotencyRequestHash: idempotencyRequestHash({
                 operation: "comment.reply",
                 ...(input.allowChanges ? { allowChanges: true } : {}),
@@ -3005,6 +3013,7 @@ export class RvwService {
                 references,
               }),
             }),
+        ...(input.watchTask === undefined ? {} : { watchTask: input.watchTask }),
       });
     return input.relatedCommitOid
       ? await this.writeWithRetainedCommit(pullRequest, input.relatedCommitOid, "comment", write)
