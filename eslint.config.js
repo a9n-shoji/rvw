@@ -40,10 +40,9 @@ export default tseslint.config(
       "no-restricted-syntax": [
         "error",
         {
-          selector:
-            "TSAsExpression[expression.type='TSAsExpression'][expression.typeAnnotation.type='TSUnknownKeyword']",
+          selector: "TSAsExpression[expression.type='TSAsExpression']",
           message:
-            "Do not double-cast through unknown. Parsed socket input must be assignable to the service parameter; add `| undefined` to optional fields instead of silencing exactOptionalPropertyTypes.",
+            "Do not double-cast parsed input, including through an alias of unknown or any. The value must be assignable to the service parameter; add `| undefined` to optional fields instead of asserting. This lint is a tripwire; the compiler check is the guarantee.",
         },
         {
           selector:
