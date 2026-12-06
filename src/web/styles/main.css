@@ -920,21 +920,13 @@ code {
   background: var(--accent);
 }
 .sidebar-stack {
-  --sidebar-stack-min-height: 102px;
-  --sidebar-stack-compact-share: 25%;
   display: flex;
-  min-height: 37px;
+  min-height: var(--sidebar-stack-collapsed-height);
   flex: 0 0 auto;
   flex-direction: column;
   border-bottom: 1px solid var(--line);
 }
-.sidebar-stack--code {
-  --sidebar-stack-min-height: 260px;
-  --sidebar-stack-compact-share: 58%;
-}
 .sidebar-stack--comments {
-  --sidebar-stack-min-height: 210px;
-  --sidebar-stack-compact-share: 28%;
   position: relative;
 }
 .sidebar-stack.is-expanded {
