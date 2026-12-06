@@ -1,4 +1,17 @@
+import type { CommentExactSource } from "../application/rvw-service.js";
+import type {
+  CodeReference,
+  CommentPlacement,
+  CommentPost,
+  CommentTarget,
+  HtmlCommentAnchor,
+  MappedRange,
+  ReviewComment,
+  Walkthrough,
+} from "../domain/models.js";
+import type { SourceExcerpt } from "../domain/source-excerpt.js";
 import { htmlCommentAnchorSchema } from "../shared/html-comment-anchor.js";
+import type { WalkthroughAssetMetadata } from "../shared/walkthrough-assets.js";
 import { z } from "zod";
 import {
   DEFAULT_COMMENT_LIST_LIMIT,
@@ -156,24 +169,26 @@ const commentListTargetOutputSchema = z.union([
     .strict(),
 ]);
 
+const mappedRangeOutputSchema = z
+  .object({ startLine: z.number().int(), endLine: z.number().int() })
+  .strict();
+const currentCommentPlacementOutputSchema = z
+  .object({
+    outdated: z.literal(false),
+    range: mappedRangeOutputSchema.nullable(),
+    path: z.string().nullable(),
+  })
+  .strict();
+const outdatedCommentPlacementOutputSchema = z
+  .object({
+    outdated: z.literal(true),
+    range: z.null(),
+    path: z.string().nullable(),
+  })
+  .strict();
 const commentPlacementOutputSchema = z.union([
-  z
-    .object({
-      outdated: z.literal(false),
-      range: z
-        .object({ startLine: z.number().int(), endLine: z.number().int() })
-        .strict()
-        .nullable(),
-      path: z.string().nullable(),
-    })
-    .strict(),
-  z
-    .object({
-      outdated: z.literal(true),
-      range: z.null(),
-      path: z.string().nullable(),
-    })
-    .strict(),
+  currentCommentPlacementOutputSchema,
+  outdatedCommentPlacementOutputSchema,
 ]);
 
 const codeReferenceOutputSchema = z
@@ -218,20 +233,17 @@ const reviewCommentOutputSchema = z
   })
   .strict();
 
+const walkthroughAssetMetadataOutputSchema = z
+  .object({
+    path: z.string(),
+    mediaType: z.string(),
+    byteLength: z.number().int().min(0),
+    sha256: z.string(),
+  })
+  .strict();
 const walkthroughOutputSchema = z
   .object({
-    assets: z
-      .array(
-        z
-          .object({
-            path: z.string(),
-            mediaType: z.string(),
-            byteLength: z.number().int().min(0),
-            sha256: z.string(),
-          })
-          .strict(),
-      )
-      .optional(),
+    assets: z.array(walkthroughAssetMetadataOutputSchema).optional(),
     id: z.string(),
     ref: z.string(),
     pullRequestId: z.string(),
@@ -384,3 +396,80 @@ export type CommentListOptions = z.infer<typeof commentListOptionsSchema>;
 export type CommentGetOutput = z.infer<typeof commentGetOutputSchema>;
 export type CommentListOutput = z.infer<typeof commentListOutputSchema>;
 export type WalkthroughListOutput = z.infer<typeof walkthroughListOutputSchema>;
+
+// comment get passes these domain values through a strict schema. A key that
+// exists on the value and not on the schema is rejected at runtime (see the
+// Walkthrough `assets` omission fixed in 0.15.2).
+function assertOutputSchemaCovers<Value, Schema extends z.ZodType>(
+  schema: Schema,
+  proof: [Exclude<keyof Value, keyof z.infer<Schema>>] extends [never]
+    ? true
+    : {
+        error: "Add these keys to the strict output schema before it parses the value";
+        missing: Exclude<keyof Value, keyof z.infer<Schema>>;
+      },
+): Schema {
+  void proof;
+  return schema;
+}
+
+assertOutputSchemaCovers<Walkthrough, typeof walkthroughOutputSchema>(
+  walkthroughOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<WalkthroughAssetMetadata, typeof walkthroughAssetMetadataOutputSchema>(
+  walkthroughAssetMetadataOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<ReviewComment, typeof reviewCommentOutputSchema>(
+  reviewCommentOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<CommentPost, typeof commentPostOutputSchema>(
+  commentPostOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<CodeReference, typeof codeReferenceOutputSchema>(
+  codeReferenceOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<
+  Extract<CommentTarget, { kind: "pull-request" }>,
+  typeof pullRequestCommentTargetOutputSchema
+>(pullRequestCommentTargetOutputSchema, true);
+assertOutputSchemaCovers<
+  Extract<CommentTarget, { kind: "walkthrough" }>,
+  typeof walkthroughCommentTargetOutputSchema
+>(walkthroughCommentTargetOutputSchema, true);
+assertOutputSchemaCovers<
+  Extract<CommentTarget, { documentKind: "pull-request-markdown" }>,
+  typeof pullRequestMarkdownCommentTargetOutputSchema
+>(pullRequestMarkdownCommentTargetOutputSchema, true);
+assertOutputSchemaCovers<
+  Extract<CommentTarget, { documentKind: "repository-file" }>,
+  typeof repositoryCommentTargetOutputSchema
+>(repositoryCommentTargetOutputSchema, true);
+assertOutputSchemaCovers<HtmlCommentAnchor, typeof htmlCommentAnchorSchema>(
+  htmlCommentAnchorSchema,
+  true,
+);
+assertOutputSchemaCovers<
+  Extract<CommentPlacement, { outdated: false }>,
+  typeof currentCommentPlacementOutputSchema
+>(currentCommentPlacementOutputSchema, true);
+assertOutputSchemaCovers<
+  Extract<CommentPlacement, { outdated: true }>,
+  typeof outdatedCommentPlacementOutputSchema
+>(outdatedCommentPlacementOutputSchema, true);
+assertOutputSchemaCovers<MappedRange, typeof mappedRangeOutputSchema>(
+  mappedRangeOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<CommentExactSource, typeof exactSourceOutputSchema>(
+  exactSourceOutputSchema,
+  true,
+);
+assertOutputSchemaCovers<SourceExcerpt, typeof sourceExcerptOutputSchema>(
+  sourceExcerptOutputSchema,
+  true,
+);
