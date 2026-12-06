@@ -44,11 +44,17 @@ describe("protocol version contract", () => {
 
   it("documents every current Structure warning code and additive unknown-code handling", () => {
     const protocol = readFileSync("docs/cli-protocol.md", "utf8");
-    const warningCodes: StructureAuthoringWarning["code"][] = [
+    const warningCodes = [
       "STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION",
       "STRUCTURE_LAYOUT_MAX_ROWS_HIGH",
       "STRUCTURE_LAYOUT_NON_FORWARD_DIRECTIONAL_LINK_RATIO_HIGH",
-    ];
+    ] as const satisfies readonly StructureAuthoringWarning["code"][];
+    type MissingStructureWarningCode = Exclude<
+      StructureAuthoringWarning["code"],
+      (typeof warningCodes)[number]
+    >;
+    const missingStructureWarningCodes: Record<MissingStructureWarningCode, true> = {};
+    expect(missingStructureWarningCodes).toEqual({});
     for (const code of warningCodes) expect(protocol).toContain(code);
     expect(protocol).toContain(
       "Consumers branch on `code`, never on the display-oriented `message`",
