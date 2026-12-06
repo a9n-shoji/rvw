@@ -35,6 +35,26 @@ export default tseslint.config(
     },
   },
   {
+    files: ["src/server/**/*.ts", "src/application/**/*.ts", "src/cli/**/*.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "TSAsExpression[expression.type='TSAsExpression'][expression.typeAnnotation.type='TSUnknownKeyword']",
+          message:
+            "Do not double-cast through unknown. Parsed socket input must be assignable to the service parameter; add `| undefined` to optional fields instead of silencing exactOptionalPropertyTypes.",
+        },
+        {
+          selector:
+            "TSAsExpression[typeAnnotation.type='TSTypeReference'][typeAnnotation.typeName.name='Parameters'], TSAsExpression[typeAnnotation.type='TSIndexedAccessType'][typeAnnotation.objectType.type='TSTypeReference'][typeAnnotation.objectType.typeName.name='Parameters']",
+          message:
+            "Do not assert parsed input to Parameters<...>. Make the service parameter accept the schema output, including `| undefined` on optional fields.",
+        },
+      ],
+    },
+  },
+  {
     files: ["skills/rvw-watch-comments/scripts/*.mjs"],
     ...tseslint.configs.disableTypeChecked,
   },

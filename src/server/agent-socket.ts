@@ -334,9 +334,7 @@ export async function dispatchAgentSocketRequest(
     }
     case "pr.sync": {
       const input = parseOperationInput("pr.sync", request.input);
-      return await service.syncPullRequest(
-        input as unknown as Parameters<RvwService["syncPullRequest"]>[0],
-      );
+      return await service.syncPullRequest(input);
     }
     case "pr.attach": {
       const input = parseOperationInput("pr.attach", request.input);
@@ -393,9 +391,7 @@ export async function dispatchAgentSocketRequest(
     }
     case "comment.create": {
       const input = parseOperationInput("comment.create", request.input);
-      return await service.createCommentForReference(
-        input as Parameters<RvwService["createCommentForReference"]>[0],
-      );
+      return await service.createCommentForReference(input);
     }
     case "comment.get": {
       const input = parseOperationInput("comment.get", request.input);
@@ -404,7 +400,7 @@ export async function dispatchAgentSocketRequest(
     case "comment.reply": {
       const input = parseOperationInput("comment.reply", request.input);
       return await service.replyToComment(input.uri, {
-        ...(input.reply as unknown as Parameters<RvwService["replyToComment"]>[1]),
+        ...input.reply,
         lastModifiedBy: "agent",
       });
     }
@@ -434,16 +430,11 @@ export async function dispatchAgentSocketRequest(
     }
     case "walkthrough.publish": {
       const input = parseOperationInput("walkthrough.publish", request.input);
-      return await service.publishWalkthrough(
-        input as Parameters<RvwService["publishWalkthrough"]>[0],
-      );
+      return await service.publishWalkthrough(input);
     }
     case "walkthrough.update": {
       const input = parseOperationInput("walkthrough.update", request.input);
-      return await service.updateWalkthrough(
-        input.uri,
-        input.content as unknown as Parameters<RvwService["updateWalkthrough"]>[1],
-      );
+      return await service.updateWalkthrough(input.uri, input.content);
     }
     case "walkthrough.delete.preview": {
       const input = parseOperationInput("walkthrough.delete.preview", request.input);
