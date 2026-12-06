@@ -780,8 +780,8 @@ function sameOwnerIdentity(
   return sameIdentity(left, right) && left?.token === right?.token;
 }
 
-// A reset before `connect` means the stop request was never written. That is not
-// an uncertain acknowledgement, so it follows the same path as a refused connection.
+// A reset before `connect` means the stop request was never written. Retry that
+// attempt. It is not evidence that the socket is stale or rvw-owned.
 function stopRequestWasNotDelivered(
   response: Extract<AgentSocketResult<unknown>, { available: false }>,
 ): boolean {
@@ -798,6 +798,14 @@ function stopRequestWasNotDelivered(
       ? response.details.code
       : undefined;
   return code === "ECONNRESET" || code === "ECONNABORTED" || code === "EPIPE";
+}
+
+// Only a missing listener is grounds to delete a socket file. A reset proves the
+// request was not sent; the inode check does not prove rvw ownership or liveness.
+function staleSocketMayBeRemoved(
+  response: Extract<AgentSocketResult<unknown>, { available: false }>,
+): boolean {
+  return response.reason === "socket-not-found" || response.reason === "connection-refused";
 }
 
 /** Stop only the database-matched owner over its private socket. Never signal a recorded PID. */
@@ -859,14 +867,28 @@ export async function stopRuntime(
     unlinkIfOwned(socketPath, identity);
   };
 
+  // The socket is released when its path is gone, or when the path is no longer the
+  // file observed while the owner was selected. A different inode is not deleted.
+  const socketReleased = (observed: SocketIdentity | null): boolean => {
+    const current = inspectIdentity(socketPath);
+    if (current === null) return true;
+    return observed !== null && !sameIdentity(current, observed);
+  };
+  const stoppedAfterOwnerLeft = (observed: SocketIdentity | null): RuntimeStopResult => {
+    if (socketReleased(observed)) return { ok: true, stopped: false, databasePath };
+    throw unavailable("socket-still-present");
+  };
+
   // Pin the selected owner across startup/shutdown retries. Never stop a replacement owner.
+  let observedSocket = inspectIdentity(socketPath);
   let targetOwner = inspectOwnerIdentity();
   while (true) {
-    const observedSocket = inspectIdentity(socketPath);
+    const previouslyObservedSocket = observedSocket;
+    observedSocket = inspectIdentity(socketPath);
     const observedOwner = inspectOwnerIdentity();
     if (targetOwner && !sameOwnerIdentity(targetOwner, observedOwner)) {
       if (observedOwner) throw unavailable("owner-changed");
-      return { ok: true, stopped: false, databasePath };
+      return stoppedAfterOwnerLeft(previouslyObservedSocket);
     }
     targetOwner ??= observedOwner;
     if (targetOwner?.token === null) {
@@ -929,7 +951,7 @@ export async function stopRuntime(
     }
     const currentOwner = inspectOwnerIdentity();
     if (observedOwner && currentOwner === null) {
-      return { ok: true, stopped: false, databasePath };
+      return stoppedAfterOwnerLeft(observedSocket);
     }
     if (currentOwner && !sameOwnerIdentity(currentOwner, observedOwner)) {
       throw unavailable("owner-changed");
@@ -938,10 +960,10 @@ export async function stopRuntime(
       const ownerPid = socketOwnerPid(lockPath);
       if (ownerPid === null) {
         // The lock can disappear between the identity read and this pid read while another
-        // stop releases it. A second read that finds no owner has converged; a still-present
-        // lock with no pid stays fail-closed.
+        // stop releases it. Convergence still requires the observed socket to be gone.
+        // A lock that remains but has no pid stays fail-closed.
         const reread = inspectOwnerIdentity();
-        if (reread === null) return { ok: true, stopped: false, databasePath };
+        if (reread === null) return stoppedAfterOwnerLeft(observedSocket);
         if (!sameOwnerIdentity(reread, observedOwner)) throw unavailable("owner-changed");
         throw unavailable("unreadable-owner");
       }
@@ -949,11 +971,14 @@ export async function stopRuntime(
         await wait();
         continue;
       }
+      if (!staleSocketMayBeRemoved(response)) throw unavailable(response.reason, response.details);
       // Recheck the dead owner token as well as its inode, as on startup.
       removeStaleSocket(observedSocket);
       unlinkOwnerIfOwned(lockPath, observedOwner, ownerPid);
-    } else {
+    } else if (staleSocketMayBeRemoved(response)) {
       removeStaleSocket(observedSocket);
+    } else {
+      throw unavailable(response.reason, response.details);
     }
     return { ok: true, stopped: false, databasePath };
   }
