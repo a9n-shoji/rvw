@@ -4025,3 +4025,12 @@ Limit API request bodies to 8 MiB before JSON parsing, including requests withou
 This leaves room for UTF-8 and JSON escaping of valid comment references while bounding buffering.
 Apply the existing 200-reference domain limit at the HTTP schema boundary too. These changes extend
 the security specification; shared-machine user isolation remains outside the product scope.
+
+## 2026-12-06: Drop the minimatch override once ESLint selects a patched release
+
+ESLint 10.16 requests minimatch `^11.0.5` and cross-spawn `^7.0.6`. typescript-eslint 8.74 requests
+minimatch `^11.0.1`. Resolving those ranges selects minimatch 11.0.10 and cross-spawn 7.1.2, which clear
+the advisories that 11.0.1 and 7.0.6 do not. This removes the `minimatch@<11.0.1` override recorded on
+2026-10-31. That override pinned the vulnerable 11.0.1 line, and these consumers no longer need it. Keep
+the Mermaid 11 KaTeX override. Mermaid 11.16.1 still requests DOMPurify `^3.3.3`; the lockfile resolves
+that range to 3.5.1, which covers the later DOMPurify advisories, so no DOMPurify override is added.
