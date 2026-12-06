@@ -33,7 +33,6 @@
 - Do not stop at a spike.
 - Prefer explicit errors over silent fallbacks.
 - Do not introduce Skill-less prompt support.
-- Do not publish to npm during Phase 1.
 
 ## Documentation
 
