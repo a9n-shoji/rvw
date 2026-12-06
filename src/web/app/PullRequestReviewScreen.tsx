@@ -72,6 +72,16 @@ import type { DisplayMode, ViewerNavigationTarget } from "../components/Document
 import { SearchPanel } from "../components/SearchPanel.js";
 import { QuickOpenPalette } from "../components/QuickOpenPalette.js";
 import { applyThemePreference, storeThemePreference, type ThemePreference } from "../theme.js";
+import {
+  CODE_STACK_COMPACT_SHARE,
+  CODE_STACK_COMPACT_SHARE_PERCENT,
+  CODE_STACK_MIN_HEIGHT_PX,
+  COLLAPSED_STACK_HEIGHT_PX,
+  COMMENTS_STACK_COMPACT_SHARE,
+  COMMENTS_STACK_COMPACT_SHARE_PERCENT,
+  COMMENTS_STACK_MIN_HEIGHT_PX,
+  sidebarStackStyle,
+} from "../sidebar-stack-bounds.js";
 import { ReviewTreeItems } from "../components/WalkthroughPanel.js";
 import type { MermaidReferencePeekResolution } from "../components/MermaidExpandedView.js";
 import {
@@ -153,12 +163,6 @@ const MAX_SIDEBAR_WIDTH = 560;
 const MIN_MAIN_VIEW_WIDTH = 500;
 const DEFAULT_PANE_SPLIT = 50;
 const MIN_PANE_WIDTH = 280;
-// Keep these drag bounds aligned with the sidebar stack constraints in main.css.
-const MIN_CODE_STACK_HEIGHT = 260;
-const CODE_STACK_COMPACT_SHARE = 0.58;
-const MIN_COMMENTS_STACK_HEIGHT = 210;
-const COMMENTS_STACK_COMPACT_SHARE = 0.28;
-const COLLAPSED_STACK_HEIGHT = 37;
 
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value));
@@ -173,10 +177,13 @@ function commentsStackHeightBounds(
   codeExpanded: boolean,
 ): { minimum: number; maximum: number } {
   const sidebarHeight = sidebar.getBoundingClientRect().height;
-  const minimum = Math.min(MIN_COMMENTS_STACK_HEIGHT, sidebarHeight * COMMENTS_STACK_COMPACT_SHARE);
+  const minimum = Math.min(
+    COMMENTS_STACK_MIN_HEIGHT_PX,
+    sidebarHeight * COMMENTS_STACK_COMPACT_SHARE,
+  );
   const reservedCodeHeight = codeExpanded
-    ? Math.min(MIN_CODE_STACK_HEIGHT, sidebarHeight * CODE_STACK_COMPACT_SHARE)
-    : COLLAPSED_STACK_HEIGHT;
+    ? Math.min(CODE_STACK_MIN_HEIGHT_PX, sidebarHeight * CODE_STACK_COMPACT_SHARE)
+    : COLLAPSED_STACK_HEIGHT_PX;
   return {
     minimum,
     maximum: Math.max(minimum, sidebarHeight - reservedCodeHeight),
@@ -592,7 +599,7 @@ export function PullRequestReviewScreen({
   const [codeExpanded, setCodeExpanded] = useState(true);
   const [commentsExpanded, setCommentsExpanded] = useState(false);
   const [commentsHeight, setCommentsHeight] = useState<number | null>(null);
-  const [commentsMeasuredHeight, setCommentsMeasuredHeight] = useState(COLLAPSED_STACK_HEIGHT);
+  const [commentsMeasuredHeight, setCommentsMeasuredHeight] = useState(COLLAPSED_STACK_HEIGHT_PX);
   const [codeNavigationMode, setCodeNavigationMode] = useState<"files" | "search">("files");
   const [treeMode, setTreeMode] = useState<"changed" | "all">("changed");
   const [viewerNavigationTargets, setViewerNavigationTargets] = useState<
@@ -2963,7 +2970,7 @@ export function PullRequestReviewScreen({
     documentWorkspace.documents.right.length > 0 || draggedDocumentKey !== null;
   const commentsHeightRange = commentsStackRef.current?.parentElement
     ? commentsStackHeightBounds(commentsStackRef.current.parentElement, codeExpanded)
-    : { minimum: MIN_COMMENTS_STACK_HEIGHT, maximum: window.innerHeight };
+    : { minimum: COMMENTS_STACK_MIN_HEIGHT_PX, maximum: window.innerHeight };
 
   const renderDocumentPane = (paneId: DocumentPaneId) => {
     const paneDocuments = documentWorkspace.documents[paneId];
@@ -3429,6 +3436,7 @@ export function PullRequestReviewScreen({
         <aside className="sidebar" aria-label="レビューサイドバー">
           <section
             className={`sidebar-stack sidebar-stack--code${codeExpanded ? " is-expanded" : ""}`}
+            style={sidebarStackStyle(CODE_STACK_MIN_HEIGHT_PX, CODE_STACK_COMPACT_SHARE_PERCENT)}
           >
             <div className="sidebar-stack-header">
               <button
@@ -3548,11 +3556,15 @@ export function PullRequestReviewScreen({
           <section
             ref={commentsStackRef}
             className={`sidebar-stack sidebar-stack--comments${commentsExpanded ? " is-expanded" : ""}`}
-            style={
-              commentsExpanded && commentsHeight !== null
+            style={{
+              ...sidebarStackStyle(
+                COMMENTS_STACK_MIN_HEIGHT_PX,
+                COMMENTS_STACK_COMPACT_SHARE_PERCENT,
+              ),
+              ...(commentsExpanded && commentsHeight !== null
                 ? { flex: `0 0 ${commentsHeight}px` }
-                : undefined
-            }
+                : {}),
+            }}
           >
             {commentsExpanded && (
               <div
