@@ -8,7 +8,7 @@ const currentPortDocs = [
   "docs/usage.md",
   "docs/architecture.md",
   "docs/implementation-spec.md",
-];
+] as const;
 
 const valueMarker = /<!-- rvw-value:([A-Z0-9_]+) -->([\s\S]*?)<!-- \/rvw-value -->/g;
 
