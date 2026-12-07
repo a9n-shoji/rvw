@@ -7,7 +7,12 @@ import openBrowser from "open";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRuntime, type Runtime } from "../../src/application/runtime.js";
 import type { RvwService } from "../../src/application/rvw-service.js";
-import { createProgram, runCli, viewerLaunchOptions } from "../../src/cli/main.js";
+import {
+  createProgram,
+  runCli,
+  viewerLaunchOptions,
+  waitForCommentWatchInterval,
+} from "../../src/cli/main.js";
 import { structurePublishInputSchema, walkthroughListOutputSchema } from "../../src/cli/schemas.js";
 import type {
   CommentPost,
@@ -342,6 +347,49 @@ describe("CLI protocol discovery", () => {
       },
       { type: "stopped", cursor: "next-cursor" },
     ]);
+  });
+
+  it("ends a comment watch poll when SIGINT arrives and keeps the listener until stopped", async () => {
+    const sigintBefore = process.listenerCount("SIGINT");
+    const listCommentPostEvents = vi.fn().mockReturnValue({
+      databaseId: "0123456789abcdef0123456789abcdef",
+      startCursor: "previous-cursor",
+      cursor: "next-cursor",
+      anchoredAtCurrent: true,
+      hasMore: false,
+      events: [],
+    });
+    const { runtime } = mockRuntime({ listCommentPostEvents });
+    const readStdout = captureJsonSequence();
+    const pending = createProgram(() => runtime).parseAsync([
+      "node",
+      "rvw",
+      "comment",
+      "watch",
+      "--interval",
+      "300",
+      "--json-seq",
+    ]);
+    await vi.waitFor(() =>
+      expect(readStdout()).toContainEqual(expect.objectContaining({ type: "ready" })),
+    );
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore + 1);
+    process.emit("SIGINT");
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore + 1);
+    await pending;
+    expect(readStdout().at(-1)).toEqual({ type: "stopped", cursor: "next-cursor" });
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
+  });
+
+  it("resolves a comment watch interval when stop wins the race with the timer", async () => {
+    const stopped = Promise.withResolvers<void>();
+    const waiting = waitForCommentWatchInterval(300_000, stopped.promise);
+    const outcome = Promise.race([
+      waiting.then(() => "done"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 500)),
+    ]);
+    stopped.resolve();
+    await expect(outcome).resolves.toBe("done");
   });
 
   it("activates a logical comment watch task and returns its shared generation", async () => {
