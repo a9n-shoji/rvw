@@ -11,6 +11,7 @@ import {
 } from "../shared/constants.js";
 import { codeReferenceInputSchema } from "../application/agent-command-schemas.js";
 import { themePreferences } from "../shared/preferences.js";
+import { canonicalInteger } from "../shared/canonical-integer.js";
 
 const nullableLine = z.number().int().positive().nullable();
 
@@ -55,13 +56,12 @@ export const structureDeleteSchema = z.object({ expectedUpdatedAt: z.string().mi
 
 export const themePreferenceSchema = z.object({ themePreference: z.enum(themePreferences) });
 export const pullRequestListQuerySchema = z.object({
-  offset: z.coerce.number().int().min(0).default(0),
-  limit: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_PULL_REQUEST_LIST_LIMIT)
-    .default(DEFAULT_PULL_REQUEST_LIST_LIMIT),
+  offset: canonicalInteger({ min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
+  limit: canonicalInteger({
+    min: 1,
+    max: MAX_PULL_REQUEST_LIST_LIMIT,
+    fallback: DEFAULT_PULL_REQUEST_LIST_LIMIT,
+  }),
   hideArchived: z
     .enum(["true", "false"])
     .default("true")

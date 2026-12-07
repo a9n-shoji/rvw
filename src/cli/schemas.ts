@@ -18,6 +18,7 @@ import type { SourceExcerpt } from "../domain/source-excerpt.js";
 import { htmlCommentAnchorSchema } from "../shared/html-comment-anchor.js";
 import type { WalkthroughAssetMetadata } from "../shared/walkthrough-assets.js";
 import { z } from "zod";
+import { canonicalInteger } from "../shared/canonical-integer.js";
 import {
   DEFAULT_COMMENT_LIST_LIMIT,
   DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS,
@@ -43,39 +44,35 @@ export {
 
 export const commentListOptionsSchema = z.object({
   state: z.enum(["unresolved", "resolved", "all"]).default("unresolved"),
-  limit: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_COMMENT_LIST_LIMIT)
-    .default(DEFAULT_COMMENT_LIST_LIMIT),
-  offset: z.coerce.number().int().min(0).default(0),
+  limit: canonicalInteger({
+    min: 1,
+    max: MAX_COMMENT_LIST_LIMIT,
+    fallback: DEFAULT_COMMENT_LIST_LIMIT,
+  }),
+  offset: canonicalInteger({ min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
 });
 
 export const walkthroughListOptionsSchema = z.object({
-  limit: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_WALKTHROUGH_LIST_LIMIT)
-    .default(DEFAULT_WALKTHROUGH_LIST_LIMIT),
-  offset: z.coerce.number().int().min(0).default(0),
+  limit: canonicalInteger({
+    min: 1,
+    max: MAX_WALKTHROUGH_LIST_LIMIT,
+    fallback: DEFAULT_WALKTHROUGH_LIST_LIMIT,
+  }),
+  offset: canonicalInteger({ min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
 });
 
 export const commentWatchOptionsSchema = z.object({
   after: z.string().min(1).max(512).optional(),
-  interval: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_COMMENT_WATCH_INTERVAL_SECONDS)
-    .default(DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS),
-  limit: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_COMMENT_WATCH_LIMIT)
-    .default(DEFAULT_COMMENT_WATCH_LIMIT),
+  interval: canonicalInteger({
+    min: 1,
+    max: MAX_COMMENT_WATCH_INTERVAL_SECONDS,
+    fallback: DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS,
+  }),
+  limit: canonicalInteger({
+    min: 1,
+    max: MAX_COMMENT_WATCH_LIMIT,
+    fallback: DEFAULT_COMMENT_WATCH_LIMIT,
+  }),
   once: z.boolean().optional().default(false),
   jsonSeq: z.literal(true),
 });
