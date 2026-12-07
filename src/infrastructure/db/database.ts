@@ -744,7 +744,12 @@ export class RvwDatabase {
         ok: false,
         error: new RvwError("DATABASE_ERROR", "databaseへの実書き込み試験に失敗しました。", {
           cause: error,
-          details: { databasePath: this.filePath },
+          details: {
+            databasePath: this.filePath,
+            database: {
+              message: error instanceof Error ? error.message : "databaseの操作に失敗しました。",
+            },
+          },
         }).toJSON(),
       };
     }
