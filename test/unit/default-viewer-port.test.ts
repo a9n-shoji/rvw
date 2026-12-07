@@ -12,6 +12,20 @@ const currentPortDocs = [
 
 const valueMarker = /<!-- rvw-value:([A-Z0-9_]+) -->(\d+)<!-- \/rvw-value -->/g;
 
+function withPortEnv(values: Record<string, string>, run: () => void): void {
+  const previous = new Map<string, string | undefined>();
+  for (const name of Object.keys(values)) previous.set(name, process.env[name]);
+  Object.assign(process.env, values);
+  try {
+    run();
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
 describe("e2e viewer port", () => {
   it("uses the product default and rejects an override that is not a port", () => {
     expect(resolveE2eViewerPort(undefined)).toBe(DEFAULT_VIEWER_PORT);
@@ -23,6 +37,16 @@ describe("e2e viewer port", () => {
     expect(() => resolveE2eViewerPort("1e2")).toThrow(/RVW_E2E_PORT/);
     expect(() => resolveE2eViewerPort("65536")).toThrow(/RVW_E2E_PORT/);
     expect(() => resolveRealisticE2ePort(undefined, 65_535)).toThrow(/RVW_REALISTIC_E2E_PORT/);
+  });
+
+  it("keeps an explicit unset override on the product default while the environment is set", () => {
+    withPortEnv({ RVW_E2E_PORT: "44001", RVW_REALISTIC_E2E_PORT: "44002" }, () => {
+      expect(resolveE2eViewerPort(undefined)).toBe(DEFAULT_VIEWER_PORT);
+      expect(resolveRealisticE2ePort(undefined, DEFAULT_VIEWER_PORT)).toBe(DEFAULT_VIEWER_PORT + 1);
+      expect(() => resolveRealisticE2ePort(undefined, 65_535)).toThrow(/RVW_REALISTIC_E2E_PORT/);
+      expect(resolveE2eViewerPort(process.env.RVW_E2E_PORT)).toBe(44001);
+      expect(resolveRealisticE2ePort(process.env.RVW_REALISTIC_E2E_PORT, 44001)).toBe(44002);
+    });
   });
 
   it("keeps every documented default viewer port equal to the shared constant", () => {

@@ -27,7 +27,7 @@ import {
 } from "./walkthrough-fixture.mjs";
 
 const host = "127.0.0.1";
-const port = resolveE2eViewerPort();
+const port = resolveE2eViewerPort(process.env.RVW_E2E_PORT);
 const scenarioName = process.env.RVW_FIXTURE_SCENARIO ?? "contract";
 if (!new Set(["contract", "realistic", "dogfood"]).has(scenarioName)) {
   throw new Error(

@@ -13,17 +13,20 @@ function parsePort(raw: string, name: string): number {
   return port;
 }
 
-/** Port for the contract e2e server. An unset override is the product default. */
-export function resolveE2eViewerPort(raw: string | undefined = process.env.RVW_E2E_PORT): number {
+/**
+ * Port for the contract e2e server.
+ * `undefined` is the product default and does not read the environment.
+ */
+export function resolveE2eViewerPort(raw: string | undefined): number {
   if (raw === undefined) return DEFAULT_VIEWER_PORT;
   return parsePort(raw, "RVW_E2E_PORT");
 }
 
-/** Port for the realistic e2e server. Unset means the contract port plus one. */
-export function resolveRealisticE2ePort(
-  raw: string | undefined = process.env.RVW_REALISTIC_E2E_PORT,
-  base = resolveE2eViewerPort(),
-): number {
+/**
+ * Port for the realistic e2e server.
+ * An unset override is the contract port plus one and does not read the environment.
+ */
+export function resolveRealisticE2ePort(raw: string | undefined, base: number): number {
   if (raw === undefined) {
     if (base >= MAX_PORT) {
       throw new Error("RVW_REALISTIC_E2E_PORT is required when the contract port is 65535.");
