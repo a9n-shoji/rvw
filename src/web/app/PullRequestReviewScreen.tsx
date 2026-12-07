@@ -1984,7 +1984,7 @@ export function PullRequestReviewScreen({
           queryKey: ["pull-request", pullRequestId],
           exact: true,
         });
-        await invalidateFailedPlacementQueries(queryClient);
+        await invalidateFailedPlacementQueries(queryClient, pullRequestId);
         return;
       }
       const revisionSnapshot: ChangeSequenceResponse = {
@@ -2001,7 +2001,7 @@ export function PullRequestReviewScreen({
       }
       queryClient.setQueryData<ChangeSequenceResponse>(["change-sequence"], revisionSnapshot);
       queryClient.setQueryData(["pull-request", pullRequestId], result);
-      await invalidateFailedPlacementQueries(queryClient);
+      await invalidateFailedPlacementQueries(queryClient, pullRequestId);
       const commitRangeUnchanged =
         refreshStart.commitRangeInteractionRevision === commitRangeInteractionRevision.current;
       const wasAtLatest = refreshStart.selectedOid === refreshStart.latestHeadOid;

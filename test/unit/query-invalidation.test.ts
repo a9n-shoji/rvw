@@ -73,29 +73,39 @@ describe("placement failure recovery", () => {
     ).toBe(true);
   });
 
-  it("invalidates only cached placement queries containing item failures", async () => {
+  it("invalidates only this pull request's cached placement queries containing item failures", async () => {
+    const pullRequestId = "11111111-1111-4111-8111-111111111111";
+    const otherPullRequestId = "22222222-2222-4222-8222-222222222222";
+    const failedKey = ["comment-placements", "sidebar", pullRequestId, "failed"] as const;
+    const healthyKey = ["comment-placements", "sidebar", pullRequestId, "healthy"] as const;
+    const walkthroughKey = [
+      "walkthrough-comment-placements",
+      pullRequestId,
+      "walkthrough",
+    ] as const;
+    const otherWalkthroughKey = [
+      "walkthrough-comment-placements",
+      otherPullRequestId,
+      "walkthrough",
+    ] as const;
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    queryClient.setQueryData(["comment-placements", "sidebar", "failed"], partialPlacement);
-    queryClient.setQueryData(["comment-placements", "sidebar", "healthy"], successfulPlacement);
-    queryClient.setQueryData(["walkthrough-comment-placements", "failed"], partialPlacement);
-    queryClient.setQueryData(["comments", "unrelated"], {
+    queryClient.setQueryData(failedKey, partialPlacement);
+    queryClient.setQueryData(healthyKey, successfulPlacement);
+    queryClient.setQueryData(walkthroughKey, partialPlacement);
+    queryClient.setQueryData(otherWalkthroughKey, partialPlacement);
+    queryClient.setQueryData(["comments", pullRequestId], {
       comments: [{ id: "comment", body: "not a placement" }],
     });
 
-    await invalidateFailedPlacementQueries(queryClient);
+    await invalidateFailedPlacementQueries(queryClient, pullRequestId);
 
-    expect(
-      queryClient.getQueryState(["comment-placements", "sidebar", "failed"])?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(["walkthrough-comment-placements", "failed"])?.isInvalidated,
-    ).toBe(true);
-    expect(
-      queryClient.getQueryState(["comment-placements", "sidebar", "healthy"])?.isInvalidated,
-    ).toBe(false);
-    expect(queryClient.getQueryState(["comments", "unrelated"])?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(failedKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(walkthroughKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(healthyKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(otherWalkthroughKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(["comments", pullRequestId])?.isInvalidated).toBe(false);
   });
 });
 

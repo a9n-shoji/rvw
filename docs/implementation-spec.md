@@ -1202,8 +1202,8 @@ PR Markdown targetがある場合だけtitle/bodyから導出したcontent finge
 resolverはrequest内でcommit availability、source/destination pairのchanged files、PR/OID/pathのdocumentを
 Promiseごと共有し、最大4commentの固定並列度で処理する。cacheへPromiseを登録してからawaitし、同じGit処理の
 同時missを重複起動しない。
-item failureは成功cacheに含まれるため、affected threadに明示的な再試行を表示する。GitHub同期成功時もfailureを含む
-placement queryだけをinvalidateする。optimistic annotationはbatchが当該commentの成功、failure、missingを返した時点で終了し、
+item failureは成功cacheに含まれるため、affected threadに明示的な再試行を表示する。GitHub同期成功時も、そのPRの
+failureを含むplacement queryだけをinvalidateする。別PRの失敗cacheは対象にしない。optimistic annotationはbatchが当該commentの成功、failure、missingを返した時点で終了し、
 outdatedまたはfailureなら仮の行表示を残さない。
 
 ### 6.5 Comment navigationとコピー

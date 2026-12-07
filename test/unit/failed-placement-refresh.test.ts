@@ -2,9 +2,9 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import {
   failedPlacementRefreshForCommentSet,
-  placementQueryBelongsToPullRequest,
   refreshFailedPlacementCaches,
 } from "../../src/web/failed-placement-refresh.js";
+import { placementQueryBelongsToPullRequest } from "../../src/web/query-invalidation.js";
 
 const pullRequestId = "11111111-1111-4111-8111-111111111111";
 const otherPullRequestId = "22222222-2222-4222-8222-222222222222";

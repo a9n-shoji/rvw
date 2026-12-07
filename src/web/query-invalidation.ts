@@ -1,4 +1,4 @@
-import type { InvalidateQueryFilters, QueryClient } from "@tanstack/react-query";
+import type { InvalidateQueryFilters, QueryClient, QueryKey } from "@tanstack/react-query";
 import type { CommentPlacementBatchResult } from "../domain/models.js";
 import type { ChangeSequenceResponse } from "./api.js";
 
@@ -64,8 +64,23 @@ export function placementQueryHasFailures(value: unknown): boolean {
   return placementResponse(value)?.comments.some(({ failures }) => failures.length > 0) ?? false;
 }
 
-export async function invalidateFailedPlacementQueries(queryClient: QueryClient): Promise<void> {
+/** Comment placement caches are scoped by pull request, including inactive documents. */
+export function placementQueryBelongsToPullRequest(
+  queryKey: QueryKey,
+  pullRequestId: string,
+): boolean {
+  if (queryKey[0] === "comment-placements") return queryKey[2] === pullRequestId;
+  if (queryKey[0] === "walkthrough-comment-placements") return queryKey[1] === pullRequestId;
+  return false;
+}
+
+export async function invalidateFailedPlacementQueries(
+  queryClient: QueryClient,
+  pullRequestId: string,
+): Promise<void> {
   await cancelAndInvalidateQueries(queryClient, {
-    predicate: ({ state }) => placementQueryHasFailures(state.data),
+    predicate: ({ queryKey, state }) =>
+      placementQueryBelongsToPullRequest(queryKey, pullRequestId) &&
+      placementQueryHasFailures(state.data),
   });
 }

@@ -1,20 +1,10 @@
 import { useEffect, useRef } from "react";
-import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { cancelAndInvalidateQueries, placementQueryHasFailures } from "./query-invalidation.js";
+import type { QueryClient } from "@tanstack/react-query";
+import { invalidateFailedPlacementQueries } from "./query-invalidation.js";
 
 export interface FailedPlacementCommentSnapshot {
   pullRequestId: string;
   comments: unknown;
-}
-
-/** Comment placement caches are scoped by pull request, including inactive documents. */
-export function placementQueryBelongsToPullRequest(
-  queryKey: QueryKey,
-  pullRequestId: string,
-): boolean {
-  if (queryKey[0] === "comment-placements") return queryKey[2] === pullRequestId;
-  if (queryKey[0] === "walkthrough-comment-placements") return queryKey[1] === pullRequestId;
-  return false;
 }
 
 /**
@@ -40,11 +30,7 @@ export async function refreshFailedPlacementCaches(
   queryClient: QueryClient,
   pullRequestId: string,
 ): Promise<void> {
-  await cancelAndInvalidateQueries(queryClient, {
-    predicate: ({ queryKey, state }) =>
-      placementQueryBelongsToPullRequest(queryKey, pullRequestId) &&
-      placementQueryHasFailures(state.data),
-  });
+  await invalidateFailedPlacementQueries(queryClient, pullRequestId);
 }
 
 export function useRefreshFailedPlacementCaches(
