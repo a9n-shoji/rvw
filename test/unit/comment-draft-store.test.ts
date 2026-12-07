@@ -113,6 +113,32 @@ describe("comment draft store", () => {
     expect(readCommentReplyDraft(pullRequestId, key).body).toBe("");
   });
 
+  it("does not move a reply whose path only shares a colon-separated prefix", () => {
+    const shortPath: ActiveDocument = { kind: "repository-file", path: "foo" };
+    const colonPath: ActiveDocument = { kind: "repository-file", path: "foo:bar.ts" };
+    const previous = workspace([shortPath, colonPath], []);
+    const next = moveDocumentToPane(previous, shortPath, "left", "right");
+    const shortSource = `inline:${commentReplyDraftScope("left", shortPath)}:comment-1`;
+    const shortTarget = `inline:${commentReplyDraftScope("right", shortPath)}:comment-1`;
+    const colonSource = `inline:${commentReplyDraftScope("left", colonPath)}:mermaid:1-2:comment-2`;
+    writeCommentReplyDraft(pullRequestId, shortSource, {
+      ...readCommentReplyDraft(pullRequestId, shortSource),
+      body: "短いpathの返信",
+    });
+    writeCommentReplyDraft(pullRequestId, colonSource, {
+      ...readCommentReplyDraft(pullRequestId, colonSource),
+      body: "コロンを含むpathの返信",
+    });
+
+    expect(moveCommentDraftsForWorkspaceTransition(pullRequestId, previous, next)).toEqual({
+      status: "applied",
+      commentDraftsMoved: false,
+    });
+    expect(readCommentReplyDraft(pullRequestId, shortTarget).body).toBe("短いpathの返信");
+    expect(readCommentReplyDraft(pullRequestId, colonSource).body).toBe("コロンを含むpathの返信");
+    expect(readCommentReplyDraft(pullRequestId, shortSource).body).toBe("");
+  });
+
   it("moves reply and new-comment drafts with an explicit tab transition", () => {
     const document: ActiveDocument = { kind: "repository-file", path: "src/example.ts" };
     const previous = workspace([{ kind: "pull-request-markdown" }, document], []);

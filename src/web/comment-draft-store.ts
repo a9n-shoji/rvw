@@ -1,7 +1,6 @@
 import type { SelectedLineRange } from "@pierre/diffs/react";
 import {
   documentPaneTransitions,
-  documentPaneTabKey,
   documentTabKey,
   type ActiveDocument,
   type DocumentPaneId,
@@ -106,8 +105,12 @@ export function subscribeCommentReplyDrafts(listener: () => void): () => void {
   return () => replyDraftListeners.delete(listener);
 }
 
+/**
+ * Pane and document identity, terminated so one path cannot be a prefix of another.
+ * `file:foo` and `file:foo:bar` would otherwise share the `inline:` reply-draft prefix.
+ */
 export function commentReplyDraftScope(pane: DocumentPaneId, document: ActiveDocument): string {
-  return documentPaneTabKey(pane, document);
+  return `${pane}\u0000${documentTabKey(document)}\u0000`;
 }
 
 function commentReplyDraftMovesForDocument(
