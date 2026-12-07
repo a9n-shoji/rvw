@@ -112,6 +112,7 @@ import {
   moveCommentDraftsForWorkspaceTransition,
 } from "../comment-draft-store.js";
 import { deriveDocumentViewerState, type ReferenceDisplayState } from "../document-viewer-state.js";
+import { useRefreshFailedPlacementCaches } from "../failed-placement-refresh.js";
 import { gitBackedQueryBelongsToPullRequest } from "../git-backed-query.js";
 import {
   cancelAndInvalidateQueries,
@@ -1680,6 +1681,12 @@ export function PullRequestReviewScreen({
         : undefined,
   });
   const comments = commentsQuery.data?.comments ?? [];
+  useRefreshFailedPlacementCaches(
+    queryClient,
+    pullRequestId,
+    commentsQuery.data?.comments,
+    commentsQuery.isSuccess,
+  );
   const unresolvedCommentCount = comments.filter((comment) => !comment.resolvedAt).length;
   const walkthroughsQuery = useQuery({
     queryKey: ["walkthroughs", pullRequestId],

@@ -5,7 +5,6 @@ import {
   type RenderMarkdownCommentContainer,
 } from "./MarkdownCommentContainer.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRefreshFailedPlacements } from "../failed-placement-refresh.js";
 import {
   Children,
   createContext,
@@ -938,6 +937,7 @@ export function WalkthroughViewer({
   const placementQuery = useQuery({
     queryKey: [
       "walkthrough-comment-placements",
+      walkthrough.pullRequestId,
       walkthrough.id,
       walkthrough.body,
       placementComments.map((comment) => [comment.id, comment.target]),
@@ -952,16 +952,6 @@ export function WalkthroughViewer({
     enabled: placementComments.length > 0,
     staleTime: Number.POSITIVE_INFINITY,
   });
-  const failedPlacementKey = useMemo(
-    () => ["walkthrough-comment-placements", walkthrough.id] as const,
-    [walkthrough.id],
-  );
-  useRefreshFailedPlacements(
-    queryClient,
-    failedPlacementKey,
-    placementComments,
-    placementQuery.data,
-  );
   const placedComments = useMemo(() => {
     const placements = new Map(
       placementQuery.data?.comments.map(({ commentId, placements: resolved }) => [
