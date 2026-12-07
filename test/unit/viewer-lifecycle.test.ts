@@ -15,7 +15,7 @@ import {
 } from "../../src/cli/main.js";
 import type { Runtime } from "../../src/application/runtime.js";
 import { DEFAULT_VIEWER_PORT } from "../../src/shared/constants.js";
-import { RvwError } from "../../src/shared/errors.js";
+import { abortedStartupError, RvwError } from "../../src/shared/errors.js";
 import type { RunningRuntimeAgentSocket } from "../../src/server/agent-socket.js";
 import { startServer, type RunningServer } from "../../src/server/start-server.js";
 
@@ -176,7 +176,7 @@ describe("termination signal owner", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(close).not.toHaveBeenCalled();
     expect(process.listenerCount("SIGINT")).toBe(before + 1);
-    openPullRequest.reject(new Error("aborted"));
+    openPullRequest.reject(abortedStartupError());
     await done;
     expect(close).toHaveBeenCalledTimes(1);
     expect(process.listenerCount("SIGINT")).toBe(before);
@@ -228,7 +228,7 @@ describe("termination signal owner", () => {
     expect(releaseOwnership).not.toHaveBeenCalled();
     expect(process.listenerCount("SIGTERM")).toBe(before + 1);
     expect(sent).toEqual([]);
-    openPullRequest.reject(new Error("aborted"));
+    openPullRequest.reject(abortedStartupError());
     await done;
     expect(releaseOwnership).toHaveBeenCalledTimes(1);
     expect(process.listenerCount("SIGTERM")).toBe(before);
@@ -363,6 +363,92 @@ describe("termination signal owner", () => {
     await done;
     expect(releaseOwnership).toHaveBeenCalledTimes(1);
     expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("aborts a blocked startup fetch when the owner socket is asked to stop", async () => {
+    const stop = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const releaseOwnership = vi.fn(async () => {});
+    const close = vi.fn();
+    let startup: AbortSignal | undefined;
+    const done = runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: (
+              _reference: string | undefined,
+              _cwd: string,
+              signal?: AbortSignal,
+            ) => {
+              startup = signal;
+              opened.resolve();
+              return new Promise((_resolve, reject) => {
+                signal?.addEventListener(
+                  "abort",
+                  () => {
+                    expect(releaseOwnership).not.toHaveBeenCalled();
+                    reject(abortedStartupError());
+                  },
+                  { once: true },
+                );
+              });
+            },
+          },
+          close,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: stop.promise,
+              requestStop() {
+                stop.resolve();
+              },
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: () => Promise.resolve(true),
+      },
+    );
+    await opened.promise;
+    expect(startup?.aborted).toBe(false);
+    stop.resolve();
+    await done;
+    expect(startup?.aborted).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a startup failure that is not cancellation", async () => {
+    const close = vi.fn();
+    await expect(
+      runOpenServer(
+        () =>
+          ({
+            service: {
+              openPullRequest: () => {
+                process.emit("SIGINT");
+                return Promise.reject(new Error("rollback failed"));
+              },
+            },
+            close,
+          }) as unknown as Runtime,
+        "1",
+        0,
+        false,
+        false,
+        false,
+      ),
+    ).rejects.toThrow("rollback failed");
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a startup failure and still releases the listener", async () => {
@@ -906,5 +992,114 @@ describe("runtime shutdown sequencing", () => {
     ).rejects.toMatchObject({ code: "PROCESS_FAILED", details: { reason: "aborted" } });
     expect(startSocket).toHaveBeenCalledTimes(1);
     expect(releaseOwnership).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting for an existing runtime when startup aborts", async () => {
+    const controller = new AbortController();
+    const waiting = Promise.withResolvers<void>();
+    const pending = acquireRuntimeOrReuseExisting(
+      { cwd: "/repo", requestedPort: 0 },
+      "/data/review.db",
+      60_000,
+      {
+        signal: controller.signal,
+        startSocket: () =>
+          Promise.resolve({
+            owned: false,
+            close: () => Promise.resolve(),
+            releaseOwnership: () => Promise.resolve(),
+          } as unknown as RunningRuntimeAgentSocket),
+        tryRuntimeOpen: (_input, _databaseFilePath, options) =>
+          new Promise((_resolve, reject) => {
+            waiting.resolve();
+            options?.signal?.addEventListener(
+              "abort",
+              () => {
+                reject(abortedStartupError());
+              },
+              { once: true },
+            );
+          }),
+        wait: () => new Promise(() => {}),
+        now: () => 0,
+      },
+    );
+    await waiting.promise;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({
+      code: "PROCESS_FAILED",
+      details: { reason: "aborted" },
+    });
+  });
+
+  it("keeps a viewer URL when shutdown arrives after the existing runtime answers", async () => {
+    const controller = new AbortController();
+    await expect(
+      acquireRuntimeOrReuseExisting({ cwd: "/repo", requestedPort: 0 }, "/data/review.db", 60_000, {
+        signal: controller.signal,
+        startSocket: () =>
+          Promise.resolve({
+            owned: false,
+            close: () => Promise.resolve(),
+            releaseOwnership: () => Promise.resolve(),
+          } as unknown as RunningRuntimeAgentSocket),
+        tryRuntimeOpen: () => {
+          controller.abort();
+          return Promise.resolve({
+            available: true,
+            result: {
+              url: "http://127.0.0.1:4317/?pullRequestId=pr",
+              origin: "http://127.0.0.1:4317",
+              port: 4317,
+              pullRequestId: "pr",
+              ownerPid: 1,
+            },
+          });
+        },
+        wait: () => new Promise(() => {}),
+        now: () => 0,
+      }),
+    ).resolves.toEqual({
+      kind: "reused",
+      result: {
+        url: "http://127.0.0.1:4317/?pullRequestId=pr",
+        origin: "http://127.0.0.1:4317",
+        port: 4317,
+        pullRequestId: "pr",
+        ownerPid: 1,
+      },
+    });
+  });
+
+  it("sends a reused viewer URL when shutdown arrives after the existing runtime answers", async () => {
+    const sent: unknown[] = [];
+    await runOpenWorker(
+      () => ({ close: () => undefined }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () => {
+          process.emit("SIGINT");
+          return Promise.resolve({
+            kind: "reused",
+            result: {
+              url: "http://127.0.0.1:4317/?pullRequestId=pr",
+              origin: "http://127.0.0.1:4317",
+              port: 4317,
+              pullRequestId: "pr",
+              ownerPid: 1,
+            },
+          });
+        },
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(sent).toEqual([{ type: "ready", url: "http://127.0.0.1:4317/?pullRequestId=pr" }]);
   });
 });

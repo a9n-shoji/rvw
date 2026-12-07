@@ -28,7 +28,9 @@ import {
 import { canonicalInteger } from "../shared/canonical-integer.js";
 import { parseCanonicalInteger } from "../shared/parse-canonical-integer.js";
 import {
+  abortedStartupError,
   asRvwError,
+  isAbortedStartupError,
   RvwError,
   type RvwErrorCode,
   type SerializedRvwError,
@@ -225,6 +227,7 @@ interface RuntimeStartupHandoffDependencies {
   tryRuntimeOpen?: (
     input: RuntimeViewerOpenInput,
     databaseFilePath: string,
+    options?: { signal?: AbortSignal },
   ) => Promise<AgentSocketResult<RuntimeViewerOpenResult>>;
   wait?: (milliseconds: number) => Promise<void>;
   now?: () => number;
@@ -385,11 +388,12 @@ export function captureTerminationSignals(): TerminationSignalSession {
   const stopped = new Promise<ServerShutdownReason>((resolve) => {
     resolveStopped = resolve;
   });
+  const cancellation = abortedStartupError();
   const abort = new AbortController();
   const finish = (next: ServerShutdownReason): void => {
     if (reason !== undefined) return;
     reason = next;
-    abort.abort();
+    abort.abort(cancellation);
     resolveStopped(next);
   };
   const onSignal = (): void => finish("signal");
@@ -449,10 +453,9 @@ export async function openBrowserUnlessStopped(
   await signals.stopped;
 }
 
-function startupAborted(): RvwError {
-  return new RvwError("PROCESS_FAILED", "rvw runtimeの起動が中断されました。", {
-    details: { reason: "aborted" },
-  });
+function isStartupCancellation(error: unknown, signal: AbortSignal): boolean {
+  if (!signal.aborted) return false;
+  return error === signal.reason || isAbortedStartupError(error);
 }
 
 function staticDirectory(): string {
@@ -622,26 +625,31 @@ export async function acquireRuntimeOrReuseExisting(
   const signal = dependencies.signal;
   const deadline = now() + timeoutMs;
   const stopIfAborted = (): void => {
-    if (signal?.aborted) throw startupAborted();
+    if (signal?.aborted) throw abortedStartupError();
   };
   do {
     stopIfAborted();
     const candidate = await startSocket(databaseFilePath);
     if (signal?.aborted) {
       await candidate.releaseOwnership();
-      throw startupAborted();
+      throw abortedStartupError();
     }
     if (candidate.owned) return { kind: "owned", agentSocket: candidate };
     await candidate.close();
 
     let response: AgentSocketResult<RuntimeViewerOpenResult> | null = null;
     try {
-      response = await tryRuntimeOpen(input, databaseFilePath);
+      response = await tryRuntimeOpen(
+        input,
+        databaseFilePath,
+        signal === undefined ? undefined : { signal },
+      );
     } catch (error) {
+      if (isAbortedStartupError(error)) throw error;
       if (!isRuntimeStoppingError(error)) throw error;
     }
-    if (signal?.aborted) throw startupAborted();
     if (response?.available) return { kind: "reused", result: response.result };
+    if (signal?.aborted) throw abortedStartupError();
     if (response?.reason === "database-mismatch") {
       throw new RvwError(
         "AGENT_SOCKET_UNAVAILABLE",
@@ -714,7 +722,7 @@ async function serveOwnedRuntime(
         signals.signal,
       );
     } catch (error) {
-      if (signals.stopRequested) return undefined;
+      if (isStartupCancellation(error, signals.signal)) return undefined;
       throw error;
     }
     if (signals.stopRequested) return undefined;
@@ -727,8 +735,16 @@ async function serveOwnedRuntime(
   agentSocket?.setHandler(createRuntimeAgentSocketHandler(state.activeRuntime, state.running));
   const url = new URL(state.running.origin);
   if (opened) url.searchParams.set("pullRequestId", opened.pullRequest.id);
-  void agentSocket?.stopRequested.then(() => signals.requestStop());
   return url.toString();
+}
+
+function followOwnerStop(
+  signals: TerminationSignalSession,
+  agentSocket: RunningRuntimeAgentSocket,
+): void {
+  void agentSocket.stopRequested.then(() => {
+    signals.requestStop();
+  });
 }
 
 async function acquireOwnedRuntime(
@@ -738,7 +754,7 @@ async function acquireOwnedRuntime(
   try {
     return await acquire();
   } catch (error) {
-    if (signals.stopRequested) return undefined;
+    if (isStartupCancellation(error, signals.signal)) return undefined;
     throw error;
   }
 }
@@ -769,17 +785,17 @@ export async function runOpenServer(
               { signal: signals.signal },
             ),
           );
-          if (!acquired || signals.stopRequested) {
-            if (acquired?.kind === "owned") agentSocket = acquired.agentSocket;
-            return;
-          }
-          if (acquired.kind === "owned") agentSocket = acquired.agentSocket;
+          if (!acquired) return;
           if (acquired.kind === "reused") {
             process.stdout.write(`rvw: ${acquired.result.url}\n`);
             return;
           }
+          agentSocket = acquired.agentSocket;
+          followOwnerStop(signals, agentSocket);
+          if (signals.stopRequested) return;
         } else {
           agentSocket = await startRuntimeAgentSocket(databaseFilePath);
+          followOwnerStop(signals, agentSocket);
           if (signals.stopRequested) return;
           if (!agentSocket.owned) {
             throw new RvwError(
@@ -853,10 +869,7 @@ export async function runOpenWorker(
           { signal: signals.signal },
         ),
       );
-      if (!acquired || signals.stopRequested) {
-        if (acquired?.kind === "owned") agentSocket = acquired.agentSocket;
-        return;
-      }
+      if (!acquired) return;
       if (acquired.kind === "reused") {
         const sent = await send({ type: "ready", url: acquired.result.url });
         if (!sent || signals.stopRequested) return;
@@ -864,6 +877,8 @@ export async function runOpenWorker(
         return;
       }
       agentSocket = acquired.agentSocket;
+      followOwnerStop(signals, agentSocket);
+      if (signals.stopRequested) return;
       const url = await serveOwnedRuntime(
         signals,
         runtimeFactory,
