@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GitHubClient } from "../../src/infrastructure/github/github-client.js";
+import {
+  GitHubClient,
+  MAX_OPINIONATED_REVIEW_PAGES,
+} from "../../src/infrastructure/github/github-client.js";
 import type { runProcess } from "../../src/infrastructure/process/run-process.js";
 import {
   GITHUB_ATTACHMENT_TIMEOUT_MS,
@@ -168,6 +171,39 @@ describe("GitHubClient Pull Request status fetching", () => {
     expect(graphqlArgs).toHaveLength(2);
     expect(graphqlArgs[0]).not.toContain("after=cursor-1");
     expect(graphqlArgs[1]).toContain("after=cursor-1");
+  });
+
+  it("fails instead of following an unbounded opinionated review page loop", async () => {
+    let pages = 0;
+    const runner: typeof runProcess = (_executable, args) => {
+      if (args[0] === "auth") return Promise.resolve(jsonProcessResult({}));
+      if (args[0] === "pr") {
+        return Promise.resolve(
+          jsonProcessResult({ id: "PR_unbounded", state: "OPEN", isDraft: false }),
+        );
+      }
+      pages += 1;
+      if (pages > MAX_OPINIONATED_REVIEW_PAGES) {
+        return Promise.reject(new Error("review pagination was not bounded"));
+      }
+      return Promise.resolve(
+        jsonProcessResult(
+          opinionatedReviewsPage(["APPROVED"], {
+            hasNextPage: true,
+            endCursor: `cursor-${pages}`,
+          }),
+        ),
+      );
+    };
+
+    const [outcome] = await new GitHubClient(runner).getPullRequestStatuses([pullRequestUrl]);
+    expect(outcome?.status).toBe("rejected");
+    if (outcome?.status !== "rejected") return;
+    expect(outcome.error).toMatchObject({
+      code: "GITHUB_ERROR",
+      details: { pullRequestId: "PR_unbounded", maxPages: MAX_OPINIONATED_REVIEW_PAGES },
+    });
+    expect(pages).toBe(MAX_OPINIONATED_REVIEW_PAGES);
   });
 
   it("limits concurrent Pull Request status requests to four", async () => {
@@ -343,6 +379,39 @@ describe("GitHubClient attachment fetching", () => {
         details: undefined,
       },
     );
+
+    const missingRunner: typeof runProcess = () =>
+      Promise.reject(
+        new RvwError("GH_NOT_FOUND", "gh を起動できませんでした。", {
+          details: { executable: "gh", args: ["api", attachmentUrl], systemCode: "ENOENT" },
+        }),
+      );
+    await expect(new GitHubClient(missingRunner).getAttachment(attachmentUrl)).rejects.toSatisfy(
+      (error: RvwError) => {
+        expect(error).toMatchObject({
+          code: "GH_NOT_FOUND",
+          message: "gh を起動できませんでした。",
+          details: undefined,
+        });
+        expect(JSON.stringify(error.toJSON())).not.toContain(attachmentUrl);
+        return true;
+      },
+    );
+
+    const timeoutRunner: typeof runProcess = () =>
+      Promise.reject(
+        new RvwError("PROCESS_TIMEOUT", "gh の実行がタイムアウトしました。", {
+          details: { args: ["api", attachmentUrl], stderr: "secret failure" },
+        }),
+      );
+    await expect(
+      new GitHubClient(timeoutRunner).getAttachment(attachmentUrl),
+    ).rejects.toMatchObject({
+      code: "PROCESS_TIMEOUT",
+      status: 504,
+      message: "GitHub attachmentの取得がタイムアウトしました。",
+      details: undefined,
+    });
   });
 });
 

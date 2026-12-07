@@ -172,7 +172,8 @@ Closed / Mergedは通常の一括更新対象に含めず、個別refresh、`pr 
 更新する。この操作はcommit、PR title/body、作成／更新日時を同期しない。個別PRの
 失敗は成功分の反映を妨げず、対象とerrorを一覧へ返す。GitHub上のDraftは独立stateではなく`state=OPEN`かつ`isDraft=true`なので、
 DBでも別々に保持し、一覧ではOpen / Draft / Closed / Mergedの一つへ合成して表示する。`latestOpinionatedReviews`は
-comment-only reviewを除いたreviewerごとの最新判断として扱い、全pageの`state=APPROVED`件数をcached Approve数として保持する。既存DBで状態が
+comment-only reviewを除いたreviewerごとの最新判断として扱い、全pageの`state=APPROVED`件数をcached Approve数として保持する。
+page数が上限を超えるかcursorが繰り返す場合は、部分的な件数を保存せず失敗する。既存DBで状態が
 未取得の行は状態badgeを表示せず、Approve数が未取得の行はApprove badgeを表示しない。どちらも一括status更新または
 通常同期で取得した際に埋める。
 
@@ -192,6 +193,7 @@ UIは起動後に更新を試み、失敗時もcacheを表示し続ける。
 
 不足objectはbase repository URLから操作固有の一時refへfetchし、GitHubのOIDと一致を
 検証する。`FETCH_HEAD`を共有状態にしない。一時refは成功・失敗にかかわらず削除する。
+削除できない場合、取得自体が成功していても操作は失敗する。取得と削除が両方失敗した場合は取得の失敗を返す。
 
 各同期でPR headを次のimmutable refへ保持する。
 
@@ -390,6 +392,7 @@ empty fileは従来どおり明示的に扱う。
 - file名filterはbrowser内のfuzzy searchとし、repository本文検索とは分ける。
 - 本文検索は選択destination OIDのGit objectだけを`git grep -z -n -I -F`で検索し、worktreeや
   indexの未commit内容を混ぜない。queryは1 KiB、結果は500件、stdoutは8 MiBを上限とする。
+  viewerがsearch requestを中断したら、そのgit grepも中断し、中断した検索結果は返さない。
 - `Pull Request.md`も最新本文だけをfixed-string検索対象に含める。
 - 本文検索はExplorer内のSearch viewに置き、正規表現は提供しない。case-insensitiveと部分一致を既定にし、
   case-sensitiveとwhole-wordを明示toggleできる。入力は250 ms debounceで自動反映し、submit buttonを
@@ -2128,7 +2131,7 @@ CLIは`--yes`必須とする。不可逆であり、明示的な利用者authori
   `RVW_DATABASE_PATH`が別なら停止対象も独立する。owner recordに起動ごとのUUID tokenを持ち、stop request、
   ack、完了確認でfile identityとともに照合する。inodeが再利用されても別runtimeを停止しない
 - stopはsocket request受付を止め、処理中requestとHTTPをdrainし、Runtime / SQLite、socket、owner lockの順で
-  cleanupする。clientが切断済みでも受理済みapplication処理の完了を待つ。CLIは停止ackと元owner lockの
+  cleanupする。cleanupが終わるまで追加のSIGINT / SIGTERMはprocessを終了させない。clientが切断済みでも受理済みapplication処理の完了を待つ。CLIは停止ackと元owner lockの
   解放を確認してから成功を返し、待機timeoutは明示errorにする。
   JSON成功値は`{ ok: true, stopped: boolean, databasePath: string }`とし、停止確認済みは`stopped: true`、
   active runtimeがない場合は`false`にする

@@ -69,6 +69,9 @@ const ghOpinionatedReviewsSchema = z.object({
   }),
 });
 
+/** One page is 100 reviews. Beyond this, a hasNextPage loop must fail instead of running forever. */
+export const MAX_OPINIONATED_REVIEW_PAGES = 20;
+
 const opinionatedReviewsQuery = `query PullRequestOpinionatedReviews($id: ID!, $after: String) {
   node(id: $id) {
     ... on PullRequest {
@@ -119,7 +122,14 @@ export class GitHubClient implements GitHubPort {
     let after: string | null = null;
     const seenCursors = new Set<string>();
     let hasNextPage = true;
+    let pages = 0;
     while (hasNextPage) {
+      pages += 1;
+      if (pages > MAX_OPINIONATED_REVIEW_PAGES) {
+        throw new RvwError("GITHUB_ERROR", "Pull RequestのApprove数のpage数が上限を超えました。", {
+          details: { pullRequestId, maxPages: MAX_OPINIONATED_REVIEW_PAGES },
+        });
+      }
       const args = [
         "api",
         "graphql",
@@ -357,6 +367,15 @@ export class GitHubClient implements GitHubPort {
       ) {
         throw new RvwError("FILE_TOO_LARGE", "GitHub attachmentは10 MiB以下にしてください。", {
           status: 413,
+        });
+      }
+      if (error instanceof RvwError && error.code === "GH_NOT_FOUND") {
+        // The process error's details include the gh argument list, and that list contains the attachment URL.
+        throw new RvwError(error.code, error.message);
+      }
+      if (error instanceof RvwError && error.code === "PROCESS_TIMEOUT") {
+        throw new RvwError("PROCESS_TIMEOUT", "GitHub attachmentの取得がタイムアウトしました。", {
+          status: 504,
         });
       }
       throw new RvwError(

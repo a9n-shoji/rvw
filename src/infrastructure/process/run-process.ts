@@ -25,6 +25,11 @@ export interface RunProcessOptions {
   truncateStdout?: boolean;
 }
 
+/** Abort replaces the result only when the child was killed before it exited. */
+export function childCloseWasAborted(exitCode: number | null, signalAborted: boolean): boolean {
+  return signalAborted && exitCode === null;
+}
+
 export async function runProcess(
   executable: string,
   args: readonly string[],
@@ -53,9 +58,21 @@ export async function runProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      child.kill("SIGKILL");
+      // kill throws when the child has already exited, which would skip reject.
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // The close or error event is already responsible for the result.
+      }
       reject(error);
     };
+
+    const aborted = (): boolean => options.signal?.aborted === true;
+
+    const abortedError = (): RvwError =>
+      new RvwError("PROCESS_FAILED", `${executable} の実行が中断されました。`, {
+        details: { executable, args, reason: "aborted" },
+      });
 
     const timer = setTimeout(() => {
       finishWithError(
@@ -64,6 +81,20 @@ export async function runProcess(
         }),
       );
     }, timeoutMs);
+
+    const onPipeError = (error: NodeJS.ErrnoException): void => {
+      // EPIPE is the child exiting before it reads stdin. Leaving it unhandled crashes rvw.
+      if (error.code === "EPIPE" || error.code === "ECONNRESET") return;
+      finishWithError(
+        new RvwError("PROCESS_FAILED", `${executable} への入出力に失敗しました。`, {
+          cause: error,
+          details: { executable, args, systemCode: error.code },
+        }),
+      );
+    };
+    child.stdin.on("error", onPipeError);
+    child.stdout.on("error", onPipeError);
+    child.stderr.on("error", onPipeError);
 
     child.stdout.on("data", (chunk: Buffer) => {
       if (stdoutTruncated) return;
@@ -99,14 +130,18 @@ export async function runProcess(
       stderr.push(chunk);
     });
     child.on("error", (error: NodeJS.ErrnoException) => {
-      const notFoundCode =
-        executable === "git"
+      if (error.name === "AbortError" || error.code === "ABORT_ERR") {
+        finishWithError(abortedError());
+        return;
+      }
+      const code =
+        error.code === "ENOENT" && executable === "git"
           ? "GIT_NOT_FOUND"
-          : executable === "gh"
+          : error.code === "ENOENT" && executable === "gh"
             ? "GH_NOT_FOUND"
             : "PROCESS_FAILED";
       finishWithError(
-        new RvwError(notFoundCode, `${executable} を起動できませんでした。`, {
+        new RvwError(code, `${executable} を起動できませんでした。`, {
           cause: error,
           details: { executable, args, systemCode: error.code },
         }),
@@ -114,6 +149,10 @@ export async function runProcess(
     });
     child.on("close", (exitCode) => {
       if (settled) return;
+      if (childCloseWasAborted(exitCode, aborted())) {
+        finishWithError(abortedError());
+        return;
+      }
       settled = true;
       clearTimeout(timer);
       const result = {

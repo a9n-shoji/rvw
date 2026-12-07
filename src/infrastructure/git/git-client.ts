@@ -105,6 +105,40 @@ export interface SearchGitResult {
   stdoutBytes: number;
 }
 
+function completedProcessExit(error: RvwError): boolean {
+  const details = error.details;
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    "exitCode" in details &&
+    typeof details.exitCode === "number" &&
+    !("systemCode" in details)
+  );
+}
+
+/** A finished git command can mean the directory is not a repository. A spawn failure cannot. */
+export function repositoryContextFailure(cwd: string, error: unknown): RvwError {
+  if (error instanceof RvwError && error.code === "PROCESS_FAILED" && completedProcessExit(error)) {
+    return new RvwError("NOT_IN_GIT_REPOSITORY", `${cwd} はGit repositoryではありません。`, {
+      cause: error,
+    });
+  }
+  if (error instanceof RvwError) return error;
+  return new RvwError("INTERNAL_ERROR", "Git repositoryを確認できませんでした。", {
+    status: 500,
+    cause: error instanceof Error ? error : undefined,
+    ...(error instanceof Error ? {} : { details: { error } }),
+  });
+}
+
+function rethrowObserved(error: unknown): never {
+  if (error instanceof Error) throw error;
+  throw new RvwError("INTERNAL_ERROR", "一時refの後処理に失敗しました。", {
+    status: 500,
+    details: { error },
+  });
+}
+
 function assertGitPath(filePath: string): void {
   if (
     filePath.length === 0 ||
@@ -329,12 +363,7 @@ export class GitClient {
           : path.resolve(worktreePath, commonValue),
       };
     } catch (error) {
-      if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
-        throw new RvwError("NOT_IN_GIT_REPOSITORY", `${cwd} はGit repositoryではありません。`, {
-          cause: error,
-        });
-      }
-      throw error;
+      throw repositoryContextFailure(cwd, error);
     }
   }
 
@@ -387,6 +416,7 @@ export class GitClient {
   }): Promise<void> {
     const operationId = randomUUID();
     const prefix = `refs/rvw/tmp/${operationId}`;
+    let operationError: unknown;
     try {
       if (!(await this.hasObject(input.cwd, input.headOid))) {
         const temporaryRef = `${prefix}/head`;
@@ -438,9 +468,18 @@ export class GitClient {
           );
         }
       }
-    } finally {
-      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`).catch(() => undefined);
+    } catch (error) {
+      operationError = error;
     }
+    // Cleanup failure after a successful fetch must not look like the temporary ref is gone.
+    let cleanupError: unknown;
+    try {
+      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`);
+    } catch (error) {
+      cleanupError = error;
+    }
+    if (operationError === undefined && cleanupError !== undefined) rethrowObserved(cleanupError);
+    if (operationError !== undefined) rethrowObserved(operationError);
   }
 
   async mergeBase(cwd: string, baseOid: string, headOid: string): Promise<string> {
@@ -796,6 +835,7 @@ export class GitClient {
     oid: string,
     query: string,
     options: SearchOptions,
+    signal?: AbortSignal,
   ): Promise<SearchGitResult> {
     const searchFlags = [
       ...(options.matchCase ? [] : ["-i"]),
@@ -806,6 +846,7 @@ export class GitClient {
       ["grep", "-z", "-n", "-I", "-F", ...searchFlags, "-e", query, oid],
       {
         cwd,
+        ...(signal ? { signal } : {}),
         allowExitCodes: [1],
         maxStdoutBytes: MAX_SEARCH_STDOUT_BYTES,
         truncateStdout: true,
