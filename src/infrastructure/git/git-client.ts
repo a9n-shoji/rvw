@@ -115,10 +115,27 @@ function assertGitPath(filePath: string): void {
   }
 }
 
-function kindFor(mode: string, type: string): TreeEntryKind {
+function kindFor(mode: string, type: "blob" | "commit"): TreeEntryKind {
   if (mode === "120000") return "symlink";
   if (mode === "160000" || type === "commit") return "submodule";
   return "file";
+}
+
+function gitObjectType(type: string): "blob" | "commit" {
+  if (type === "blob" || type === "commit") return type;
+  throw new RvwError("INTERNAL_ERROR", "git ls-treeの種別が不正です。");
+}
+
+function gitObjectSize(sizeValue: string): number | null {
+  if (sizeValue === "-") return null;
+  if (!/^\d+$/.test(sizeValue)) {
+    throw new RvwError("INTERNAL_ERROR", "git ls-treeのサイズが不正です。");
+  }
+  const size = Number(sizeValue);
+  if (!Number.isSafeInteger(size)) {
+    throw new RvwError("INTERNAL_ERROR", "git ls-treeのサイズが不正です。");
+  }
+  return size;
 }
 
 export function parseLsTree(buffer: Buffer): TreeEntry[] {
@@ -128,20 +145,32 @@ export function parseLsTree(buffer: Buffer): TreeEntry[] {
     const tab = raw.indexOf("\t");
     if (tab < 0) throw new RvwError("INTERNAL_ERROR", "git ls-treeの出力を解析できません。");
     const metadata = raw.slice(0, tab).trim().split(/\s+/);
-    const [mode, type, oid, sizeValue] = metadata;
-    if (!mode || !type || !oid || sizeValue === undefined) {
+    const [mode, typeValue, oid, sizeValue] = metadata;
+    if (!mode || !typeValue || !oid || sizeValue === undefined) {
       throw new RvwError("INTERNAL_ERROR", "git ls-treeのメタデータが不正です。");
     }
+    const type = gitObjectType(typeValue);
     entries.push({
       mode,
-      type: type === "commit" ? "commit" : "blob",
+      type,
       oid,
-      size: sizeValue === "-" ? null : Number(sizeValue),
+      size: gitObjectSize(sizeValue),
       path: raw.slice(tab + 1),
       kind: kindFor(mode, type),
     });
   }
   return entries;
+}
+
+function renameSimilarity(value: string): number {
+  if (!/^\d{1,3}$/.test(value)) {
+    throw new RvwError("INTERNAL_ERROR", "git diff --name-statusの類似度が不正です。");
+  }
+  const similarity = Number(value);
+  if (similarity > 100) {
+    throw new RvwError("INTERNAL_ERROR", "git diff --name-statusの類似度が不正です。");
+  }
+  return similarity;
 }
 
 export function parseNameStatus(buffer: Buffer): ChangedFile[] {
@@ -161,7 +190,7 @@ export function parseNameStatus(buffer: Buffer): ChangedFile[] {
       files.push({
         kind: "renamed",
         status,
-        similarity: similarityValue ? Number(similarityValue) : null,
+        similarity: similarityValue ? renameSimilarity(similarityValue) : null,
         oldPath,
         newPath,
       });
@@ -176,9 +205,14 @@ export function parseNameStatus(buffer: Buffer): ChangedFile[] {
         ? "added"
         : code === "D"
           ? "deleted"
-          : code === "T"
-            ? "type-changed"
-            : "modified";
+          : code === "M"
+            ? "modified"
+            : code === "T"
+              ? "type-changed"
+              : null;
+    if (kind === null) {
+      throw new RvwError("INTERNAL_ERROR", "git diff --name-statusの種別が不正です。");
+    }
     files.push({
       kind,
       status,
