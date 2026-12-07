@@ -151,8 +151,9 @@ describe("termination signal owner", () => {
   });
 
   it("releases an owned runtime when startup is still in progress", async () => {
+    const before = process.listenerCount("SIGINT");
     const opened = Promise.withResolvers<void>();
-    const openPullRequest = new Promise<never>(() => {});
+    const openPullRequest = Promise.withResolvers<never>();
     const close = vi.fn();
     const done = runOpenServer(
       () =>
@@ -160,7 +161,7 @@ describe("termination signal owner", () => {
           service: {
             openPullRequest: () => {
               opened.resolve();
-              return openPullRequest;
+              return openPullRequest.promise;
             },
           },
           close,
@@ -173,12 +174,17 @@ describe("termination signal owner", () => {
     );
     await opened.promise;
     process.emit("SIGINT");
+    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    openPullRequest.reject(new Error("aborted"));
     await done;
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(process.listenerCount("SIGINT")).toBe(before);
   });
 
   it("does not report the worker ready or keep the owner lock while startup is still in progress", async () => {
+    const before = process.listenerCount("SIGTERM");
     const opened = Promise.withResolvers<void>();
+    const openPullRequest = Promise.withResolvers<never>();
     const releaseOwnership = vi.fn(async () => {});
     const sent: unknown[] = [];
     const done = runOpenWorker(
@@ -187,7 +193,7 @@ describe("termination signal owner", () => {
           service: {
             openPullRequest: () => {
               opened.resolve();
-              return new Promise<never>(() => {});
+              return openPullRequest.promise;
             },
           },
           close: () => undefined,
@@ -217,9 +223,12 @@ describe("termination signal owner", () => {
     );
     await opened.promise;
     process.emit("SIGTERM");
-    await done;
-    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(releaseOwnership).toHaveBeenCalledTimes(1));
+    expect(process.listenerCount("SIGTERM")).toBe(before + 1);
     expect(sent).toEqual([]);
+    openPullRequest.reject(new Error("aborted"));
+    await done;
+    expect(process.listenerCount("SIGTERM")).toBe(before);
   });
 
   it("does not report the worker ready when shutdown was requested before the server exists", async () => {
@@ -306,12 +315,51 @@ describe("termination signal owner", () => {
     );
     await started.promise;
     process.emit("SIGTERM");
+    listening.resolve({ close } as unknown as RunningServer);
     await done;
     expect(releaseOwnership).toHaveBeenCalledTimes(1);
     expect(sent).toEqual([]);
-    listening.resolve({ close } as unknown as RunningServer);
-    await Promise.resolve();
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the signal owner until an abandoned handoff releases the lock", async () => {
+    const before = process.listenerCount("SIGINT");
+    const handoff = Promise.withResolvers<{
+      kind: "owned";
+      agentSocket: RunningRuntimeAgentSocket;
+    }>();
+    const releaseOwnership = vi.fn(() => Promise.resolve());
+    const done = runOpenWorker(
+      () => ({ close: () => undefined }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () => handoff.promise,
+        parentConnected: () => true,
+        send: () => Promise.resolve(true),
+      },
+    );
+    process.emit("SIGINT");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    process.emit("SIGTERM");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    handoff.resolve({
+      kind: "owned",
+      agentSocket: {
+        releaseOwnership,
+        stopAccepting: () => Promise.resolve(),
+        stopRequested: new Promise<void>(() => {}),
+        requestStop() {},
+        setHandler() {},
+      } as unknown as RunningRuntimeAgentSocket,
+    });
+    await done;
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(process.listenerCount("SIGINT")).toBe(before);
   });
 
   it("keeps a startup failure and still releases the listener", async () => {
@@ -846,5 +894,28 @@ describe("runtime shutdown sequencing", () => {
       }),
     ).resolves.toEqual({ kind: "owned", agentSocket: owner });
     expect(startSocket).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops runtime handoff when shutdown aborts and releases a lock it just took", async () => {
+    const controller = new AbortController();
+    const releaseOwnership = vi.fn(() => Promise.resolve());
+    const startSocket = vi.fn(() => {
+      controller.abort();
+      return Promise.resolve({
+        owned: true,
+        releaseOwnership,
+        close: vi.fn(),
+      } as unknown as RunningRuntimeAgentSocket);
+    });
+
+    await expect(
+      acquireRuntimeOrReuseExisting({ cwd: "/repo", requestedPort: 0 }, "/data/review.db", 60_000, {
+        startSocket,
+        signal: controller.signal,
+        wait: () => Promise.resolve(),
+      }),
+    ).rejects.toMatchObject({ code: "PROCESS_FAILED", details: { reason: "aborted" } });
+    expect(startSocket).toHaveBeenCalledTimes(1);
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
   });
 });

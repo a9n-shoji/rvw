@@ -349,8 +349,13 @@ export class GitClient {
     executable: string,
     args: readonly string[],
     options: RunProcessOptions = {},
+    runtimeSignal = true,
   ): ReturnType<typeof runProcess> {
-    return runProcess(executable, args, withAbortSignal(options, this.signal));
+    return runProcess(
+      executable,
+      args,
+      runtimeSignal ? withAbortSignal(options, this.signal) : options,
+    );
   }
 
   private gitText(
@@ -497,7 +502,7 @@ export class GitClient {
     // Cleanup failure after a successful fetch must not look like the temporary ref is gone.
     let cleanupError: unknown;
     try {
-      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`);
+      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`, { runtimeSignal: false });
     } catch (error) {
       cleanupError = error;
     }
@@ -604,13 +609,28 @@ export class GitClient {
       .filter(Boolean);
   }
 
-  async deleteRefsByPrefix(cwd: string, prefix: string): Promise<number> {
-    const refs = await this.listRefsByPrefix(cwd, prefix);
+  async deleteRefsByPrefix(
+    cwd: string,
+    prefix: string,
+    options: { runtimeSignal?: boolean } = {},
+  ): Promise<number> {
+    const runtimeSignal = options.runtimeSignal !== false;
+    const output = await this.gitProcess(
+      "git",
+      ["for-each-ref", "--format=%(refname)%00", prefix],
+      { cwd },
+      runtimeSignal,
+    );
+    const refs = output.stdout
+      .toString("utf8")
+      .split("\0")
+      .map((value) => value.trim())
+      .filter(Boolean);
     if (refs.length === 0) return 0;
     const input = ["start", ...refs.map((ref) => `delete ${ref}`), "prepare", "commit", ""].join(
       "\n",
     );
-    await this.gitProcess("git", ["update-ref", "--stdin"], { cwd, input });
+    await this.gitProcess("git", ["update-ref", "--stdin"], { cwd, input }, runtimeSignal);
     return refs.length;
   }
 

@@ -2142,7 +2142,7 @@ CLIは`--yes`必須とする。不可逆であり、明示的な利用者authori
   browser起動中のsignalはbrowser完了を待たない。起動中のPR解決、HTTP待受、workerのready通知も
   完了を待たずにowner lockの解放へ進む。signal後にlistenしたserverは閉じ、signal後に取得した
   owner lockは解放する。同じsignalは起動中のgitとghを中断する。
-  listenerを外すのはcleanupの後だけであり、cleanup中の追加signalはprocessを終了させない。clientが切断済みでも受理済みapplication処理の完了を待つ。CLIは停止ackと元owner lockの
+  listenerを外すのはcleanupと、中断した起動処理が取得したowner lockの解放の後だけであり、その間の追加signalはprocessを終了させない。中断したfetchの一時refはsignalの対象にせず、削除してからlistenerを外す。clientが切断済みでも受理済みapplication処理の完了を待つ。CLIは停止ackと元owner lockの
   解放を確認してから成功を返し、待機timeoutは明示errorにする。
   JSON成功値は`{ ok: true, stopped: boolean, databasePath: string }`とし、停止確認済みは`stopped: true`、
   active runtimeがない場合は`false`にする

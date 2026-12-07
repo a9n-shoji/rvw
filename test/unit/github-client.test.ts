@@ -484,4 +484,21 @@ describe("GitHubClient initial registration metadata", () => {
     await new GitHubClient(runner, controller.signal).assertAuthenticated();
     expect(runner.mock.calls[0]?.[2]).toMatchObject({ signal: controller.signal });
   });
+
+  it("forwards the runtime abort signal from doctor", async () => {
+    const controller = new AbortController();
+    const runner = vi.fn<typeof runProcess>(() =>
+      Promise.resolve({
+        stdout: Buffer.from("gh version 1.0.0\n"),
+        stderr: Buffer.alloc(0),
+        exitCode: 0,
+        stdoutTruncated: false,
+      }),
+    );
+    await new GitHubClient(runner, controller.signal).doctor();
+    expect(runner.mock.calls.map((call) => call[2])).toEqual([
+      expect.objectContaining({ signal: controller.signal }),
+      expect.objectContaining({ signal: controller.signal }),
+    ]);
+  });
 });

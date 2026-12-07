@@ -228,6 +228,7 @@ interface RuntimeStartupHandoffDependencies {
   ) => Promise<AgentSocketResult<RuntimeViewerOpenResult>>;
   wait?: (milliseconds: number) => Promise<void>;
   now?: () => number;
+  signal?: AbortSignal;
 }
 
 export type RuntimeStartupHandoffResult =
@@ -371,6 +372,10 @@ export interface TerminationSignalSession {
   readonly stopRequested: boolean;
   /** Aborts in-flight git and gh when shutdown is accepted. */
   readonly signal: AbortSignal;
+  /** Keep this signal owner until the abandoned startup work has settled. */
+  retainUntil(settled: Promise<unknown>): void;
+  /** Wait for work registered with `retainUntil`. */
+  finishRetained(): Promise<void>;
   requestStop(): void;
   release(): void;
 }
@@ -383,6 +388,7 @@ export function captureTerminationSignals(): TerminationSignalSession {
     resolveStopped = resolve;
   });
   const abort = new AbortController();
+  const retained: Promise<unknown>[] = [];
   const finish = (next: ServerShutdownReason): void => {
     if (reason !== undefined) return;
     reason = next;
@@ -399,12 +405,18 @@ export function captureTerminationSignals(): TerminationSignalSession {
     get stopRequested() {
       return reason !== undefined;
     },
+    retainUntil(settled: Promise<unknown>) {
+      retained.push(settled);
+    },
     requestStop: () => finish("stop-command"),
     release() {
       if (released) return;
       released = true;
       process.off("SIGINT", onSignal);
       process.off("SIGTERM", onSignal);
+    },
+    async finishRetained() {
+      await Promise.allSettled(retained);
     },
   };
 }
@@ -420,7 +432,11 @@ export async function runWithTerminationSignals(
     try {
       await cleanup();
     } finally {
-      signals.release();
+      try {
+        await signals.finishRetained();
+      } finally {
+        signals.release();
+      }
     }
   }
 }
@@ -479,32 +495,43 @@ export async function continueStartupUnlessStopped<T>(
   return { completed: false };
 }
 
-function releaseOwnedStartupWhenSettled(startup: Promise<RuntimeStartupHandoffResult>): void {
-  void startup.then(
-    (value) => {
-      if (value.kind === "owned") return value.agentSocket.releaseOwnership();
-      return undefined;
+function releaseOwnedStartupWhenSettled(
+  startup: Promise<RuntimeStartupHandoffResult>,
+): Promise<void> {
+  return startup.then(
+    async (value) => {
+      if (value.kind === "owned") await value.agentSocket.releaseOwnership();
     },
     () => undefined,
   );
 }
 
-function releaseSocketWhenSettled(starting: Promise<RunningRuntimeAgentSocket>): void {
-  void starting.then(
-    (socket) => socket.releaseOwnership(),
-    () => undefined,
-  );
-}
-
-function closeServerWhenListening(starting: Promise<RunningServer>): void {
-  void starting.then(
-    (server) =>
-      void server.close().then(
+function releaseSocketWhenSettled(starting: Promise<RunningRuntimeAgentSocket>): Promise<void> {
+  return starting.then(
+    (socket) =>
+      socket.releaseOwnership().then(
         () => undefined,
         () => undefined,
       ),
     () => undefined,
   );
+}
+
+function closeServerWhenListening(starting: Promise<RunningServer>): Promise<void> {
+  return starting.then(
+    (server) =>
+      server.close().then(
+        () => undefined,
+        () => undefined,
+      ),
+    () => undefined,
+  );
+}
+
+function startupAborted(): RvwError {
+  return new RvwError("PROCESS_FAILED", "rvw runtimeの起動が中断されました。", {
+    details: { reason: "aborted" },
+  });
 }
 
 function staticDirectory(): string {
@@ -669,15 +696,20 @@ export async function acquireRuntimeOrReuseExisting(
 ): Promise<RuntimeStartupHandoffResult> {
   const startSocket = dependencies.startSocket ?? startRuntimeAgentSocket;
   const tryRuntimeOpen = dependencies.tryRuntimeOpen ?? tryRuntimeViewerOpen;
-  const wait =
-    dependencies.wait ??
-    (async (milliseconds: number) => {
-      await new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
-    });
+  const wait = dependencies.wait;
   const now = dependencies.now ?? Date.now;
+  const signal = dependencies.signal;
   const deadline = now() + timeoutMs;
+  const stopIfAborted = (): void => {
+    if (signal?.aborted) throw startupAborted();
+  };
   do {
+    stopIfAborted();
     const candidate = await startSocket(databaseFilePath);
+    if (signal?.aborted) {
+      await candidate.releaseOwnership();
+      throw startupAborted();
+    }
     if (candidate.owned) return { kind: "owned", agentSocket: candidate };
     await candidate.close();
 
@@ -687,6 +719,7 @@ export async function acquireRuntimeOrReuseExisting(
     } catch (error) {
       if (!isRuntimeStoppingError(error)) throw error;
     }
+    if (signal?.aborted) throw startupAborted();
     if (response?.available) return { kind: "reused", result: response.result };
     if (response?.reason === "database-mismatch") {
       throw new RvwError(
@@ -695,11 +728,42 @@ export async function acquireRuntimeOrReuseExisting(
         { details: response.details },
       );
     }
-    await wait(RUNTIME_REUSE_RETRY_MS);
+    await pauseForRetry(wait, RUNTIME_REUSE_RETRY_MS, signal);
   } while (now() < deadline);
+  stopIfAborted();
   throw new RvwError("PROCESS_TIMEOUT", "起動中のrvw runtimeへの接続がタイムアウトしました。", {
     details: { timeoutMs },
   });
+}
+
+function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted || milliseconds <= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const finish = (): void => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, milliseconds);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
+}
+
+async function pauseForRetry(
+  wait: ((milliseconds: number) => Promise<void>) | undefined,
+  milliseconds: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  if (signal?.aborted) return;
+  if (!wait) {
+    await delay(milliseconds, signal);
+    return;
+  }
+  if (!signal) {
+    await wait(milliseconds);
+    return;
+  }
+  await Promise.race([wait(milliseconds), delay(milliseconds, signal)]);
 }
 
 async function waitForWorkerParentDisconnect(): Promise<void> {
@@ -723,14 +787,17 @@ async function serveOwnedRuntime(
     ? Promise.resolve(null)
     : state.activeRuntime.service.openPullRequest(reference, process.cwd());
   const opened = await continueStartupUnlessStopped(signals, opening);
-  if (!opened.completed || signals.stopRequested) return undefined;
+  if (!opened.completed || signals.stopRequested) {
+    signals.retainUntil(opening);
+    return undefined;
+  }
   const serving = listen(state.activeRuntime.service, {
     port,
     staticDirectory: staticDirectory(),
   });
   const served = await continueStartupUnlessStopped(signals, serving);
   if (!served.completed) {
-    closeServerWhenListening(serving);
+    signals.retainUntil(closeServerWhenListening(serving));
     return undefined;
   }
   state.running = served.value;
@@ -763,10 +830,12 @@ export async function runOpenServer(
           const acquiring = acquireRuntimeOrReuseExisting(
             runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
             databaseFilePath,
+            OPEN_WORKER_READY_TIMEOUT_MS,
+            { signal: signals.signal },
           );
           const acquired = await continueStartupUnlessStopped(signals, acquiring);
           if (!acquired.completed) {
-            releaseOwnedStartupWhenSettled(acquiring);
+            signals.retainUntil(releaseOwnedStartupWhenSettled(acquiring));
             return;
           }
           if (acquired.value.kind === "owned") agentSocket = acquired.value.agentSocket;
@@ -779,7 +848,7 @@ export async function runOpenServer(
           const starting = startRuntimeAgentSocket(databaseFilePath);
           const started = await continueStartupUnlessStopped(signals, starting);
           if (!started.completed) {
-            releaseSocketWhenSettled(starting);
+            signals.retainUntil(releaseSocketWhenSettled(starting));
             return;
           }
           agentSocket = started.value;
@@ -851,10 +920,12 @@ export async function runOpenWorker(
       const acquiring = acquireRuntime(
         runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
         databaseFilePath,
+        OPEN_WORKER_READY_TIMEOUT_MS,
+        { signal: signals.signal },
       );
       const acquired = await continueStartupUnlessStopped(signals, acquiring);
       if (!acquired.completed) {
-        releaseOwnedStartupWhenSettled(acquiring);
+        signals.retainUntil(releaseOwnedStartupWhenSettled(acquiring));
         return;
       }
       if (signals.stopRequested) {

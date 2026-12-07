@@ -8,12 +8,7 @@ import {
 } from "../../shared/constants.js";
 import { RvwError } from "../../shared/errors.js";
 import { canonicalGitHubAttachmentUrl } from "../../shared/image-assets.js";
-import {
-  runProcess,
-  runText,
-  withAbortSignal,
-  type RunProcessOptions,
-} from "../process/run-process.js";
+import { runProcess, withAbortSignal, type RunProcessOptions } from "../process/run-process.js";
 
 export interface GitHubPort {
   doctor(): Promise<{ version: string; authenticated: boolean }>;
@@ -115,8 +110,9 @@ export class GitHubClient implements GitHubPort {
   }
 
   async doctor(): Promise<{ version: string; authenticated: boolean }> {
-    const version = await runText("gh", ["--version"]);
-    const auth = await runProcess("gh", ["auth", "status", "--hostname", "github.com"], {
+    const versionResult = await this.run("gh", ["--version"]);
+    const version = versionResult.stdout.toString("utf8").trimEnd();
+    const auth = await this.run("gh", ["auth", "status", "--hostname", "github.com"], {
       allowExitCodes: [1],
     });
     return { version: version.split("\n")[0] ?? version, authenticated: auth.exitCode === 0 };
