@@ -6,14 +6,18 @@ import {
   MAX_GITHUB_ATTACHMENT_BYTES,
   MAX_GITHUB_ATTACHMENT_STDERR_BYTES,
 } from "../../shared/constants.js";
-import { RvwError } from "../../shared/errors.js";
+import { isAbortedStartupError, RvwError } from "../../shared/errors.js";
 import { canonicalGitHubAttachmentUrl } from "../../shared/image-assets.js";
-import { runProcess, runText } from "../process/run-process.js";
+import { runProcess, type RunProcessOptions } from "../process/run-process.js";
 
 export interface GitHubPort {
   doctor(): Promise<{ version: string; authenticated: boolean }>;
   getPullRequestStatuses(references: readonly string[]): Promise<GitHubPullRequestStatusResult[]>;
-  getPullRequest(reference: string | undefined, cwd: string): Promise<GitHubPullRequest>;
+  getPullRequest(
+    reference: string | undefined,
+    cwd: string,
+    startup?: AbortSignal,
+  ): Promise<GitHubPullRequest>;
   getAttachment(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }>;
 }
 
@@ -98,17 +102,27 @@ export function parsePullRequestUrl(url: string): {
 export class GitHubClient implements GitHubPort {
   constructor(private readonly processRunner: ProcessRunner = runProcess) {}
 
+  private run(
+    executable: string,
+    args: readonly string[],
+    options: RunProcessOptions = {},
+  ): ReturnType<ProcessRunner> {
+    return this.processRunner(executable, args, options);
+  }
+
   async doctor(): Promise<{ version: string; authenticated: boolean }> {
-    const version = await runText("gh", ["--version"]);
-    const auth = await runProcess("gh", ["auth", "status", "--hostname", "github.com"], {
+    const versionResult = await this.run("gh", ["--version"]);
+    const version = versionResult.stdout.toString("utf8").trimEnd();
+    const auth = await this.run("gh", ["auth", "status", "--hostname", "github.com"], {
       allowExitCodes: [1],
     });
     return { version: version.split("\n")[0] ?? version, authenticated: auth.exitCode === 0 };
   }
 
-  async assertAuthenticated(): Promise<void> {
-    const status = await this.processRunner("gh", ["auth", "status", "--hostname", "github.com"], {
+  async assertAuthenticated(startup?: AbortSignal): Promise<void> {
+    const status = await this.run("gh", ["auth", "status", "--hostname", "github.com"], {
       allowExitCodes: [1],
+      ...(startup ? { signal: startup } : {}),
     });
     if (status.exitCode !== 0) {
       throw new RvwError("GH_NOT_AUTHENTICATED", "GitHub CLIがgithub.comへ認証されていません。", {
@@ -117,7 +131,7 @@ export class GitHubClient implements GitHubPort {
     }
   }
 
-  private async getApprovalCount(pullRequestId: string): Promise<number> {
+  private async getApprovalCount(pullRequestId: string, startup?: AbortSignal): Promise<number> {
     let approvalCount = 0;
     let after: string | null = null;
     const seenCursors = new Set<string>();
@@ -143,9 +157,13 @@ export class GitHubClient implements GitHubPort {
       if (after !== null) args.push("-f", `after=${after}`);
       let output: string;
       try {
-        const result = await this.processRunner("gh", args, { timeoutMs: 60_000 });
+        const result = await this.run("gh", args, {
+          timeoutMs: 60_000,
+          ...(startup ? { signal: startup } : {}),
+        });
         output = result.stdout.toString("utf8").trimEnd();
       } catch (error) {
+        if (isAbortedStartupError(error)) throw error;
         if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
           throw new RvwError(
             "GITHUB_ERROR",
@@ -196,11 +214,9 @@ export class GitHubClient implements GitHubPort {
   private async getPullRequestStatus(reference: string): Promise<GitHubPullRequestStatus> {
     let output: string;
     try {
-      const result = await this.processRunner(
-        "gh",
-        ["pr", "view", reference, "--json", "id,state,isDraft"],
-        { timeoutMs: 60_000 },
-      );
+      const result = await this.run("gh", ["pr", "view", reference, "--json", "id,state,isDraft"], {
+        timeoutMs: 60_000,
+      });
       output = result.stdout.toString("utf8").trimEnd();
     } catch (error) {
       if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
@@ -272,8 +288,12 @@ export class GitHubClient implements GitHubPort {
     });
   }
 
-  async getPullRequest(reference: string | undefined, cwd: string): Promise<GitHubPullRequest> {
-    await this.assertAuthenticated();
+  async getPullRequest(
+    reference: string | undefined,
+    cwd: string,
+    startup?: AbortSignal,
+  ): Promise<GitHubPullRequest> {
+    await this.assertAuthenticated(startup);
     const fields = [
       "id",
       "author",
@@ -297,9 +317,14 @@ export class GitHubClient implements GitHubPort {
     args.push("--json", fields);
     let output: string;
     try {
-      const result = await this.processRunner("gh", args, { cwd, timeoutMs: 60_000 });
+      const result = await this.run("gh", args, {
+        cwd,
+        timeoutMs: 60_000,
+        ...(startup ? { signal: startup } : {}),
+      });
       output = result.stdout.toString("utf8").trimEnd();
     } catch (error) {
+      if (isAbortedStartupError(error)) throw error;
       if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
         throw new RvwError("GITHUB_ERROR", "Pull Request情報をGitHubから取得できませんでした。", {
           cause: error,
@@ -343,7 +368,7 @@ export class GitHubClient implements GitHubPort {
       updatedAt: parsed.data.updatedAt,
       state: parsed.data.state,
       isDraft: parsed.data.isDraft,
-      approvalCount: await this.getApprovalCount(parsed.data.id),
+      approvalCount: await this.getApprovalCount(parsed.data.id, startup),
     };
   }
 
@@ -353,7 +378,7 @@ export class GitHubClient implements GitHubPort {
       throw new RvwError("INVALID_INPUT", "GitHub user attachment URLが不正です。");
     }
     try {
-      const result = await this.processRunner("gh", ["api", canonicalUrl], {
+      const result = await this.run("gh", ["api", canonicalUrl], {
         timeoutMs: GITHUB_ATTACHMENT_TIMEOUT_MS,
         maxStdoutBytes: MAX_GITHUB_ATTACHMENT_BYTES,
         maxStderrBytes: MAX_GITHUB_ATTACHMENT_STDERR_BYTES,

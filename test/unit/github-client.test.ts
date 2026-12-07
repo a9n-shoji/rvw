@@ -470,4 +470,88 @@ describe("GitHubClient initial registration metadata", () => {
       new GitHubClient(runner).getPullRequest(pullRequestUrl, "/repo"),
     ).rejects.toMatchObject({ code: "GITHUB_ERROR" });
   });
+
+  it("keeps a startup abort instead of reporting a GitHub failure", async () => {
+    const aborted = new RvwError("PROCESS_FAILED", "gh の実行が中断されました。", {
+      details: { executable: "gh", args: ["pr", "view"], reason: "aborted" },
+    });
+    const runner: typeof runProcess = (_executable, args) => {
+      if (args[0] === "auth") return Promise.resolve(jsonProcessResult({}));
+      return Promise.reject(aborted);
+    };
+    await expect(
+      new GitHubClient(runner).getPullRequest(pullRequestUrl, "/repo", AbortSignal.abort()),
+    ).rejects.toBe(aborted);
+  });
+
+  it("keeps an aborted approval count instead of reporting a GitHub failure", async () => {
+    const aborted = new RvwError("PROCESS_FAILED", "gh の実行が中断されました。", {
+      details: { executable: "gh", args: ["api", "graphql"], reason: "aborted" },
+    });
+    const runner: typeof runProcess = (_executable, args) => {
+      if (args[0] === "auth") return Promise.resolve(jsonProcessResult({}));
+      if (args[0] === "api") return Promise.reject(aborted);
+      return Promise.resolve(
+        jsonProcessResult({
+          id: "PR_startup",
+          author: { login: "octocat" },
+          headRepository: { name: "review-repo" },
+          headRepositoryOwner: { login: "acme" },
+          number: 7,
+          url: pullRequestUrl,
+          title: "Startup",
+          body: "",
+          updatedAt: "2026-09-14T00:00:00Z",
+          state: "OPEN",
+          isDraft: false,
+          baseRefName: "main",
+          baseRefOid: "a".repeat(40),
+          headRefName: "feature",
+          headRefOid: "b".repeat(40),
+          createdAt: "2026-09-13T00:00:00Z",
+        }),
+      );
+    };
+    await expect(
+      new GitHubClient(runner).getPullRequest(pullRequestUrl, "/repo", AbortSignal.abort()),
+    ).rejects.toBe(aborted);
+  });
+
+  it("forwards a startup abort signal to the pull request read", async () => {
+    const controller = new AbortController();
+    const signals: Array<AbortSignal | undefined> = [];
+    const runner: typeof runProcess = (_executable, args, options) => {
+      signals.push(options?.signal);
+      if (args[0] === "auth") return Promise.resolve(jsonProcessResult({}));
+      if (args[0] === "api") {
+        return Promise.resolve(jsonProcessResult(opinionatedReviewsPage(["APPROVED"])));
+      }
+      return Promise.resolve(
+        jsonProcessResult({
+          id: "PR_startup",
+          author: { login: "octocat" },
+          headRepository: { name: "review-repo" },
+          headRepositoryOwner: { login: "acme" },
+          number: 7,
+          url: pullRequestUrl,
+          title: "Startup",
+          body: "",
+          updatedAt: "2026-09-14T00:00:00Z",
+          state: "OPEN",
+          isDraft: false,
+          baseRefName: "main",
+          baseRefOid: "a".repeat(40),
+          headRefName: "feature",
+          headRefOid: "b".repeat(40),
+          createdAt: "2026-09-13T00:00:00Z",
+        }),
+      );
+    };
+    await new GitHubClient(runner).getPullRequest(pullRequestUrl, "/repo", controller.signal);
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((signal) => signal === controller.signal)).toBe(true);
+    signals.length = 0;
+    await new GitHubClient(runner).doctor();
+    expect(signals.every((signal) => signal === undefined)).toBe(true);
+  });
 });
