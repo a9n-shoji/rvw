@@ -22,7 +22,7 @@ import {
   MAX_TEXT_DOCUMENT_BYTES,
 } from "../../shared/constants.js";
 import { findFixedStringMatches } from "../../domain/search.js";
-import { RvwError } from "../../shared/errors.js";
+import { isAbortedStartupError, RvwError, type SerializedRvwError } from "../../shared/errors.js";
 import { parseCanonicalInteger } from "../../shared/parse-canonical-integer.js";
 import { runProcess, runText, type RunProcessOptions } from "../process/run-process.js";
 
@@ -129,6 +129,12 @@ export function repositoryContextFailure(cwd: string, error: unknown): RvwError 
     cause: error instanceof Error ? error : undefined,
     ...(error instanceof Error ? {} : { details: { error } }),
   });
+}
+
+function serializedObservedError(error: unknown): SerializedRvwError | { message: string } {
+  if (error instanceof RvwError) return error.toJSON();
+  if (error instanceof Error) return { message: error.message };
+  return { message: "一時refの後処理に失敗しました。" };
 }
 
 function rethrowObserved(error: unknown): never {
@@ -496,6 +502,19 @@ export class GitClient {
       await this.deleteRefsByPrefix(input.cwd, `${prefix}/`);
     } catch (error) {
       cleanupError = error;
+    }
+    if (
+      operationError instanceof RvwError &&
+      cleanupError !== undefined &&
+      isAbortedStartupError(operationError)
+    ) {
+      throw new RvwError("PROCESS_FAILED", "起動の中断中に一時refの削除に失敗しました。", {
+        ...(cleanupError instanceof Error ? { cause: cleanupError } : {}),
+        details: {
+          cancellation: operationError.toJSON(),
+          cleanup: serializedObservedError(cleanupError),
+        },
+      });
     }
     if (operationError === undefined && cleanupError !== undefined) rethrowObserved(cleanupError);
     if (operationError !== undefined) rethrowObserved(operationError);
