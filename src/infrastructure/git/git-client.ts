@@ -22,7 +22,7 @@ import {
   MAX_TEXT_DOCUMENT_BYTES,
 } from "../../shared/constants.js";
 import { findFixedStringMatches } from "../../domain/search.js";
-import { RvwError } from "../../shared/errors.js";
+import { isAbortedStartupError, RvwError } from "../../shared/errors.js";
 import { parseCanonicalInteger } from "../../shared/parse-canonical-integer.js";
 import { runProcess, runText, type RunProcessOptions } from "../process/run-process.js";
 
@@ -496,6 +496,19 @@ export class GitClient {
       await this.deleteRefsByPrefix(input.cwd, `${prefix}/`);
     } catch (error) {
       cleanupError = error;
+    }
+    if (
+      operationError instanceof RvwError &&
+      cleanupError !== undefined &&
+      isAbortedStartupError(operationError)
+    ) {
+      throw new RvwError("PROCESS_FAILED", "起動の中断中に一時refの削除に失敗しました。", {
+        ...(cleanupError instanceof Error ? { cause: cleanupError } : {}),
+        details: {
+          cancellation: operationError.toJSON(),
+          ...(cleanupError instanceof Error ? {} : { cleanup: cleanupError }),
+        },
+      });
     }
     if (operationError === undefined && cleanupError !== undefined) rethrowObserved(cleanupError);
     if (operationError !== undefined) rethrowObserved(operationError);
