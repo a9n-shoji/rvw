@@ -95,8 +95,14 @@ describe("GitClient with real git", () => {
       ],
     });
 
-    await client.ensureCommitRef(repository, 7, withGitlink);
+    const upper = withGitlink.toUpperCase();
+    await client.ensureCommitRef(repository, 7, upper);
+    expect(await client.verifyCommitRef(repository, 7, upper)).toBe(true);
     expect(await client.verifyCommitRef(repository, 7, withGitlink)).toBe(true);
+    await client.ensureCommitRef(repository, 7, withGitlink);
+    await client.deleteRef(repository, client.commitRef(7, upper), upper);
+    expect(await client.verifyCommitRef(repository, 7, withGitlink)).toBe(false);
+    await client.ensureCommitRef(repository, 7, withGitlink);
     expect(await client.deleteRefsByPrefix(repository, "refs/rvw/pr/7/")).toBe(1);
     expect(await client.verifyCommitRef(repository, 7, withGitlink)).toBe(false);
 

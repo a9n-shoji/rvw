@@ -203,8 +203,8 @@ UIは起動後に更新を試み、失敗時もcacheを表示し続ける。
 refs/rvw/pr/<number>/commits/oid-<head-oid>
 ```
 
-`oid-` prefixは40桁hexだけのref path componentをGitが拒否するために付ける。ref名のOIDと
-ref valueは一致しなければならない。head refがそのancestorを保持するため、
+`oid-` prefixは40桁hexだけのref path componentをGitが拒否するために付ける。OIDの大文字小文字は
+区別しない。ref名とref valueは小文字のhexで一致しなければならない。head refがそのancestorを保持するため、
 comparison base用の別refは作らない。force-push後も旧head refを削除せず、旧コメントの
 source objectを保持する。
 
