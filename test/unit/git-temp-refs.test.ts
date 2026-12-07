@@ -15,13 +15,13 @@ describe("ensurePullRequestObjects temporary refs", () => {
   it("fails a successful fetch when the temporary ref cannot be deleted", async () => {
     let deleted = 0;
     class CleanupFails extends GitClient {
-      override async hasObject(): Promise<boolean> {
-        return true;
+      override hasObject(): Promise<boolean> {
+        return Promise.resolve(true);
       }
 
-      override async deleteRefsByPrefix(): Promise<number> {
+      override deleteRefsByPrefix(): Promise<number> {
         deleted += 1;
-        throw new RvwError("PROCESS_FAILED", "cleanup failed");
+        return Promise.reject(new RvwError("PROCESS_FAILED", "cleanup failed"));
       }
     }
 
@@ -34,12 +34,12 @@ describe("ensurePullRequestObjects temporary refs", () => {
 
   it("keeps the fetch error when temporary ref cleanup also fails", async () => {
     class FetchAndCleanupFail extends GitClient {
-      override async hasObject(): Promise<boolean> {
-        throw new RvwError("NOT_IN_GIT_REPOSITORY", "not a repository");
+      override hasObject(): Promise<boolean> {
+        return Promise.reject(new RvwError("NOT_IN_GIT_REPOSITORY", "not a repository"));
       }
 
-      override async deleteRefsByPrefix(): Promise<number> {
-        throw new RvwError("PROCESS_FAILED", "cleanup failed");
+      override deleteRefsByPrefix(): Promise<number> {
+        return Promise.reject(new RvwError("PROCESS_FAILED", "cleanup failed"));
       }
     }
 

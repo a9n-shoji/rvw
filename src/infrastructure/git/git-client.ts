@@ -105,6 +105,14 @@ export interface SearchGitResult {
   stdoutBytes: number;
 }
 
+function rethrowObserved(error: unknown): never {
+  if (error instanceof Error) throw error;
+  throw new RvwError("INTERNAL_ERROR", "一時refの後処理に失敗しました。", {
+    status: 500,
+    details: { error },
+  });
+}
+
 function assertGitPath(filePath: string): void {
   if (
     filePath.length === 0 ||
@@ -449,8 +457,8 @@ export class GitClient {
     } catch (error) {
       cleanupError = error;
     }
-    if (operationError === undefined && cleanupError !== undefined) throw cleanupError;
-    if (operationError !== undefined) throw operationError;
+    if (operationError === undefined && cleanupError !== undefined) rethrowObserved(cleanupError);
+    if (operationError !== undefined) rethrowObserved(operationError);
   }
 
   async mergeBase(cwd: string, baseOid: string, headOid: string): Promise<string> {
