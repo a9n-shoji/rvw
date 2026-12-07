@@ -335,6 +335,7 @@ interface MermaidMarkdownRenderContext {
   placedComments: Array<{ comment: ReviewComment; placement: CommentPlacement }>;
   activeCommentId: string | null;
   navigationLine: number | null;
+  navigationRequestId: number | null;
   diagramCommentRange: MarkdownSourceRange | null;
   themePreference: ThemePreference;
   onOpenReference: (reference: WalkthroughReference, openInRightPane: boolean) => void;
@@ -433,6 +434,7 @@ const WalkthroughMarkdownPre: NonNullable<Components["pre"]> = ({ children, node
         placedComments={context.placedComments}
         activeCommentId={context.activeCommentId}
         navigationLine={context.navigationLine}
+        navigationRequestId={context.navigationRequestId}
         themePreference={context.themePreference}
         onOpenReference={context.onOpenReference}
         onOpenRepositoryLink={context.onOpenRepositoryLink}
@@ -527,6 +529,7 @@ const WalkthroughMarkdown = memo(function WalkthroughMarkdown({
   placedComments,
   activeCommentId,
   navigationLine,
+  navigationRequestId,
   selectedRange,
   selectionComposerOpen,
   diagramCommentRange,
@@ -555,6 +558,7 @@ const WalkthroughMarkdown = memo(function WalkthroughMarkdown({
   placedComments: Array<{ comment: ReviewComment; placement: CommentPlacement }>;
   activeCommentId: string | null;
   navigationLine: number | null;
+  navigationRequestId: number | null;
   selectedRange: MarkdownSourceRange | null;
   selectionComposerOpen: boolean;
   diagramCommentRange: MarkdownSourceRange | null;
@@ -666,6 +670,7 @@ const WalkthroughMarkdown = memo(function WalkthroughMarkdown({
         placedComments,
         activeCommentId,
         navigationLine,
+        navigationRequestId,
         diagramCommentRange,
         themePreference,
         onOpenReference,
@@ -1127,6 +1132,7 @@ export function WalkthroughViewer({
       placedComments={markdownComments}
       activeCommentId={activeCommentId}
       navigationLine={navigationTarget?.line ?? null}
+      navigationRequestId={navigationTarget?.requestId ?? null}
       selectedRange={lineComposerPlacement === "selection" ? selectedRange : null}
       selectionComposerOpen={lineComposerPlacement === "selection"}
       diagramCommentRange={diagramRange}
