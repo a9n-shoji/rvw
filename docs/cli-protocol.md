@@ -29,7 +29,9 @@ all navigation remains a human action.
 Machine consumers always pass `--json` or JSON over stdin. Commands using `--stdin` read the single
 JSON value until EOF; a trailing newline does not terminate input. Process callers must close stdin
 after writing, and shell callers should use a pipe, quoted heredoc, or input redirection instead of
-typing JSON into an already-running interactive command. Successful commands emit one JSON value to
+typing JSON into an already-running interactive command. A value that is not JSON is `INVALID_INPUT`
+with `details.parse` set to the parser message. A value that parses but does not match the command
+schema is a separate `INVALID_INPUT`. Successful commands emit one JSON value to
 stdout. The long-running `comment watch` command is the only exception: it requires `--json-seq` and
 emits RFC 7464 JSON text sequences. Progress and diagnostics go to stderr. Errors use:
 
