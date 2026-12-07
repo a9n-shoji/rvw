@@ -299,7 +299,15 @@ export class GitHubClient implements GitHubPort {
       }
       throw error;
     }
-    const parsed = ghPullRequestSchema.safeParse(JSON.parse(output));
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(output);
+    } catch (error) {
+      throw new RvwError("GITHUB_ERROR", "GitHub CLIのPull Request応答が不正です。", {
+        cause: error,
+      });
+    }
+    const parsed = ghPullRequestSchema.safeParse(decoded);
     if (!parsed.success) {
       throw new RvwError("GITHUB_ERROR", "GitHub CLIのPull Request応答が不正です。", {
         details: parsed.error.flatten(),
