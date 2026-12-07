@@ -449,6 +449,54 @@ describe("runtime shutdown sequencing", () => {
     expect(calls).toEqual(["agent-stop", "http-close", "runtime-close", "owner-release"]);
   });
 
+  it("holds SIGINT and SIGTERM until runtime cleanup finishes", async () => {
+    const sigintBefore = process.listenerCount("SIGINT");
+    const sigtermBefore = process.listenerCount("SIGTERM");
+    let duringCleanup: { sigint: number; sigterm: number } | undefined;
+    const agentSocket = {
+      stopAccepting: vi.fn(() => {
+        duringCleanup = {
+          sigint: process.listenerCount("SIGINT"),
+          sigterm: process.listenerCount("SIGTERM"),
+        };
+        process.emit("SIGINT");
+        process.emit("SIGTERM");
+        return Promise.resolve();
+      }),
+      releaseOwnership: vi.fn(() => Promise.resolve()),
+    };
+
+    await closeOwnedRuntime(
+      agentSocket as unknown as Parameters<typeof closeOwnedRuntime>[0],
+      { close: () => Promise.resolve() } as unknown as Parameters<typeof closeOwnedRuntime>[1],
+      { close: () => undefined } as unknown as Parameters<typeof closeOwnedRuntime>[2],
+    );
+
+    expect(duringCleanup).toEqual({
+      sigint: sigintBefore + 1,
+      sigterm: sigtermBefore + 1,
+    });
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
+    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
+  });
+
+  it("releases the termination listener when runtime cleanup throws", async () => {
+    const sigintBefore = process.listenerCount("SIGINT");
+    const sigtermBefore = process.listenerCount("SIGTERM");
+    await expect(
+      closeOwnedRuntime(
+        {
+          stopAccepting: () => Promise.reject(new Error("stop failed")),
+          releaseOwnership: () => Promise.resolve(),
+        } as unknown as Parameters<typeof closeOwnedRuntime>[0],
+        undefined,
+        undefined,
+      ),
+    ).rejects.toThrow("stop failed");
+    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
+    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
+  });
+
   it("drains an accepted HTTP operation even after its browser connection is aborted", async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
