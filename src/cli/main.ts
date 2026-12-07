@@ -369,6 +369,8 @@ export interface TerminationSignalSession {
   readonly stopped: Promise<ServerShutdownReason>;
   /** True once the first signal or `requestStop()` has been accepted. */
   readonly stopRequested: boolean;
+  /** Aborts in-flight git and gh when shutdown is accepted. */
+  readonly signal: AbortSignal;
   requestStop(): void;
   release(): void;
 }
@@ -380,9 +382,11 @@ export function captureTerminationSignals(): TerminationSignalSession {
   const stopped = new Promise<ServerShutdownReason>((resolve) => {
     resolveStopped = resolve;
   });
+  const abort = new AbortController();
   const finish = (next: ServerShutdownReason): void => {
     if (reason !== undefined) return;
     reason = next;
+    abort.abort();
     resolveStopped(next);
   };
   const onSignal = (): void => finish("signal");
@@ -391,6 +395,7 @@ export function captureTerminationSignals(): TerminationSignalSession {
   let released = false;
   return {
     stopped,
+    signal: abort.signal,
     get stopRequested() {
       return reason !== undefined;
     },
@@ -439,6 +444,67 @@ export async function openBrowserUnlessStopped(
   if (outcome === "failed") throw browserFailure;
   if (outcome === "stopped") return;
   await signals.stopped;
+}
+
+/**
+ * Waits for startup work unless shutdown was already accepted.
+ * A stop does not wait for the operation. Its later rejection is retained.
+ * When this returns `completed: false`, the caller still disposes anything
+ * the operation may create after the stop.
+ */
+export async function continueStartupUnlessStopped<T>(
+  signals: TerminationSignalSession,
+  operation: Promise<T>,
+): Promise<{ completed: true; value: T } | { completed: false }> {
+  let rejection: unknown;
+  let rejected = false;
+  const guarded = operation.then(
+    (value) => value,
+    (error: unknown) => {
+      rejected = true;
+      rejection = error;
+      return undefined as T;
+    },
+  );
+  if (!signals.stopRequested) {
+    const outcome = await Promise.race([
+      guarded.then(() => "done" as const),
+      signals.stopped.then(() => "stopped" as const),
+    ]);
+    if (outcome === "done" && !signals.stopRequested) {
+      if (rejected) throw rejection;
+      return { completed: true, value: await guarded };
+    }
+  }
+  return { completed: false };
+}
+
+function releaseOwnedStartupWhenSettled(startup: Promise<RuntimeStartupHandoffResult>): void {
+  void startup.then(
+    (value) => {
+      if (value.kind === "owned") return value.agentSocket.releaseOwnership();
+      return undefined;
+    },
+    () => undefined,
+  );
+}
+
+function releaseSocketWhenSettled(starting: Promise<RunningRuntimeAgentSocket>): void {
+  void starting.then(
+    (socket) => socket.releaseOwnership(),
+    () => undefined,
+  );
+}
+
+function closeServerWhenListening(starting: Promise<RunningServer>): void {
+  void starting.then(
+    (server) =>
+      void server.close().then(
+        () => undefined,
+        () => undefined,
+      ),
+    () => undefined,
+  );
 }
 
 function staticDirectory(): string {
@@ -641,8 +707,43 @@ async function waitForWorkerParentDisconnect(): Promise<void> {
   await new Promise<void>((resolve) => process.once("disconnect", resolve));
 }
 
-async function runOpenServer(
-  runtimeFactory: () => Runtime,
+async function serveOwnedRuntime(
+  signals: TerminationSignalSession,
+  runtimeFactory: (signal?: AbortSignal) => Runtime,
+  reference: string | undefined,
+  port: number,
+  list: boolean,
+  agentSocket: RunningRuntimeAgentSocket | undefined,
+  state: { activeRuntime?: Runtime; running?: RunningServer },
+  listen: typeof startServer = startServer,
+): Promise<string | undefined> {
+  state.activeRuntime = runtimeFactory(signals.signal);
+  if (signals.stopRequested) return undefined;
+  const opening = list
+    ? Promise.resolve(null)
+    : state.activeRuntime.service.openPullRequest(reference, process.cwd());
+  const opened = await continueStartupUnlessStopped(signals, opening);
+  if (!opened.completed || signals.stopRequested) return undefined;
+  const serving = listen(state.activeRuntime.service, {
+    port,
+    staticDirectory: staticDirectory(),
+  });
+  const served = await continueStartupUnlessStopped(signals, serving);
+  if (!served.completed) {
+    closeServerWhenListening(serving);
+    return undefined;
+  }
+  state.running = served.value;
+  if (signals.stopRequested) return undefined;
+  agentSocket?.setHandler(createRuntimeAgentSocketHandler(state.activeRuntime, state.running));
+  const url = new URL(state.running.origin);
+  if (opened.value) url.searchParams.set("pullRequestId", opened.value.pullRequest.id);
+  void agentSocket?.stopRequested.then(() => signals.requestStop());
+  return url.toString();
+}
+
+export async function runOpenServer(
+  runtimeFactory: (signal?: AbortSignal) => Runtime,
   reference: string | undefined,
   port: number | undefined,
   openAutomatically: boolean,
@@ -652,26 +753,37 @@ async function runOpenServer(
 ): Promise<void> {
   const startupPort = port ?? DEFAULT_VIEWER_PORT;
   const requestedPort = port ?? 0;
-  let activeRuntime: Runtime | undefined;
-  let running: RunningServer | undefined;
+  const state: { activeRuntime?: Runtime; running?: RunningServer } = {};
   let agentSocket: RunningRuntimeAgentSocket | undefined;
   await runWithTerminationSignals(
     async (signals) => {
       if (useAgentSocket) {
         const databaseFilePath = databasePathConfiguration().filePath;
         if (reuseExisting) {
-          const startup = await acquireRuntimeOrReuseExisting(
+          const acquiring = acquireRuntimeOrReuseExisting(
             runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
             databaseFilePath,
           );
-          if (startup.kind === "reused") {
-            const result = startup.result;
-            process.stdout.write(`rvw: ${result.url}\n`);
+          const acquired = await continueStartupUnlessStopped(signals, acquiring);
+          if (!acquired.completed) {
+            releaseOwnedStartupWhenSettled(acquiring);
             return;
           }
-          agentSocket = startup.agentSocket;
+          if (acquired.value.kind === "owned") agentSocket = acquired.value.agentSocket;
+          if (signals.stopRequested) return;
+          if (acquired.value.kind === "reused") {
+            process.stdout.write(`rvw: ${acquired.value.result.url}\n`);
+            return;
+          }
         } else {
-          agentSocket = await startRuntimeAgentSocket(databaseFilePath);
+          const starting = startRuntimeAgentSocket(databaseFilePath);
+          const started = await continueStartupUnlessStopped(signals, starting);
+          if (!started.completed) {
+            releaseSocketWhenSettled(starting);
+            return;
+          }
+          agentSocket = started.value;
+          if (signals.stopRequested) return;
           if (!agentSocket.owned) {
             throw new RvwError(
               "PROCESS_FAILED",
@@ -685,86 +797,110 @@ async function runOpenServer(
           }
         }
       }
-      activeRuntime = runtimeFactory();
-      const opened = list
-        ? null
-        : await activeRuntime.service.openPullRequest(reference, process.cwd());
-      running = await startServer(activeRuntime.service, {
-        port: startupPort,
-        staticDirectory: staticDirectory(),
-      });
-      agentSocket?.setHandler(createRuntimeAgentSocketHandler(activeRuntime, running));
-      const url = new URL(running.origin);
-      if (opened) url.searchParams.set("pullRequestId", opened.pullRequest.id);
-      process.stdout.write(`rvw: ${url.toString()}\n`);
-      void agentSocket?.stopRequested.then(() => signals.requestStop());
+      const url = await serveOwnedRuntime(
+        signals,
+        runtimeFactory,
+        reference,
+        startupPort,
+        list,
+        agentSocket,
+        state,
+      );
+      if (url === undefined) return;
+      process.stdout.write(`rvw: ${url}\n`);
       if (openAutomatically) {
-        await openBrowserUnlessStopped(signals, () => openBrowser(url.toString()));
+        await openBrowserUnlessStopped(signals, () => openBrowser(url));
       } else {
         await signals.stopped;
       }
     },
     async () => {
-      await closeOwnedRuntime(agentSocket, running, activeRuntime);
+      await closeOwnedRuntime(agentSocket, state.running, state.activeRuntime);
     },
   );
 }
 
-async function runOpenWorker(
-  runtimeFactory: () => Runtime,
+export interface OpenWorkerDependencies {
+  acquireRuntime?: typeof acquireRuntimeOrReuseExisting;
+  parentConnected?: () => boolean;
+  send?: (message: OpenWorkerMessage) => Promise<boolean>;
+  startServer?: typeof startServer;
+}
+
+export async function runOpenWorker(
+  runtimeFactory: (signal?: AbortSignal) => Runtime,
   reference: string | undefined,
   port: number,
   requestedPort: number,
   list: boolean,
+  dependencies: OpenWorkerDependencies = {},
 ): Promise<void> {
-  let activeRuntime: Runtime | undefined;
-  let running: RunningServer | undefined;
+  const acquireRuntime = dependencies.acquireRuntime ?? acquireRuntimeOrReuseExisting;
+  const parentConnected =
+    dependencies.parentConnected ?? (() => typeof process.send === "function" && process.connected);
+  const send = dependencies.send ?? sendOpenWorkerMessage;
+  const listen = dependencies.startServer ?? startServer;
+  const state: { activeRuntime?: Runtime; running?: RunningServer } = {};
   let agentSocket: RunningRuntimeAgentSocket | undefined;
   await runWithTerminationSignals(
     async (signals) => {
-      if (!process.send || !process.connected) {
+      if (!parentConnected()) {
         throw new RvwError("INVALID_INPUT", "内部viewer workerは親CLIから起動してください。");
       }
       const databaseFilePath = databasePathConfiguration().filePath;
-      const startup = await acquireRuntimeOrReuseExisting(
+      const acquiring = acquireRuntime(
         runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
         databaseFilePath,
       );
-      if (startup.kind === "reused") {
-        const result = startup.result;
-        if (!(await sendOpenWorkerMessage({ type: "ready", url: result.url }))) return;
+      const acquired = await continueStartupUnlessStopped(signals, acquiring);
+      if (!acquired.completed) {
+        releaseOwnedStartupWhenSettled(acquiring);
+        return;
+      }
+      if (signals.stopRequested) {
+        if (acquired.value.kind === "owned") agentSocket = acquired.value.agentSocket;
+        return;
+      }
+      if (acquired.value.kind === "reused") {
+        const sent = await continueStartupUnlessStopped(
+          signals,
+          send({ type: "ready", url: acquired.value.result.url }),
+        );
+        if (!sent.completed || !sent.value || signals.stopRequested) return;
         await Promise.race([waitForWorkerParentDisconnect(), signals.stopped]);
         return;
       }
-      agentSocket = startup.agentSocket;
-      activeRuntime = runtimeFactory();
-      const opened = list
-        ? null
-        : await activeRuntime.service.openPullRequest(reference, process.cwd());
-      running = await startServer(activeRuntime.service, {
+      agentSocket = acquired.value.agentSocket;
+      const url = await serveOwnedRuntime(
+        signals,
+        runtimeFactory,
+        reference,
         port,
-        staticDirectory: staticDirectory(),
-      });
-      agentSocket.setHandler(createRuntimeAgentSocketHandler(activeRuntime, running));
-      const url = new URL(running.origin);
-      if (opened) url.searchParams.set("pullRequestId", opened.pullRequest.id);
-      void agentSocket.stopRequested.then(() => signals.requestStop());
-      if (!(await sendOpenWorkerMessage({ type: "ready", url: url.toString() }))) {
-        agentSocket.requestStop();
-      }
+        list,
+        agentSocket,
+        state,
+        listen,
+      );
+      if (url === undefined || signals.stopRequested) return;
+      const sent = await continueStartupUnlessStopped(signals, send({ type: "ready", url }));
+      if (!sent.completed || signals.stopRequested) return;
+      if (!sent.value) agentSocket.requestStop();
       await signals.stopped;
     },
     async () => {
-      await closeOwnedRuntime(agentSocket, running, activeRuntime);
+      await closeOwnedRuntime(agentSocket, state.running, state.activeRuntime);
     },
   );
 }
 
-const defaultRuntimeFactory = (): Runtime => createRuntime();
+const defaultRuntimeFactory = (signal?: AbortSignal): Runtime =>
+  createRuntime(signal === undefined ? {} : { signal });
 
-export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFactory): Command {
+export function createProgram(
+  runtimeFactory: (signal?: AbortSignal) => Runtime = defaultRuntimeFactory,
+): Command {
   let runtime: Runtime | undefined;
-  const getRuntime = (): Runtime => (runtime ??= runtimeFactory());
+  const getRuntime = (signal?: AbortSignal): Runtime => (runtime ??= runtimeFactory(signal));
   const useAgentSocket = runtimeFactory === defaultRuntimeFactory;
   const callService = async <T>(
     operation: string,

@@ -25,6 +25,16 @@ export interface RunProcessOptions {
   truncateStdout?: boolean;
 }
 
+/** The runtime signal aborts git and gh even when the call also has its own signal. */
+export function withAbortSignal(
+  options: RunProcessOptions,
+  signal: AbortSignal | undefined,
+): RunProcessOptions {
+  if (signal === undefined) return options;
+  if (options.signal === undefined) return { ...options, signal };
+  return { ...options, signal: AbortSignal.any([options.signal, signal]) };
+}
+
 /** Abort replaces the result only when the child was killed before it exited. */
 export function childCloseWasAborted(exitCode: number | null, signalAborted: boolean): boolean {
   return signalAborted && exitCode === null;

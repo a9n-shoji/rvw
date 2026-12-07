@@ -8,7 +8,12 @@ import {
 } from "../../shared/constants.js";
 import { RvwError } from "../../shared/errors.js";
 import { canonicalGitHubAttachmentUrl } from "../../shared/image-assets.js";
-import { runProcess, runText } from "../process/run-process.js";
+import {
+  runProcess,
+  runText,
+  withAbortSignal,
+  type RunProcessOptions,
+} from "../process/run-process.js";
 
 export interface GitHubPort {
   doctor(): Promise<{ version: string; authenticated: boolean }>;
@@ -96,7 +101,18 @@ export function parsePullRequestUrl(url: string): {
 }
 
 export class GitHubClient implements GitHubPort {
-  constructor(private readonly processRunner: ProcessRunner = runProcess) {}
+  constructor(
+    private readonly processRunner: ProcessRunner = runProcess,
+    private readonly signal?: AbortSignal,
+  ) {}
+
+  private run(
+    executable: string,
+    args: readonly string[],
+    options: RunProcessOptions = {},
+  ): ReturnType<ProcessRunner> {
+    return this.processRunner(executable, args, withAbortSignal(options, this.signal));
+  }
 
   async doctor(): Promise<{ version: string; authenticated: boolean }> {
     const version = await runText("gh", ["--version"]);
@@ -107,7 +123,7 @@ export class GitHubClient implements GitHubPort {
   }
 
   async assertAuthenticated(): Promise<void> {
-    const status = await this.processRunner("gh", ["auth", "status", "--hostname", "github.com"], {
+    const status = await this.run("gh", ["auth", "status", "--hostname", "github.com"], {
       allowExitCodes: [1],
     });
     if (status.exitCode !== 0) {
@@ -143,7 +159,7 @@ export class GitHubClient implements GitHubPort {
       if (after !== null) args.push("-f", `after=${after}`);
       let output: string;
       try {
-        const result = await this.processRunner("gh", args, { timeoutMs: 60_000 });
+        const result = await this.run("gh", args, { timeoutMs: 60_000 });
         output = result.stdout.toString("utf8").trimEnd();
       } catch (error) {
         if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
@@ -196,11 +212,9 @@ export class GitHubClient implements GitHubPort {
   private async getPullRequestStatus(reference: string): Promise<GitHubPullRequestStatus> {
     let output: string;
     try {
-      const result = await this.processRunner(
-        "gh",
-        ["pr", "view", reference, "--json", "id,state,isDraft"],
-        { timeoutMs: 60_000 },
-      );
+      const result = await this.run("gh", ["pr", "view", reference, "--json", "id,state,isDraft"], {
+        timeoutMs: 60_000,
+      });
       output = result.stdout.toString("utf8").trimEnd();
     } catch (error) {
       if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
@@ -297,7 +311,7 @@ export class GitHubClient implements GitHubPort {
     args.push("--json", fields);
     let output: string;
     try {
-      const result = await this.processRunner("gh", args, { cwd, timeoutMs: 60_000 });
+      const result = await this.run("gh", args, { cwd, timeoutMs: 60_000 });
       output = result.stdout.toString("utf8").trimEnd();
     } catch (error) {
       if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
@@ -353,7 +367,7 @@ export class GitHubClient implements GitHubPort {
       throw new RvwError("INVALID_INPUT", "GitHub user attachment URLが不正です。");
     }
     try {
-      const result = await this.processRunner("gh", ["api", canonicalUrl], {
+      const result = await this.run("gh", ["api", canonicalUrl], {
         timeoutMs: GITHUB_ATTACHMENT_TIMEOUT_MS,
         maxStdoutBytes: MAX_GITHUB_ATTACHMENT_BYTES,
         maxStderrBytes: MAX_GITHUB_ATTACHMENT_STDERR_BYTES,

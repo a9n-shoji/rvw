@@ -24,7 +24,12 @@ import {
 import { findFixedStringMatches } from "../../domain/search.js";
 import { RvwError } from "../../shared/errors.js";
 import { parseCanonicalInteger } from "../../shared/parse-canonical-integer.js";
-import { runProcess, runText } from "../process/run-process.js";
+import {
+  runProcess,
+  runText,
+  withAbortSignal,
+  type RunProcessOptions,
+} from "../process/run-process.js";
 
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
 
@@ -338,8 +343,26 @@ export function parseGitGrepOutput(
 }
 
 export class GitClient {
+  constructor(private readonly signal?: AbortSignal) {}
+
+  private gitProcess(
+    executable: string,
+    args: readonly string[],
+    options: RunProcessOptions = {},
+  ): ReturnType<typeof runProcess> {
+    return runProcess(executable, args, withAbortSignal(options, this.signal));
+  }
+
+  private gitText(
+    executable: string,
+    args: readonly string[],
+    options: RunProcessOptions = {},
+  ): ReturnType<typeof runText> {
+    return runText(executable, args, withAbortSignal(options, this.signal));
+  }
+
   async doctor(cwd: string): Promise<{ version: string; repository: RepositoryContext | null }> {
-    const version = await runText("git", ["--version"]);
+    const version = await this.gitText("git", ["--version"]);
     let repository: RepositoryContext | null = null;
     try {
       repository = await this.repositoryContext(cwd);
@@ -352,8 +375,8 @@ export class GitClient {
   async repositoryContext(cwd: string): Promise<RepositoryContext> {
     try {
       const [rootValue, commonValue] = await Promise.all([
-        runText("git", ["rev-parse", "--show-toplevel"], { cwd }),
-        runText("git", ["rev-parse", "--git-common-dir"], { cwd }),
+        this.gitText("git", ["rev-parse", "--show-toplevel"], { cwd }),
+        this.gitText("git", ["rev-parse", "--git-common-dir"], { cwd }),
       ]);
       const worktreePath = path.resolve(cwd, rootValue);
       return {
@@ -368,12 +391,12 @@ export class GitClient {
   }
 
   async assertBaseRepository(cwd: string, owner: string, repository: string): Promise<string> {
-    const remoteNames = (await runText("git", ["remote"], { cwd }))
+    const remoteNames = (await this.gitText("git", ["remote"], { cwd }))
       .split("\n")
       .map((value) => value.trim())
       .filter(Boolean);
     for (const remoteName of remoteNames) {
-      const urls = (await runText("git", ["remote", "get-url", "--all", remoteName], { cwd }))
+      const urls = (await this.gitText("git", ["remote", "get-url", "--all", remoteName], { cwd }))
         .split("\n")
         .filter(Boolean);
       for (const url of urls) {
@@ -399,7 +422,7 @@ export class GitClient {
   }
 
   async hasObject(cwd: string, oid: string): Promise<boolean> {
-    const result = await runProcess("git", ["cat-file", "-e", `${oid}^{commit}`], {
+    const result = await this.gitProcess("git", ["cat-file", "-e", `${oid}^{commit}`], {
       cwd,
       allowExitCodes: [1, 128],
     });
@@ -420,7 +443,7 @@ export class GitClient {
     try {
       if (!(await this.hasObject(input.cwd, input.headOid))) {
         const temporaryRef = `${prefix}/head`;
-        await runProcess(
+        await this.gitProcess(
           "git",
           [
             "fetch",
@@ -431,7 +454,7 @@ export class GitClient {
           ],
           { cwd: input.cwd, timeoutMs: 120_000 },
         );
-        const fetched = await runText("git", ["rev-parse", temporaryRef], { cwd: input.cwd });
+        const fetched = await this.gitText("git", ["rev-parse", temporaryRef], { cwd: input.cwd });
         if (fetched !== input.headOid) {
           throw new RvwError(
             "LOCAL_STATE_INCONSISTENT",
@@ -445,7 +468,7 @@ export class GitClient {
       }
       if (!(await this.hasObject(input.cwd, input.baseOid))) {
         const temporaryRef = `${prefix}/base-tip`;
-        await runProcess(
+        await this.gitProcess(
           "git",
           [
             "fetch",
@@ -456,7 +479,7 @@ export class GitClient {
           ],
           { cwd: input.cwd, timeoutMs: 120_000 },
         );
-        const fetched = await runText("git", ["rev-parse", temporaryRef], { cwd: input.cwd });
+        const fetched = await this.gitText("git", ["rev-parse", temporaryRef], { cwd: input.cwd });
         if (fetched !== input.baseOid) {
           throw new RvwError(
             "LOCAL_STATE_INCONSISTENT",
@@ -483,21 +506,29 @@ export class GitClient {
   }
 
   async mergeBase(cwd: string, baseOid: string, headOid: string): Promise<string> {
-    return await runText("git", ["merge-base", baseOid, headOid], { cwd });
+    return await this.gitText("git", ["merge-base", baseOid, headOid], { cwd });
   }
 
   async isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
-    const result = await runProcess("git", ["merge-base", "--is-ancestor", ancestor, descendant], {
-      cwd,
-      allowExitCodes: [1],
-    });
+    const result = await this.gitProcess(
+      "git",
+      ["merge-base", "--is-ancestor", ancestor, descendant],
+      {
+        cwd,
+        allowExitCodes: [1],
+      },
+    );
     return result.exitCode === 0;
   }
 
   async worktreeStatus(cwd: string): Promise<WorktreeStatus> {
-    const output = await runText("git", ["status", "--porcelain=v1", "--untracked-files=normal"], {
-      cwd,
-    });
+    const output = await this.gitText(
+      "git",
+      ["status", "--porcelain=v1", "--untracked-files=normal"],
+      {
+        cwd,
+      },
+    );
     const entries = output.split("\n").filter(Boolean);
     return {
       entries,
@@ -507,11 +538,15 @@ export class GitClient {
   }
 
   async headState(cwd: string): Promise<HeadState> {
-    const oid = await runText("git", ["rev-parse", "HEAD"], { cwd });
-    const branchResult = await runProcess("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], {
-      cwd,
-      allowExitCodes: [1],
-    });
+    const oid = await this.gitText("git", ["rev-parse", "HEAD"], { cwd });
+    const branchResult = await this.gitProcess(
+      "git",
+      ["symbolic-ref", "--quiet", "--short", "HEAD"],
+      {
+        cwd,
+        allowExitCodes: [1],
+      },
+    );
     return {
       oid,
       branch:
@@ -526,7 +561,7 @@ export class GitClient {
 
   async ensureCommitRef(cwd: string, number: number, oid: string): Promise<EnsuredCommitRef> {
     const ref = this.commitRef(number, oid);
-    const existing = await runProcess("git", ["show-ref", "--verify", "--hash", ref], {
+    const existing = await this.gitProcess("git", ["show-ref", "--verify", "--hash", ref], {
       cwd,
       allowExitCodes: [1, 128],
     });
@@ -537,27 +572,31 @@ export class GitClient {
       }
       return { ref, created: false };
     }
-    await runProcess("git", ["update-ref", ref, oid], { cwd });
+    await this.gitProcess("git", ["update-ref", ref, oid], { cwd });
     return { ref, created: true };
   }
 
   async deleteRef(cwd: string, ref: string, expectedOid: string): Promise<void> {
-    await runProcess("git", ["update-ref", "-d", ref, expectedOid], { cwd });
+    await this.gitProcess("git", ["update-ref", "-d", ref, expectedOid], { cwd });
   }
 
   async verifyCommitRef(cwd: string, number: number, oid: string): Promise<boolean> {
     const ref = this.commitRef(number, oid);
     try {
-      return (await runText("git", ["rev-parse", "--verify", ref], { cwd })) === oid;
+      return (await this.gitText("git", ["rev-parse", "--verify", ref], { cwd })) === oid;
     } catch {
       return false;
     }
   }
 
   async listRefsByPrefix(cwd: string, prefix: string): Promise<string[]> {
-    const output = await runProcess("git", ["for-each-ref", "--format=%(refname)%00", prefix], {
-      cwd,
-    });
+    const output = await this.gitProcess(
+      "git",
+      ["for-each-ref", "--format=%(refname)%00", prefix],
+      {
+        cwd,
+      },
+    );
     return output.stdout
       .toString("utf8")
       .split("\0")
@@ -571,7 +610,7 @@ export class GitClient {
     const input = ["start", ...refs.map((ref) => `delete ${ref}`), "prepare", "commit", ""].join(
       "\n",
     );
-    await runProcess("git", ["update-ref", "--stdin"], { cwd, input });
+    await this.gitProcess("git", ["update-ref", "--stdin"], { cwd, input });
     return refs.length;
   }
 
@@ -593,12 +632,12 @@ export class GitClient {
       "commit",
       "",
     );
-    await runProcess("git", ["update-ref", "--stdin"], { cwd, input: commands.join("\n") });
+    await this.gitProcess("git", ["update-ref", "--stdin"], { cwd, input: commands.join("\n") });
     return { ref, removedCount: existing.length };
   }
 
   async commits(cwd: string, oldOid: string, newOid: string): Promise<CommitSummary[]> {
-    const output = await runText(
+    const output = await this.gitText(
       "git",
       [
         "log",
@@ -613,17 +652,17 @@ export class GitClient {
   }
 
   async firstParent(cwd: string, oid: string): Promise<string | null> {
-    const parents = await runText("git", ["show", "-s", "--format=%P", oid], { cwd });
+    const parents = await this.gitText("git", ["show", "-s", "--format=%P", oid], { cwd });
     return parents.split(" ").filter(Boolean)[0] ?? null;
   }
 
   async tree(cwd: string, oid: string): Promise<TreeEntry[]> {
-    const result = await runProcess("git", ["ls-tree", "-r", "-z", "--long", oid], { cwd });
+    const result = await this.gitProcess("git", ["ls-tree", "-r", "-z", "--long", oid], { cwd });
     return parseLsTree(result.stdout);
   }
 
   async changedFiles(cwd: string, oldOid: string, newOid: string): Promise<ChangedFile[]> {
-    const result = await runProcess(
+    const result = await this.gitProcess(
       "git",
       ["diff", "--name-status", "-z", "--find-renames", oldOid, newOid],
       { cwd },
@@ -636,7 +675,7 @@ export class GitClient {
     oldOid: string,
     newOid: string,
   ): Promise<ChangedFile[]> {
-    const result = await runProcess(
+    const result = await this.gitProcess(
       "git",
       [
         "diff",
@@ -655,10 +694,14 @@ export class GitClient {
 
   async readDocument(cwd: string, sourceOid: string, filePath: string): Promise<BlobContent> {
     assertGitPath(filePath);
-    const result = await runProcess("git", ["ls-tree", "-z", "--long", sourceOid, "--", filePath], {
-      cwd,
-      allowExitCodes: [128],
-    });
+    const result = await this.gitProcess(
+      "git",
+      ["ls-tree", "-z", "--long", sourceOid, "--", filePath],
+      {
+        cwd,
+        allowExitCodes: [128],
+      },
+    );
     const entry = parseLsTree(result.stdout).find((candidate) => candidate.path === filePath);
     if (!entry) {
       return {
@@ -690,7 +733,7 @@ export class GitClient {
         normalizedLineEndings: false,
       };
     }
-    const content = await runProcess("git", ["cat-file", "blob", entry.oid], {
+    const content = await this.gitProcess("git", ["cat-file", "blob", entry.oid], {
       cwd,
       maxStdoutBytes: MAX_TEXT_DOCUMENT_BYTES + 1,
     });
@@ -720,7 +763,7 @@ export class GitClient {
     ) {
       throw new RvwError("INVALID_INPUT", "blob batchの対象またはサイズが不正です。");
     }
-    const result = await runProcess("git", ["cat-file", "--batch"], {
+    const result = await this.gitProcess("git", ["cat-file", "--batch"], {
       cwd,
       ...(signal ? { signal } : {}),
       input: unique.map((entry) => entry.oid).join("\n") + "\n",
@@ -757,10 +800,14 @@ export class GitClient {
     filePath: string,
   ): Promise<RepositoryAsset> {
     assertGitPath(filePath);
-    const result = await runProcess("git", ["ls-tree", "-z", "--long", sourceOid, "--", filePath], {
-      cwd,
-      allowExitCodes: [128],
-    });
+    const result = await this.gitProcess(
+      "git",
+      ["ls-tree", "-z", "--long", sourceOid, "--", filePath],
+      {
+        cwd,
+        allowExitCodes: [128],
+      },
+    );
     const entry = parseLsTree(result.stdout).find((candidate) => candidate.path === filePath);
     if (!entry || entry.kind === "submodule") {
       throw new RvwError("DOCUMENT_NOT_FOUND", "Markdown assetが見つかりません。", {
@@ -772,7 +819,7 @@ export class GitClient {
         status: 413,
       });
     }
-    const content = await runProcess("git", ["cat-file", "blob", entry.oid], {
+    const content = await this.gitProcess("git", ["cat-file", "blob", entry.oid], {
       cwd,
       maxStdoutBytes: MAX_MARKDOWN_ASSET_BYTES + 1,
     });
@@ -792,7 +839,7 @@ export class GitClient {
   ): Promise<{ paths: Set<string>; truncated: boolean }> {
     if (!GIT_OBJECT_ID_PATTERN.test(oid) || names.length === 0)
       throw new RvwError("INVALID_INPUT", "定義探索のcommitまたは名前が不正です。");
-    const result = await runProcess(
+    const result = await this.gitProcess(
       "git",
       [
         "grep",
@@ -841,7 +888,7 @@ export class GitClient {
       ...(options.matchCase ? [] : ["-i"]),
       ...(options.wholeWord ? ["-w"] : []),
     ];
-    const processResult = await runProcess(
+    const processResult = await this.gitProcess(
       "git",
       ["grep", "-z", "-n", "-I", "-F", ...searchFlags, "-e", query, oid],
       {

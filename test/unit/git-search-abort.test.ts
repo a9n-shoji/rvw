@@ -25,4 +25,18 @@ describe("git search cancellation", () => {
       details: { reason: "aborted" },
     });
   });
+
+  it("stops git when the runtime abort signal is already aborted", async () => {
+    const error = await new GitClient(AbortSignal.abort()).repositoryContext(os.tmpdir()).then(
+      () => {
+        throw new Error("aborted git returned a repository");
+      },
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(RvwError);
+    expect(error).toMatchObject({
+      code: "PROCESS_FAILED",
+      details: { reason: "aborted" },
+    });
+  });
 });

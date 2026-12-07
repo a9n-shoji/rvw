@@ -470,4 +470,18 @@ describe("GitHubClient initial registration metadata", () => {
       new GitHubClient(runner).getPullRequest(pullRequestUrl, "/repo"),
     ).rejects.toMatchObject({ code: "GITHUB_ERROR" });
   });
+
+  it("forwards the runtime abort signal to gh", async () => {
+    const controller = new AbortController();
+    const runner = vi.fn<typeof runProcess>(() =>
+      Promise.resolve({
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.alloc(0),
+        exitCode: 0,
+        stdoutTruncated: false,
+      }),
+    );
+    await new GitHubClient(runner, controller.signal).assertAuthenticated();
+    expect(runner.mock.calls[0]?.[2]).toMatchObject({ signal: controller.signal });
+  });
 });

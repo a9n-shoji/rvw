@@ -5,8 +5,11 @@ import {
   acquireRuntimeOrReuseExisting,
   closeOwnedRuntime,
   completeBackgroundOpen,
+  continueStartupUnlessStopped,
   createRuntimeAgentSocketHandler,
   openBrowserUnlessStopped,
+  runOpenServer,
+  runOpenWorker,
   runWithTerminationSignals,
   startBackgroundOpen,
   type BackgroundOpenChild,
@@ -145,6 +148,207 @@ describe("termination signal owner", () => {
       ),
     ).rejects.toThrow("browser launch failed");
     expect(process.listenerCount("SIGTERM")).toBe(before);
+  });
+
+  it("releases an owned runtime when startup is still in progress", async () => {
+    const opened = Promise.withResolvers<void>();
+    const openPullRequest = new Promise<never>(() => {});
+    const close = vi.fn();
+    const done = runOpenServer(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => {
+              opened.resolve();
+              return openPullRequest;
+            },
+          },
+          close,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      false,
+      false,
+      false,
+    );
+    await opened.promise;
+    process.emit("SIGINT");
+    await done;
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report the worker ready or keep the owner lock while startup is still in progress", async () => {
+    const opened = Promise.withResolvers<void>();
+    const releaseOwnership = vi.fn(async () => {});
+    const sent: unknown[] = [];
+    const done = runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => {
+              opened.resolve();
+              return new Promise<never>(() => {});
+            },
+          },
+          close: () => undefined,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: new Promise<void>(() => {}),
+              requestStop() {},
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    await opened.promise;
+    process.emit("SIGTERM");
+    await done;
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  it("does not report the worker ready when shutdown was requested before the server exists", async () => {
+    const releaseOwnership = vi.fn(async () => {});
+    const sent: unknown[] = [];
+    await runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => {
+              process.emit("SIGINT");
+              return Promise.resolve({ pullRequest: { id: "pr-1" } });
+            },
+          },
+          close: () => undefined,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: new Promise<void>(() => {}),
+              requestStop() {},
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  it("closes a server that starts after shutdown and does not report it ready", async () => {
+    const listening = Promise.withResolvers<RunningServer>();
+    const started = Promise.withResolvers<void>();
+    const close = vi.fn(() => Promise.resolve());
+    const releaseOwnership = vi.fn(() => Promise.resolve());
+    const sent: unknown[] = [];
+    const done = runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => Promise.resolve({ pullRequest: { id: "pr-1" } }),
+          },
+          close: () => undefined,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: new Promise<void>(() => {}),
+              requestStop() {},
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+        startServer: () => {
+          started.resolve();
+          return listening.promise;
+        },
+      },
+    );
+    await started.promise;
+    process.emit("SIGTERM");
+    await done;
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+    listening.resolve({ close } as unknown as RunningServer);
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a startup failure and still releases the listener", async () => {
+    const before = process.listenerCount("SIGINT");
+    const close = vi.fn();
+    await expect(
+      runOpenServer(
+        () =>
+          ({
+            service: {
+              openPullRequest: () => Promise.reject(new Error("open failed")),
+            },
+            close,
+          }) as unknown as Runtime,
+        "1",
+        0,
+        false,
+        false,
+        false,
+      ),
+    ).rejects.toThrow("open failed");
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("retains a startup rejection that arrives after shutdown", async () => {
+    const failure = Promise.withResolvers<never>();
+    await runWithTerminationSignals(
+      async (signals) => {
+        const pending = continueStartupUnlessStopped(signals, failure.promise);
+        signals.requestStop();
+        await expect(pending).resolves.toEqual({ completed: false });
+      },
+      () => undefined,
+    );
+    failure.reject(new Error("late startup failure"));
+    await Promise.resolve();
   });
 });
 
