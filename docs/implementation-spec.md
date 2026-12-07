@@ -1459,7 +1459,10 @@ state toolはpending集合のemptyからnon-emptyへの遷移を一行JSONで待
 rvw databaseはlogical watch task IDと単調増加generationをshared authorityとして保持する。new taskの明示的
 activationだけがprevious generationをsupersedeし、resumeは保存済みgenerationをverifyするだけで再取得しない。
 activationは同じtask IDに冪等で、generation導入前のlegacy stateはfail closedとする。driverは起動、reconnect、
-pending claim前にauthorityを検証する。repository write reservationはrvw database側でactive task/generationの
+および各pending pumpの開始時にauthorityを検証する。その後に失われたauthorityはDB fenceが書き込みを拒否し、
+auto-ackまたはwatch-stateは`domain: "authority"`としてdriverへ返す。driverはそれをstate verification failure
+（exit 22）に分類する。
+repository write reservationはrvw database側でactive task/generationの
 検証とshared write key取得を同じSQLite transactionにまとめ、task-private DBの`write_key`はrecovery用mirrorとする。
 旧generationが取得済みのreservationはactivationで削除せず、exact task/generation/leaseによるcomplete、fail、recover
 まで新generationも同じwrite keyを取得できない。ack reply/editも同じSQLite transaction内でfenceと

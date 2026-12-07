@@ -406,7 +406,7 @@ without waiting for another watch event or reconnect. Before spawning rvw, the d
 one process-owner lock beside the canonical task-state path. A concurrent driver for that state exits
 without starting another watcher. The lock is released on graceful shutdown, and a later driver reclaims
 it only when the recorded owner process no longer exists.
-The driver verifies shared authority before startup, reconnect, and pending claims. Writer reservation
+The driver verifies shared authority before startup, reconnect, and each pending-work pump. A later authority loss still cannot write: auto-ack and watch-state return it as `domain: "authority"`, and the driver classifies that as its state-verification exit rather than an acknowledgement failure. Writer reservation
 combines that authority check with shared-key acquisition in one rvw transaction; task-local
 `write_key` is only a recovery mirror. Completion, failure, and recovery release the shared lease
 before clearing that mirror. A prior generation's reservation continues blocking the same write target

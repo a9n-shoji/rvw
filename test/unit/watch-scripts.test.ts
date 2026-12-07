@@ -44,7 +44,7 @@ function createFakeRvw(directory: string): { script: string; log: string } {
   const log = path.join(directory, "rvw-calls.jsonl");
   writeFileSync(
     script,
-    String.raw`import { appendFileSync, existsSync, readFileSync } from "node:fs";
+    String.raw`import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 const args = process.argv.slice(2);
 let input = "";
@@ -88,7 +88,23 @@ if (args[0] === "protocol") {
       state.close();
     }
   }
-  if (args[2] === "verify" && supersededAtCursor) {
+  const staleBudget = Number(process.env.FAKE_RVW_STALE_AUTHORITY_VERIFIES ?? "");
+  const staleCountPath = process.env.FAKE_RVW_STALE_AUTHORITY_COUNT;
+  let allowStaleAuthority = false;
+  if (
+    args[2] === "verify" &&
+    supersededAtCursor &&
+    Number.isInteger(staleBudget) &&
+    staleBudget > 0 &&
+    staleCountPath
+  ) {
+    const used = existsSync(staleCountPath) ? Number(readFileSync(staleCountPath, "utf8")) : 0;
+    if (used < staleBudget) {
+      writeFileSync(staleCountPath, String(used + 1));
+      allowStaleAuthority = true;
+    }
+  }
+  if (args[2] === "verify" && supersededAtCursor && !allowStaleAuthority) {
     json({ ok: false, error: { code: "WATCH_TASK_SUPERSEDED", message: "superseded" } }, 2);
   } else if (args[2] === "reserve-write") {
     if (process.env.FAKE_RVW_RESERVE_SUPERSEDED === "1") {
@@ -130,7 +146,9 @@ if (args[0] === "protocol") {
     json({ ok: true, pullRequest: { url: "https://github.com/acme/repo/pull/1" }, comment: { ref: args[2], resolved: resolved.includes(args[2]), posts: JSON.parse(process.env.FAKE_RVW_POSTS ?? "[]") } });
   }
 } else if (args[0] === "comment" && args[1] === "reply") {
-  if (process.env.FAKE_RVW_REPLY_NON_ACTIONABLE === "1") {
+  if (process.env.FAKE_RVW_REPLY_SUPERSEDED === "1") {
+    json({ ok: false, error: { code: "WATCH_TASK_SUPERSEDED", message: "superseded" } }, 2);
+  } else if (process.env.FAKE_RVW_REPLY_NON_ACTIONABLE === "1") {
     json({ ok: false, error: { code: "COMMENT_NOT_ACTIONABLE", message: "resolved" } }, 2);
   } else {
   const priorReplies = priorCalls.filter((call) => call.args[0] === "comment" && call.args[1] === "reply");
@@ -715,6 +733,118 @@ describe("rvw-watch-comments bundled scripts", () => {
     });
   });
 
+  it("classifies an authority failure inside auto-ack as a state verification failure", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-authority-domain-"));
+    const fake = createFakeRvw(directory);
+    const state = path.join(directory, "task.db");
+    runState(state, "init");
+    activateState(state, fake);
+    runState(state, "ingest", [], {
+      type: "ready",
+      databaseId: "0123456789abcdef0123456789abcdef",
+      cursor: "cursor-0",
+      anchoredAtCurrent: true,
+    });
+    runState(state, "ingest", [], {
+      type: "comment-posted",
+      cursor: "cursor-1",
+      event: {
+        sequence: 1,
+        postId: "human-post",
+        commentRef: "rvw://comment/comment-1",
+        pullRequestUrl: "https://github.com/acme/repo/pull/1",
+        createdAt: "2026-08-20T00:00:00.000Z",
+        deleted: false,
+      },
+    });
+
+    const result = spawnSync(process.execPath, [driverScript, state, "--auto-ack"], {
+      encoding: "utf8",
+      env: {
+        ...fakeEnvironment(fake),
+        FAKE_RVW_STATE_PATH: state,
+        FAKE_RVW_SUPERSEDE_AFTER_CURSOR: "cursor-1",
+        // The driver verifies at startup and again before listing. Those two succeed
+        // so auto-ack is the process that observes the lost authority.
+        FAKE_RVW_STALE_AUTHORITY_VERIFIES: "2",
+        FAKE_RVW_STALE_AUTHORITY_COUNT: path.join(directory, "stale-verifies"),
+      },
+    });
+
+    expect(result.status).toBe(22);
+    const failureLine = result.stderr
+      .trim()
+      .split("\n")
+      .findLast((line) => line.startsWith("{"));
+    const failure = JSON.parse(failureLine ?? "") as {
+      error?: unknown;
+      exitCode?: unknown;
+      details?: { json?: { domain?: unknown } };
+    };
+    expect(failure).toMatchObject({
+      ok: false,
+      exitCode: 22,
+      error: "watch-state verify failed",
+      details: { json: { domain: "authority" } },
+    });
+    expect(
+      readFakeCalls(fake.log).some((call) => ["get", "reply", "edit"].includes(call.args[1]!)),
+    ).toBe(false);
+    expect(runState(state, "status")).toMatchObject({
+      cursor: "cursor-1",
+      batches: { pending: 0, inFlight: 0, completed: 0, unbatchedEvents: 1 },
+    });
+  });
+
+  it("classifies a superseded acknowledgement write as a state verification failure", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-reply-authority-"));
+    const fake = createFakeRvw(directory);
+    const state = path.join(directory, "task.db");
+    runState(state, "init");
+    activateState(state, fake);
+    runState(state, "ingest", [], {
+      type: "ready",
+      databaseId: "0123456789abcdef0123456789abcdef",
+      cursor: "cursor-0",
+      anchoredAtCurrent: true,
+    });
+    runState(state, "ingest", [], {
+      type: "comment-posted",
+      cursor: "cursor-1",
+      event: {
+        sequence: 1,
+        postId: "human-post",
+        commentRef: "rvw://comment/comment-1",
+        pullRequestUrl: "https://github.com/acme/repo/pull/1",
+        createdAt: "2026-08-20T00:00:00.000Z",
+        deleted: false,
+      },
+    });
+
+    const result = spawnSync(process.execPath, [driverScript, state, "--auto-ack"], {
+      encoding: "utf8",
+      env: { ...fakeEnvironment(fake), FAKE_RVW_REPLY_SUPERSEDED: "1" },
+    });
+
+    expect(result.status).toBe(22);
+    const failureLine = result.stderr
+      .trim()
+      .split("\n")
+      .findLast((line) => line.startsWith("{"));
+    const failure = JSON.parse(failureLine ?? "") as {
+      details?: { json?: { domain?: unknown } };
+    };
+    expect(failure).toMatchObject({
+      ok: false,
+      exitCode: 22,
+      error: "watch-state verify failed",
+      details: { json: { domain: "authority" } },
+    });
+    expect(runState(state, "status")).toMatchObject({
+      batches: { pending: 1, inFlight: 0 },
+    });
+  });
+
   it("rejects a writer key whose branch percent-encoding is malformed before claiming", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-write-key-"));
     const fake = createFakeRvw(directory);
@@ -829,7 +959,9 @@ describe("rvw-watch-comments bundled scripts", () => {
     );
 
     expect(rejected.status).toBe(1);
-    expect(rejected.stderr).toContain("WATCH_TASK_SUPERSEDED");
+    const failure = JSON.parse(rejected.stderr) as { domain?: unknown; error?: unknown };
+    expect(failure.domain).toBe("authority");
+    expect(failure.error).toEqual(expect.stringContaining("WATCH_TASK_SUPERSEDED"));
     expect(runState(state, "status")).toMatchObject({
       batches: { pending: 1, inFlight: 0 },
     });

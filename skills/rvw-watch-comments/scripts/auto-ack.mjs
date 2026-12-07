@@ -9,9 +9,10 @@ const MAX_AUTHOR_LABEL_CHARACTERS = 100;
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const stateScript = path.join(scriptDirectory, "watch-state.mjs");
 
-function fail(message, details) {
+function fail(message, details, domain) {
   const error = new Error(message);
   error.details = details;
+  if (typeof domain === "string") error.domain = domain;
   throw error;
 }
 
@@ -57,7 +58,17 @@ async function runState(state, command, args = [], input) {
     // Report the original output below.
   }
   if (code !== 0 || !json?.ok) {
-    fail(`watch-state ${command} failed`, { code, stdout: stdoutText, stderr: stderrText });
+    let reported = null;
+    try {
+      reported = JSON.parse(stderrText);
+    } catch {
+      // Keep the raw stderr in the failure details.
+    }
+    fail(
+      `watch-state ${command} failed`,
+      { code, stdout: stdoutText, stderr: stderrText },
+      typeof reported?.domain === "string" ? reported.domain : undefined,
+    );
   }
   return json;
 }
@@ -88,6 +99,10 @@ function isNoLongerActionable(result) {
   return result.json?.ok === false && result.json?.error?.code === "COMMENT_NOT_ACTIONABLE";
 }
 
+function authorityDomain(result) {
+  return result?.json?.error?.code === "WATCH_TASK_SUPERSEDED" ? "authority" : undefined;
+}
+
 async function skipOperation(state, leaseId, operation, reason, thread) {
   await runState(state, "skip", ["--lease", leaseId], {
     commentRef: operation.commentRef,
@@ -107,9 +122,11 @@ async function acknowledgeOperation(state, leaseId, operation, threadResult, wat
     return await skipOperation(state, leaseId, operation, "gone", null);
   }
   if (!successfulJson(threadResult)) {
-    fail(`rvw comment get failed for ${operation.commentRef}`, {
-      failure: rvwFailure("comment get", threadResult),
-    });
+    fail(
+      `rvw comment get failed for ${operation.commentRef}`,
+      { failure: rvwFailure("comment get", threadResult) },
+      authorityDomain(threadResult),
+    );
   }
   if (isResolved(threadResult)) {
     return await skipOperation(state, leaseId, operation, "resolved", threadResult.json);
@@ -127,9 +144,11 @@ async function acknowledgeOperation(state, leaseId, operation, threadResult, wat
       return await skipOperation(state, leaseId, operation, "resolved", threadResult.json);
     }
     if (!successfulJson(reply) || typeof reply.json?.post?.id !== "string") {
-      fail(`rvw comment reply failed for ${operation.commentRef}`, {
-        failure: rvwFailure("comment reply", reply),
-      });
+      fail(
+        `rvw comment reply failed for ${operation.commentRef}`,
+        { failure: rvwFailure("comment reply", reply) },
+        authorityDomain(reply),
+      );
     }
     await runState(state, "ack", ["--lease", leaseId], {
       commentRef: operation.commentRef,
@@ -165,9 +184,11 @@ async function acknowledgeOperation(state, leaseId, operation, threadResult, wat
     return await skipOperation(state, leaseId, operation, "resolved", threadResult.json);
   }
   if (!successfulJson(edit)) {
-    fail(`rvw comment edit failed for ${operation.commentRef}`, {
-      failure: rvwFailure("comment edit", edit),
-    });
+    fail(
+      `rvw comment edit failed for ${operation.commentRef}`,
+      { failure: rvwFailure("comment edit", edit) },
+      authorityDomain(edit),
+    );
   }
   await runState(state, "ack", ["--lease", leaseId], {
     commentRef: operation.commentRef,
@@ -242,7 +263,13 @@ async function main() {
               },
             },
           );
-          if (!successfulJson(stopped)) fail("Cannot finalize revoked change acknowledgement");
+          if (!successfulJson(stopped)) {
+            fail(
+              "Cannot finalize revoked change acknowledgement",
+              undefined,
+              authorityDomain(stopped),
+            );
+          }
         }
         operations.push(
           await skipOperation(state, claimed.leaseId, operation, "permission-revoked", thread.json),
@@ -316,6 +343,7 @@ async function main() {
       `${JSON.stringify({
         ok: false,
         error: error instanceof Error ? error.message : String(error),
+        ...(typeof error?.domain === "string" ? { domain: error.domain } : {}),
         details: error?.details ?? null,
         leaseFailure,
       })}\n`,

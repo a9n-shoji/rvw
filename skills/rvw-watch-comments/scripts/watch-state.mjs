@@ -6,8 +6,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runRvw, successfulJson } from "./rvw-command.mjs";
 
-function fail(message) {
-  throw new Error(message);
+function fail(message, domain) {
+  const error = new Error(message);
+  if (typeof domain === "string") error.domain = domain;
+  throw error;
 }
 
 function parseOptions(values) {
@@ -450,6 +452,7 @@ async function verifyOwnership(database) {
   if (!successfulJson(result)) {
     fail(
       `rvw watch task verification failed: ${rvwCommandFailure("comment watch-task verify", result)}`,
+      result.json?.error?.code === "WATCH_TASK_SUPERSEDED" ? "authority" : undefined,
     );
   }
   if (
@@ -458,7 +461,7 @@ async function verifyOwnership(database) {
     result.json.databaseId !== authority.databaseId ||
     result.json.status !== "active"
   ) {
-    fail("rvw watch task verification returned a different authority");
+    fail("rvw watch task verification returned a different authority", "authority");
   }
   return authority;
 }
@@ -483,6 +486,7 @@ async function acquireSharedWriteReservation(database, leaseId, writeKey) {
   if (!successfulJson(result)) {
     fail(
       `rvw writer reservation failed: ${rvwCommandFailure("comment watch-task reserve-write", result)}`,
+      result.json?.error?.code === "WATCH_TASK_SUPERSEDED" ? "authority" : undefined,
     );
   }
   if (
@@ -1380,6 +1384,8 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  process.stderr.write(`${JSON.stringify({ ok: false, error: String(error) })}\n`);
+  const body = { ok: false, error: String(error) };
+  if (typeof error?.domain === "string") body.domain = error.domain;
+  process.stderr.write(`${JSON.stringify(body)}\n`);
   process.exitCode = 1;
 }

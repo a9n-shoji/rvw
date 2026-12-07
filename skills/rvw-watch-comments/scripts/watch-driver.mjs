@@ -243,6 +243,11 @@ async function dispatchAutoAck(state, pullRequest, authorLabel, lane) {
   if (authorLabel !== null) args.push("--author-label", authorLabel);
   const result = await runNodeScript(autoAckScript, args);
   if (result.code !== 0 || !result.json?.ok) {
+    // Authority loss is a state failure even when auto-ack observes it. DB fencing
+    // already refuses the claim; the exit code must not depend on which process noticed.
+    if (result.json?.domain === "authority") {
+      throw new DriverError("watch-state verify failed", EXIT_INGEST, result);
+    }
     throw new DriverError(`auto-ack failed for ${pullRequest}`, EXIT_AUTO_ACK, result);
   }
   if (result.json.type === "acknowledged") {
