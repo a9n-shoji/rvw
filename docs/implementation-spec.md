@@ -172,7 +172,8 @@ Closed / Mergedは通常の一括更新対象に含めず、個別refresh、`pr 
 更新する。この操作はcommit、PR title/body、作成／更新日時を同期しない。個別PRの
 失敗は成功分の反映を妨げず、対象とerrorを一覧へ返す。GitHub上のDraftは独立stateではなく`state=OPEN`かつ`isDraft=true`なので、
 DBでも別々に保持し、一覧ではOpen / Draft / Closed / Mergedの一つへ合成して表示する。`latestOpinionatedReviews`は
-comment-only reviewを除いたreviewerごとの最新判断として扱い、全pageの`state=APPROVED`件数をcached Approve数として保持する。既存DBで状態が
+comment-only reviewを除いたreviewerごとの最新判断として扱い、全pageの`state=APPROVED`件数をcached Approve数として保持する。
+page数が上限を超えるかcursorが繰り返す場合は、部分的な件数を保存せず失敗する。既存DBで状態が
 未取得の行は状態badgeを表示せず、Approve数が未取得の行はApprove badgeを表示しない。どちらも一括status更新または
 通常同期で取得した際に埋める。
 
