@@ -347,12 +347,20 @@ describe("GitHubClient attachment fetching", () => {
     const missingRunner: typeof runProcess = () =>
       Promise.reject(
         new RvwError("GH_NOT_FOUND", "gh を起動できませんでした。", {
-          details: { executable: "gh", systemCode: "ENOENT" },
+          details: { executable: "gh", args: ["api", attachmentUrl], systemCode: "ENOENT" },
         }),
       );
-    await expect(
-      new GitHubClient(missingRunner).getAttachment(attachmentUrl),
-    ).rejects.toMatchObject({ code: "GH_NOT_FOUND", message: "gh を起動できませんでした。" });
+    await expect(new GitHubClient(missingRunner).getAttachment(attachmentUrl)).rejects.toSatisfy(
+      (error: RvwError) => {
+        expect(error).toMatchObject({
+          code: "GH_NOT_FOUND",
+          message: "gh を起動できませんでした。",
+          details: undefined,
+        });
+        expect(JSON.stringify(error.toJSON())).not.toContain(attachmentUrl);
+        return true;
+      },
+    );
 
     const timeoutRunner: typeof runProcess = () =>
       Promise.reject(

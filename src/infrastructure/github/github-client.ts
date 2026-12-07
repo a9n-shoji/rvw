@@ -359,7 +359,10 @@ export class GitHubClient implements GitHubPort {
           status: 413,
         });
       }
-      if (error instanceof RvwError && error.code === "GH_NOT_FOUND") throw error;
+      if (error instanceof RvwError && error.code === "GH_NOT_FOUND") {
+        // The process error's details include the gh argument list, and that list contains the attachment URL.
+        throw new RvwError(error.code, error.message);
+      }
       if (error instanceof RvwError && error.code === "PROCESS_TIMEOUT") {
         throw new RvwError("PROCESS_TIMEOUT", "GitHub attachmentの取得がタイムアウトしました。", {
           status: 504,
