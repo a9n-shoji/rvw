@@ -352,6 +352,47 @@ describe("Agent socket", () => {
     expect(listWalkthroughsByReference).toHaveBeenCalledOnce();
   });
 
+  it("rejects a successful ping from a different socket protocol", async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-agent-ping-protocol-"));
+    const socketPath = path.join(directory, "agent.sock");
+    const server = net.createServer((socket) => {
+      let request = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        request += chunk;
+        if (!request.includes("\n")) return;
+        socket.end(
+          `${JSON.stringify({
+            ok: true,
+            result: {
+              protocolVersion: AGENT_SOCKET_PROTOCOL_VERSION - 1,
+              databasePath: "/data/review.db",
+              ownerPid: 1,
+            },
+          })}\n`,
+        );
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, resolve);
+    });
+    try {
+      await expect(
+        tryAgentSocketRequest("ping", {}, { socketPath, requireSocket: true }),
+      ).rejects.toMatchObject({
+        code: "STALE_PROTOCOL",
+        details: {
+          expectedProtocolVersion: AGENT_SOCKET_PROTOCOL_VERSION,
+          receivedProtocolVersion: AGENT_SOCKET_PROTOCOL_VERSION - 1,
+        },
+        suggestions: [expect.stringMatching(/viewer.*再起動/)],
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("rejects mixed socket protocol versions and tells the caller to restart the viewer", async () => {
     const setCommentResolved = vi.fn();
     await expect(
