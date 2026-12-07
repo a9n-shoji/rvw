@@ -22,8 +22,8 @@ describe("canonical integers", () => {
 
   it("rejects a value that only becomes an integer after coercion", () => {
     const schema = canonicalInteger({ min: 1, max: 100, fallback: 10 });
-    for (const value of ["1e2", "10.0", " 10", "08", ""]) {
-      expect(() => schema.parse(value), value).toThrow();
+    for (const value of ["1e2", "10.0", " 10", "08", "", "10\n", "10\r", "10\u2028", "10\u2029"]) {
+      expect(() => schema.parse(value), JSON.stringify(value)).toThrow();
     }
     expect(() => commentWatchOptionsSchema.parse({ jsonSeq: true, interval: "1e1" })).toThrow();
     expect(() =>
