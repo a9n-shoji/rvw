@@ -506,7 +506,7 @@ The stdin value is:
 ```
 
 `pullRequest`, `sourceOid`, `title`, `body`, and one or more references are required. `sourceOid`
-must be a 40–64 digit hex commit available to the saved pull request. It is the coordinate where every
+must be a 40–64 digit hex commit available to the saved pull request. Uppercase and lowercase hex name the same commit. It is the coordinate where every
 declared path and line range is guaranteed to exist and the fallback revision when current-head mapping
 is not certain; it is not necessarily the revision the viewer will display. Reference IDs and Mermaid node
 IDs use `[A-Za-z][A-Za-z0-9_-]{0,63}`. Every repository-relative path must be an available UTF-8
