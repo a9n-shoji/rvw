@@ -3,6 +3,7 @@ import {
   type WalkthroughAssetInput,
   type WalkthroughAssetMetadata,
 } from "../../shared/walkthrough-assets.js";
+import { canonicalCommentWatchWriteKey } from "../../shared/comment-watch-write-key.js";
 import { htmlCommentAnchorSchema } from "../../shared/html-comment-anchor.js";
 import { createHash, randomUUID } from "node:crypto";
 import { STRUCTURE_NODE_NOTATIONS } from "../../domain/models.js";
@@ -1038,24 +1039,9 @@ export class RvwDatabase {
     leaseId: string,
     writeKey: string,
   ): CommentWatchWriteReservation & { status: "reserved" | "existing" } {
-    if (!/^[^/#\s]+\/[^/#\s]+(?:#[^/#\s]+)?$/.test(writeKey)) {
-      throw new RvwError("INVALID_INPUT", "writer reservation keyはowner/repository形式です。");
-    }
-    const [repositoryKey, branchKey] = writeKey.split("#");
-    let canonicalBranch = "";
-    if (branchKey) {
-      let decoded: string;
-      try {
-        decoded = decodeURIComponent(branchKey);
-      } catch (error) {
-        if (!(error instanceof URIError)) throw error;
-        throw new RvwError("INVALID_INPUT", "writer reservation keyはowner/repository形式です。", {
-          cause: error,
-        });
-      }
-      canonicalBranch = `#${encodeURIComponent(decoded)}`;
-    }
-    const canonicalWriteKey = repositoryKey!.toLowerCase() + canonicalBranch;
+    const canonical = canonicalCommentWatchWriteKey(writeKey);
+    const canonicalWriteKey = canonical.writeKey;
+    const repositoryKey = canonical.repositoryKey;
     return this.immediateTransaction(() => {
       const authority = this.assertCommentWatchTaskAuthority(taskId, generation);
       const existingLease = this.database
@@ -1087,10 +1073,10 @@ export class RvwDatabase {
         )
         .get(
           canonicalWriteKey,
-          repositoryKey!.toLowerCase(),
-          branchKey ? 0 : 1,
-          repositoryKey!.toLowerCase(),
-          repositoryKey!.toLowerCase(),
+          repositoryKey,
+          canonical.hasBranch ? 0 : 1,
+          repositoryKey,
+          repositoryKey,
         ) as DbRow | undefined;
       if (existingWriter) {
         throw new RvwError(
