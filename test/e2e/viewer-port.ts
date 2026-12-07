@@ -1,9 +1,12 @@
 import { DEFAULT_VIEWER_PORT } from "../../src/shared/constants.ts";
 
 const MAX_PORT = 65_535;
+const CANONICAL_PORT = /^(?:0|[1-9]\d*)$/;
 
 function parsePort(raw: string, name: string): number {
-  if (!/^\d+$/.test(raw)) {
+  const match = CANONICAL_PORT.exec(raw);
+  // `$` can stop before one trailing line terminator, and `Number` would trim it.
+  if (match?.[0] !== raw) {
     throw new Error(`${name} must be an integer from 0 to 65535.`);
   }
   const port = Number(raw);
