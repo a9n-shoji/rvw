@@ -736,7 +736,8 @@ export function WalkthroughHtmlPreview({
     updateLayout();
   }, [activeCommentId, placedComments, updateLayout, fenceRange.startLine]);
 
-  useEffect(() => {
+  // Scroll with the committed frame height. updateLayout publishes that height on a later render.
+  useLayoutEffect(() => {
     if (!navigationFrame || navigationLine === null) return;
     return subscribeFrameNavigation(navigationFrame, (document) => {
       const element = bestElementForRange(document, {
@@ -747,7 +748,7 @@ export function WalkthroughHtmlPreview({
       hostRef.current?.scrollIntoView({ block: "center", inline: "nearest" });
       element.scrollIntoView({ block: "center", inline: "nearest" });
     });
-  }, [navigationFrame, navigationLine, rendered.value]);
+  }, [navigationFrame, navigationLine, rendered.value, frameHeight]);
 
   if (assetError)
     return (
