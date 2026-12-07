@@ -520,23 +520,40 @@ export function createRuntimeAgentSocketHandler(
   };
 }
 
+function holdTerminationSignals(): () => void {
+  const hold = (): void => {
+    // A second SIGINT/SIGTERM must not take the default exit while cleanup is unfinished.
+  };
+  process.on("SIGINT", hold);
+  process.on("SIGTERM", hold);
+  return () => {
+    process.off("SIGINT", hold);
+    process.off("SIGTERM", hold);
+  };
+}
+
 export async function closeOwnedRuntime(
   agentSocket: RunningRuntimeAgentSocket | undefined,
   running: RunningServer | undefined,
   activeRuntime: Runtime | undefined,
 ): Promise<void> {
+  const releaseSignals = holdTerminationSignals();
   try {
-    await agentSocket?.stopAccepting();
-  } finally {
     try {
-      await running?.close();
+      await agentSocket?.stopAccepting();
     } finally {
       try {
-        activeRuntime?.close();
+        await running?.close();
       } finally {
-        await agentSocket?.releaseOwnership();
+        try {
+          activeRuntime?.close();
+        } finally {
+          await agentSocket?.releaseOwnership();
+        }
       }
     }
+  } finally {
+    releaseSignals();
   }
 }
 

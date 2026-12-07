@@ -2133,7 +2133,7 @@ CLIは`--yes`必須とする。不可逆であり、明示的な利用者authori
   `RVW_DATABASE_PATH`が別なら停止対象も独立する。owner recordに起動ごとのUUID tokenを持ち、stop request、
   ack、完了確認でfile identityとともに照合する。inodeが再利用されても別runtimeを停止しない
 - stopはsocket request受付を止め、処理中requestとHTTPをdrainし、Runtime / SQLite、socket、owner lockの順で
-  cleanupする。clientが切断済みでも受理済みapplication処理の完了を待つ。CLIは停止ackと元owner lockの
+  cleanupする。cleanupが終わるまで追加のSIGINT / SIGTERMはprocessを終了させない。clientが切断済みでも受理済みapplication処理の完了を待つ。CLIは停止ackと元owner lockの
   解放を確認してから成功を返し、待機timeoutは明示errorにする。
   JSON成功値は`{ ok: true, stopped: boolean, databasePath: string }`とし、停止確認済みは`stopped: true`、
   active runtimeがない場合は`false`にする
