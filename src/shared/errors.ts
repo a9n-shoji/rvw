@@ -85,6 +85,18 @@ export class RvwError extends Error {
   }
 }
 
+export function abortedStartupError(): RvwError {
+  return new RvwError("PROCESS_FAILED", "rvw runtimeの起動が中断されました。", {
+    details: { reason: "aborted" },
+  });
+}
+
+export function isAbortedStartupError(error: unknown): boolean {
+  if (!(error instanceof RvwError) || error.code !== "PROCESS_FAILED") return false;
+  if (!error.details || typeof error.details !== "object") return false;
+  return (error.details as Record<string, unknown>).reason === "aborted";
+}
+
 export function asRvwError(error: unknown): RvwError {
   if (error instanceof RvwError) return error;
   if (error instanceof Error) {

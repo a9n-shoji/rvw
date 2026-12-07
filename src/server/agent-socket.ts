@@ -20,7 +20,7 @@ import {
 import type { RvwService } from "../application/rvw-service.js";
 import { databasePathConfiguration } from "../infrastructure/db/database.js";
 import type { SerializedRvwError } from "../shared/errors.js";
-import { asRvwError, RvwError } from "../shared/errors.js";
+import { abortedStartupError, asRvwError, RvwError } from "../shared/errors.js";
 
 // pr sync may contain hundreds of valid 64 KiB replies. Reserve framing space above the stdin cap.
 export const MAX_CLI_STDIN_BYTES = 40 * 1024 * 1024;
@@ -123,6 +123,7 @@ interface AgentSocketClientOptions {
   operationTimeoutMs?: number;
   socketPath?: string;
   requireSocket?: boolean;
+  signal?: AbortSignal;
 }
 
 interface AgentSocketServerOptions {
@@ -541,17 +542,31 @@ export async function tryAgentSocketRequest<T>(
 ): Promise<AgentSocketResult<T>> {
   const socketPath = options.socketPath ?? agentSocketPath(options.expectedDatabasePath);
   const requireSocket = options.requireSocket ?? explicitAgentSocketPath() !== null;
+  if (options.signal?.aborted) throw abortedStartupError();
   return await new Promise<AgentSocketResult<T>>((resolve, reject) => {
     let settled = false;
     let connected = false;
     let requestSent = false;
     let operationTimer: NodeJS.Timeout | undefined;
     const socket = net.createConnection(socketPath);
+    const detachSignal = (): void => {
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(connectTimer);
+      if (operationTimer) clearTimeout(operationTimer);
+      detachSignal();
+      socket.destroy();
+      reject(abortedStartupError());
+    };
     const chunks: Buffer[] = [];
     let bytes = 0;
     const clearTimers = (): void => {
       clearTimeout(connectTimer);
       if (operationTimer) clearTimeout(operationTimer);
+      detachSignal();
     };
     const finishUnavailable = (reason: AgentSocketUnavailableReason, details?: unknown): void => {
       if (settled) return;
@@ -581,6 +596,8 @@ export async function tryAgentSocketRequest<T>(
       () => finishUnavailable("connect-timeout"),
       options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
     );
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) onAbort();
     socket.on("connect", () => {
       connected = true;
       clearTimeout(connectTimer);
@@ -712,7 +729,10 @@ export async function tryAgentSocketRequest<T>(
 export async function tryRuntimeViewerOpen(
   input: RuntimeViewerOpenInput,
   databaseFilePath = databasePathConfiguration().filePath,
-  options: Pick<AgentSocketClientOptions, "connectTimeoutMs" | "operationTimeoutMs"> = {},
+  options: Pick<
+    AgentSocketClientOptions,
+    "connectTimeoutMs" | "operationTimeoutMs" | "signal"
+  > = {},
 ): Promise<AgentSocketResult<RuntimeViewerOpenResult>> {
   const parsedInput = runtimeViewerOpenInputSchema.safeParse(input);
   if (!parsedInput.success) throw invalidSocketInput(parsedInput.error);

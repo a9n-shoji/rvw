@@ -851,7 +851,11 @@ export class RvwService {
     }
   }
 
-  async openPullRequest(reference: string | undefined, cwd: string): Promise<OpenResult> {
+  async openPullRequest(
+    reference: string | undefined,
+    cwd: string,
+    startup?: AbortSignal,
+  ): Promise<OpenResult> {
     let cwdRepository: RepositoryContext | null = null;
     try {
       cwdRepository = await this.git.repositoryContext(cwd);
@@ -905,14 +909,14 @@ export class RvwService {
       }
     }
 
-    const github = await this.github.getPullRequest(reference, repository.worktreePath);
+    const github = await this.github.getPullRequest(reference, repository.worktreePath, startup);
     const existing = this.database.findPullRequestByIdentity(
       github.owner,
       github.repository,
       github.number,
     );
     if (existing) this.assertRepositoryMatch(existing, repository);
-    const pullRequest = await this.synchronizeGithub(github, repository, []);
+    const pullRequest = await this.synchronizeGithub(github, repository, [], startup);
     return { pullRequest, fromCache: false };
   }
 
@@ -1090,20 +1094,24 @@ export class RvwService {
     github: Awaited<ReturnType<GitHubPort["getPullRequest"]>>,
     repository: RepositoryContext,
     updates: CommentUpdateInput[],
+    startup?: AbortSignal,
   ): Promise<PullRequest> {
     const remoteUrl = await this.git.assertBaseRepository(
       repository.worktreePath,
       github.owner,
       github.repository,
     );
-    await this.git.ensurePullRequestObjects({
-      cwd: repository.worktreePath,
-      remoteUrl,
-      number: github.number,
-      baseRefName: github.baseRefName,
-      baseOid: github.baseOid,
-      headOid: github.headOid,
-    });
+    await this.git.ensurePullRequestObjects(
+      {
+        cwd: repository.worktreePath,
+        remoteUrl,
+        number: github.number,
+        baseRefName: github.baseRefName,
+        baseOid: github.baseOid,
+        headOid: github.headOid,
+      },
+      startup,
+    );
     const comparisonBaseOid = await this.git.mergeBase(
       repository.worktreePath,
       github.baseOid,
