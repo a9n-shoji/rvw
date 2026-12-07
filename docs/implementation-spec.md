@@ -264,8 +264,8 @@ repository documentは`sourceOid + path`がexact snapshotである。PR本文は
   `comparison_base_oid`、それ以外はearliest側commitのfirst parentからlatest側commit OID
 - changed files: `git diff --name-status -z --find-renames <old> <new>`
 - all files: `git ls-tree`でdestination tree全体
-- code search: `git grep -z -n -I -F`へcase-insensitiveの`-i`とwhole-wordの`-w`を選択的に
-  追加し、destination OIDへ実行
+- code search: `git grep -z -n -I -F`へcase-insensitiveの`-i`を選択的に追加し、destination OIDへ実行する。
+  whole wordは候補を読んだあと、pane findと同じcode point境界で残す
 - PR本文検索: latest `Pull Request.md`だけ
 
 UTF-8 textだけを通常表示し、CRLFはLFへ正規化する。binary、1 MiB超、symlink、submodule、
@@ -287,7 +287,9 @@ empty fileは従来どおり明示的に扱う。
 - focused document paneで`Cmd` / `Ctrl`+`F`を押すと、そのpane右上へVS Code型の検索widgetを重ねる。
   検索対象は現在表示中の文書本文だけとし、tab、viewer control、inline commentは含めない。左右paneはquery、
   option、現在位置を独立して持つ。fixed-string、case-insensitive、部分一致を既定とし、match case、whole word、
-  regular expressionを明示toggleできる。入力中に全一致と現在位置を表示・highlightし、前後button、`Enter` /
+  regular expressionを明示toggleできる。whole wordは文字・数字・`_`をword characterとし、
+  supplementary-planeの文字も1文字として境界を判定する。一致の端がword character同士の間にある場合だけ除外し、
+  repository searchと同じ規則をpane findにも使う。入力中に全一致と現在位置を表示・highlightし、前後button、`Enter` /
   `Shift+Enter`、`F3` / `Shift+F3`で末尾と先頭をwrapして移動する。`Escape`で閉じてpaneへfocusを戻し、
   `Cmd` / `Ctrl`+`Shift`+`F`のrepository本文検索とは混同しない。表示中の文書がsame-origin iframeへ登録した
   static visual本文も同じ検索順序・件数・前後移動へ含め、highlightは各child documentのregistryへ描画する。
@@ -392,6 +394,8 @@ empty fileは従来どおり明示的に扱う。
 - file名filterはbrowser内のfuzzy searchとし、repository本文検索とは分ける。
 - 本文検索は選択destination OIDのGit objectだけを`git grep -z -n -I -F`で検索し、worktreeや
   indexの未commit内容を混ぜない。queryは1 KiB、結果は500件、stdoutは8 MiBを上限とする。
+  whole wordはgitの`-w`で候補を落とさず、境界を通過した一致だけを500件へ数える。stdoutが上限で切れたときは、
+  境界後の件数が500未満でもtruncatedにする。
   viewerがsearch requestを中断したら、そのgit grepも中断し、中断した検索結果は返さない。
 - `Pull Request.md`も最新本文だけをfixed-string検索対象に含める。
 - 本文検索はExplorer内のSearch viewに置き、正規表現は提供しない。case-insensitiveと部分一致を既定にし、
