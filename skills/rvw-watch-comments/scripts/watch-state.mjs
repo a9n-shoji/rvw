@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runRvw, successfulJson } from "./rvw-command.mjs";
@@ -59,6 +59,21 @@ function write(value) {
 
 function waitFor(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+// Test-only handshake. A comment-posted ingest waits until a concurrent verify
+// releases it, so tests can overlap authority verification with that commit.
+async function waitForIngestGate(frame) {
+  const gate = process.env.RVW_WATCH_TEST_INGEST_GATE;
+  if (!gate || frame?.type !== "comment-posted") return;
+  const waiting = path.join(gate, "waiting");
+  const release = path.join(gate, "release");
+  writeFileSync(waiting, "waiting");
+  const deadline = Date.now() + 4_000;
+  while (!existsSync(release)) {
+    if (Date.now() >= deadline) fail("Timed out waiting for the test ingest gate");
+    await waitFor(5);
+  }
 }
 
 function openState(statePath, create) {
@@ -1260,6 +1275,7 @@ async function main() {
     }
     if (command === "ingest") {
       const frame = await readInput();
+      await waitForIngestGate(frame);
       const result =
         frame.type === "ready"
           ? ingestReady(database, frame)

@@ -277,6 +277,10 @@ async function dispatchPendingAutoAcks(state, maxInFlight, authorLabel) {
   for (const batch of pending) {
     if (available === 0) break;
     if (batch.lane === "change" && changes >= changeLimit) continue;
+    // The pending event and its cursor commit together. Verify again after that
+    // read, immediately before claim, so a supersede already visible in this list
+    // stops the driver here instead of starting auto-ack.
+    await stateCommand(state, "verify");
     await dispatchAutoAck(state, batch.pullRequest, authorLabel, batch.lane);
     available -= 1;
     if (batch.lane === "change") changes += 1;

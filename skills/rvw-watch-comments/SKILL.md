@@ -115,7 +115,9 @@ durable work up to the same capacity. The driver atomically owns one lock beside
 path before spawning rvw. A second driver for the same state exits immediately; a later restart
 removes a stale lock only when its recorded owner process no longer exists.
 Before startup, reconnect, and each pending-work pump, the task verifies that its task ID and
-generation are still active in the rvw database. Writer reservation instead verifies that generation
+generation are still active in the rvw database. The pump reads the durable pending set and verifies
+again immediately before each claim, so a supersede committed with that pending event stops the driver
+before auto-ack starts. Writer reservation instead verifies that generation
 and acquires the shared branch key in one authoritative rvw transaction. The auto-acknowledgement mutation also
 carries that fencing identity, so supersession between verification and the database write is rejected
 atomically. A running superseded driver terminates instead of claiming or acknowledging more work.
