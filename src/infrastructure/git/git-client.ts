@@ -28,6 +28,15 @@ import { runProcess, runText, type RunProcessOptions } from "../process/run-proc
 
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
 
+/** Git prints object IDs in lowercase. Either spelling names that same commit. */
+export function canonicalGitOid(oid: string): string {
+  return oid.toLowerCase();
+}
+
+export function gitOidEquals(actual: string, expected: string): boolean {
+  return canonicalGitOid(actual) === canonicalGitOid(expected);
+}
+
 export interface RepositoryContext {
   worktreePath: string;
   gitCommonDir: string;
@@ -582,34 +591,35 @@ export class GitClient {
 
   commitRef(number: number, oid: string): string {
     // Git rejects a ref path component that is exactly a 40-hex object ID.
-    return `refs/rvw/pr/${number}/commits/oid-${oid.toLowerCase()}`;
+    return `refs/rvw/pr/${number}/commits/oid-${canonicalGitOid(oid)}`;
   }
 
   async ensureCommitRef(cwd: string, number: number, oid: string): Promise<EnsuredCommitRef> {
-    const ref = this.commitRef(number, oid);
+    const canonical = canonicalGitOid(oid);
+    const ref = this.commitRef(number, canonical);
     const existing = await this.gitProcess("git", ["show-ref", "--verify", "--hash", ref], {
       cwd,
       allowExitCodes: [1, 128],
     });
     if (existing.exitCode === 0) {
       const value = existing.stdout.toString("utf8").trim();
-      if (value !== oid) {
+      if (!gitOidEquals(value, canonical)) {
         throw new RvwError("LOCAL_STATE_INCONSISTENT", `Git ref ${ref} のOIDが不正です。`);
       }
       return { ref, created: false };
     }
-    await this.gitProcess("git", ["update-ref", ref, oid], { cwd });
+    await this.gitProcess("git", ["update-ref", ref, canonical], { cwd });
     return { ref, created: true };
   }
 
   async deleteRef(cwd: string, ref: string, expectedOid: string): Promise<void> {
-    await this.gitProcess("git", ["update-ref", "-d", ref, expectedOid], { cwd });
+    await this.gitProcess("git", ["update-ref", "-d", ref, canonicalGitOid(expectedOid)], { cwd });
   }
 
   async verifyCommitRef(cwd: string, number: number, oid: string): Promise<boolean> {
     const ref = this.commitRef(number, oid);
     try {
-      return (await this.gitText("git", ["rev-parse", "--verify", ref], { cwd })) === oid;
+      return gitOidEquals(await this.gitText("git", ["rev-parse", "--verify", ref], { cwd }), oid);
     } catch {
       return false;
     }
@@ -647,13 +657,14 @@ export class GitClient {
   ): Promise<{ ref: string; removedCount: number }> {
     const prefix = `refs/rvw/pr/${number}/`;
     const existing = await this.listRefsByPrefix(cwd, prefix);
-    const ref = this.commitRef(number, headOid);
+    const canonical = canonicalGitOid(headOid);
+    const ref = this.commitRef(number, canonical);
     const commands: string[] = ["start"];
     for (const ref of existing) {
-      if (ref !== this.commitRef(number, headOid)) commands.push(`delete ${ref}`);
+      if (ref !== this.commitRef(number, canonical)) commands.push(`delete ${ref}`);
     }
     commands.push(
-      existing.includes(ref) ? `update ${ref} ${headOid}` : `create ${ref} ${headOid}`,
+      existing.includes(ref) ? `update ${ref} ${canonical}` : `create ${ref} ${canonical}`,
       "prepare",
       "commit",
       "",
