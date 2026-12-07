@@ -1,4 +1,4 @@
-import { changedFilePath } from "../domain/changed-file.js";
+import { changedFilePath, changeForPath } from "../domain/changed-file.js";
 import type {
   ChangedFile,
   CommitSummary,
@@ -71,20 +71,11 @@ function shortOid(oid: string): string {
   return oid.slice(0, 8);
 }
 
-function matchingChange(
-  path: string,
-  changedFiles: readonly ChangedFile[] | undefined,
-): ChangedFile | undefined {
-  return changedFiles?.find(
-    (candidate) => candidate.oldPath === path || candidate.newPath === path,
-  );
-}
-
 function selectedRangeTarget(
   document: Extract<ActiveDocument, { kind: "repository-file" }>,
   context: DocumentViewerStateContext,
 ): Pick<ReferenceDisplayState, "targetDocument" | "targetStatus" | "targetReason"> {
-  const change = matchingChange(document.path, context.changedFiles);
+  const change = changeForPath(document.path, context.changedFiles);
   const changePath = change?.newPath ?? change?.oldPath;
   if (changePath) {
     return {
@@ -105,7 +96,7 @@ function selectedRangeTarget(
 
   const latestFile = document.referenceContext?.latestFile;
   if (latestFile?.sourceOid === context.selectedOid) {
-    const latestChange = matchingChange(latestFile.path, context.changedFiles);
+    const latestChange = changeForPath(latestFile.path, context.changedFiles);
     const latestChangePath = latestChange?.newPath ?? latestChange?.oldPath;
     if (latestChangePath) {
       return {
@@ -220,7 +211,7 @@ function deriveReferenceDisplayState(
     return null;
   }
   const sourceOid = document.sourceOid ?? context.selectedOid;
-  const selectedChange = matchingChange(document.path, context.changedFiles);
+  const selectedChange = changeForPath(document.path, context.changedFiles);
   const target = selectedRangeTarget(document, context);
   const normalPath = target.targetDocument?.path ?? document.path;
   const normalComparison: DisplayComparison | null =
@@ -373,14 +364,7 @@ export function deriveDocumentViewerState(
     document.comparisonPolicy === "reference-target" &&
     document.referenceContext?.outcome === "source-fallback";
   const activeChange = usesSelectedRange
-    ? context.changedFiles?.find((candidate) => {
-        const path = changedFilePath(candidate);
-        return (
-          path === document.path ||
-          candidate.oldPath === document.path ||
-          candidate.newPath === document.path
-        );
-      })
+    ? changeForPath(document.path, context.changedFiles)
     : undefined;
   const forceExactSourceFullView =
     context.documentDisplayMode !== "full" &&

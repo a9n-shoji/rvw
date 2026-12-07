@@ -49,6 +49,27 @@ function context(overrides: Record<string, unknown> = {}) {
 }
 
 describe("document viewer state", () => {
+  it("keeps a new file when a rename left the same path", () => {
+    const added: ChangedFile = {
+      kind: "added",
+      status: "A",
+      similarity: null,
+      oldPath: null,
+      newPath: "src/old.ts",
+    };
+    const state = deriveDocumentViewerState(
+      { kind: "repository-file", path: "src/old.ts" },
+      context({ changedFiles: [changedFile, added] }),
+    );
+
+    expect(state.activeChange).toEqual(added);
+    expect(state.viewerDocument).toMatchObject({
+      path: "src/old.ts",
+      oldPath: null,
+      newPath: "src/old.ts",
+    });
+  });
+
   it("applies the selected change paths to a repository document", () => {
     const state = deriveDocumentViewerState(
       { kind: "repository-file", path: "src/old.ts" },
