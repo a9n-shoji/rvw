@@ -1021,9 +1021,20 @@ export class RvwDatabase {
       throw new RvwError("INVALID_INPUT", "writer reservation keyはowner/repository形式です。");
     }
     const [repositoryKey, branchKey] = writeKey.split("#");
-    const canonicalWriteKey =
-      repositoryKey!.toLowerCase() +
-      (branchKey ? `#${encodeURIComponent(decodeURIComponent(branchKey))}` : "");
+    let canonicalBranch = "";
+    if (branchKey) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(branchKey);
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        throw new RvwError("INVALID_INPUT", "writer reservation keyはowner/repository形式です。", {
+          cause: error,
+        });
+      }
+      canonicalBranch = `#${encodeURIComponent(decoded)}`;
+    }
+    const canonicalWriteKey = repositoryKey!.toLowerCase() + canonicalBranch;
     return this.immediateTransaction(() => {
       const authority = this.assertCommentWatchTaskAuthority(taskId, generation);
       const existingLease = this.database
