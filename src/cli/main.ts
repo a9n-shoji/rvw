@@ -365,25 +365,72 @@ export async function completeBackgroundOpen(
   });
 }
 
-export function waitForServerShutdown(
-  stopRequested: Promise<void> | null,
-): Promise<ServerShutdownReason> {
-  return new Promise<ServerShutdownReason>((resolve) => {
-    let settled = false;
-    const finish = (reason: ServerShutdownReason): void => {
-      if (settled) return;
-      settled = true;
-      process.removeListener("SIGINT", onSignal);
-      process.removeListener("SIGTERM", onSignal);
-      resolve(reason);
-    };
-    const onSignal = (): void => finish("signal");
-    process.once("SIGINT", onSignal);
-    process.once("SIGTERM", onSignal);
-    if (stopRequested) {
-      void stopRequested.then(() => finish("stop-command"));
-    }
+export interface TerminationSignalSession {
+  readonly stopped: Promise<ServerShutdownReason>;
+  requestStop(): void;
+  release(): void;
+}
+
+/** One SIGINT/SIGTERM owner for the whole runtime, including startup and browser launch. */
+export function captureTerminationSignals(): TerminationSignalSession {
+  let reason: ServerShutdownReason | undefined;
+  let resolveStopped: (reason: ServerShutdownReason) => void = () => undefined;
+  const stopped = new Promise<ServerShutdownReason>((resolve) => {
+    resolveStopped = resolve;
   });
+  const finish = (next: ServerShutdownReason): void => {
+    if (reason !== undefined) return;
+    reason = next;
+    resolveStopped(next);
+  };
+  const onSignal = (): void => finish("signal");
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  let released = false;
+  return {
+    stopped,
+    requestStop: () => finish("stop-command"),
+    release() {
+      if (released) return;
+      released = true;
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+    },
+  };
+}
+
+export async function runWithTerminationSignals(
+  work: (signals: TerminationSignalSession) => Promise<void>,
+  cleanup: () => void | Promise<void>,
+): Promise<void> {
+  const signals = captureTerminationSignals();
+  try {
+    await work(signals);
+  } finally {
+    try {
+      await cleanup();
+    } finally {
+      signals.release();
+    }
+  }
+}
+
+export async function openBrowserUnlessStopped(
+  signals: TerminationSignalSession,
+  open: () => Promise<unknown>,
+): Promise<void> {
+  let browserFailure: unknown;
+  const opening = open().then(
+    () => "opened" as const,
+    (error: unknown) => {
+      browserFailure = error;
+      return "failed" as const;
+    },
+  );
+  const outcome = await Promise.race([opening, signals.stopped.then(() => "stopped" as const)]);
+  if (outcome === "failed") throw browserFailure;
+  if (outcome === "stopped") return;
+  await signals.stopped;
 }
 
 function staticDirectory(): string {
@@ -520,40 +567,23 @@ export function createRuntimeAgentSocketHandler(
   };
 }
 
-function holdTerminationSignals(): () => void {
-  const hold = (): void => {
-    // A second SIGINT/SIGTERM must not take the default exit while cleanup is unfinished.
-  };
-  process.on("SIGINT", hold);
-  process.on("SIGTERM", hold);
-  return () => {
-    process.off("SIGINT", hold);
-    process.off("SIGTERM", hold);
-  };
-}
-
 export async function closeOwnedRuntime(
   agentSocket: RunningRuntimeAgentSocket | undefined,
   running: RunningServer | undefined,
   activeRuntime: Runtime | undefined,
 ): Promise<void> {
-  const releaseSignals = holdTerminationSignals();
   try {
+    await agentSocket?.stopAccepting();
+  } finally {
     try {
-      await agentSocket?.stopAccepting();
+      await running?.close();
     } finally {
       try {
-        await running?.close();
+        activeRuntime?.close();
       } finally {
-        try {
-          activeRuntime?.close();
-        } finally {
-          await agentSocket?.releaseOwnership();
-        }
+        await agentSocket?.releaseOwnership();
       }
     }
-  } finally {
-    releaseSignals();
   }
 }
 
@@ -617,56 +647,59 @@ async function runOpenServer(
   let activeRuntime: Runtime | undefined;
   let running: RunningServer | undefined;
   let agentSocket: RunningRuntimeAgentSocket | undefined;
-  const shutdownRequested = Promise.withResolvers<void>();
-  try {
-    if (useAgentSocket) {
-      const databaseFilePath = databasePathConfiguration().filePath;
-      if (reuseExisting) {
-        const startup = await acquireRuntimeOrReuseExisting(
-          runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
-          databaseFilePath,
-        );
-        if (startup.kind === "reused") {
-          const result = startup.result;
-          process.stdout.write(`rvw: ${result.url}\n`);
-          return;
-        }
-        agentSocket = startup.agentSocket;
-      } else {
-        agentSocket = await startRuntimeAgentSocket(databaseFilePath);
-        if (!agentSocket.owned) {
-          throw new RvwError(
-            "PROCESS_FAILED",
-            "同じdatabaseのrvw runtimeが既に起動中のためforeground serverを開始できません。",
-            {
-              suggestions: [
-                "通常のrvw openで既存runtimeを利用するか、既存runtimeを停止してから再実行してください。",
-              ],
-            },
+  await runWithTerminationSignals(
+    async (signals) => {
+      if (useAgentSocket) {
+        const databaseFilePath = databasePathConfiguration().filePath;
+        if (reuseExisting) {
+          const startup = await acquireRuntimeOrReuseExisting(
+            runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
+            databaseFilePath,
           );
+          if (startup.kind === "reused") {
+            const result = startup.result;
+            process.stdout.write(`rvw: ${result.url}\n`);
+            return;
+          }
+          agentSocket = startup.agentSocket;
+        } else {
+          agentSocket = await startRuntimeAgentSocket(databaseFilePath);
+          if (!agentSocket.owned) {
+            throw new RvwError(
+              "PROCESS_FAILED",
+              "同じdatabaseのrvw runtimeが既に起動中のためforeground serverを開始できません。",
+              {
+                suggestions: [
+                  "通常のrvw openで既存runtimeを利用するか、既存runtimeを停止してから再実行してください。",
+                ],
+              },
+            );
+          }
         }
       }
-    }
-    activeRuntime = runtimeFactory();
-    const opened = list
-      ? null
-      : await activeRuntime.service.openPullRequest(reference, process.cwd());
-    running = await startServer(activeRuntime.service, {
-      port: startupPort,
-      staticDirectory: staticDirectory(),
-    });
-    agentSocket?.setHandler(createRuntimeAgentSocketHandler(activeRuntime, running));
-    const url = new URL(running.origin);
-    if (opened) url.searchParams.set("pullRequestId", opened.pullRequest.id);
-    process.stdout.write(`rvw: ${url.toString()}\n`);
-    void agentSocket?.stopRequested.then(shutdownRequested.resolve);
-    const shutdown = waitForServerShutdown(shutdownRequested.promise);
-    if (openAutomatically) await openBrowser(url.toString());
-    await shutdown;
-  } finally {
-    shutdownRequested.resolve();
-    await closeOwnedRuntime(agentSocket, running, activeRuntime);
-  }
+      activeRuntime = runtimeFactory();
+      const opened = list
+        ? null
+        : await activeRuntime.service.openPullRequest(reference, process.cwd());
+      running = await startServer(activeRuntime.service, {
+        port: startupPort,
+        staticDirectory: staticDirectory(),
+      });
+      agentSocket?.setHandler(createRuntimeAgentSocketHandler(activeRuntime, running));
+      const url = new URL(running.origin);
+      if (opened) url.searchParams.set("pullRequestId", opened.pullRequest.id);
+      process.stdout.write(`rvw: ${url.toString()}\n`);
+      void agentSocket?.stopRequested.then(() => signals.requestStop());
+      if (openAutomatically) {
+        await openBrowserUnlessStopped(signals, () => openBrowser(url.toString()));
+      } else {
+        await signals.stopped;
+      }
+    },
+    async () => {
+      await closeOwnedRuntime(agentSocket, running, activeRuntime);
+    },
+  );
 }
 
 async function runOpenWorker(
@@ -679,44 +712,44 @@ async function runOpenWorker(
   let activeRuntime: Runtime | undefined;
   let running: RunningServer | undefined;
   let agentSocket: RunningRuntimeAgentSocket | undefined;
-  const shutdownRequested = Promise.withResolvers<void>();
-  try {
-    if (!process.send || !process.connected) {
-      throw new RvwError("INVALID_INPUT", "内部viewer workerは親CLIから起動してください。");
-    }
-    const databaseFilePath = databasePathConfiguration().filePath;
-    const startup = await acquireRuntimeOrReuseExisting(
-      runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
-      databaseFilePath,
-    );
-    if (startup.kind === "reused") {
-      const result = startup.result;
-      if (!(await sendOpenWorkerMessage({ type: "ready", url: result.url }))) return;
-      await waitForWorkerParentDisconnect();
-      return;
-    }
-    agentSocket = startup.agentSocket;
-    activeRuntime = runtimeFactory();
-    const opened = list
-      ? null
-      : await activeRuntime.service.openPullRequest(reference, process.cwd());
-    running = await startServer(activeRuntime.service, {
-      port,
-      staticDirectory: staticDirectory(),
-    });
-    agentSocket.setHandler(createRuntimeAgentSocketHandler(activeRuntime, running));
-    const url = new URL(running.origin);
-    if (opened) url.searchParams.set("pullRequestId", opened.pullRequest.id);
-    void agentSocket.stopRequested.then(shutdownRequested.resolve);
-    const shutdown = waitForServerShutdown(shutdownRequested.promise);
-    if (!(await sendOpenWorkerMessage({ type: "ready", url: url.toString() }))) {
-      agentSocket.requestStop();
-    }
-    await shutdown;
-  } finally {
-    shutdownRequested.resolve();
-    await closeOwnedRuntime(agentSocket, running, activeRuntime);
-  }
+  await runWithTerminationSignals(
+    async (signals) => {
+      if (!process.send || !process.connected) {
+        throw new RvwError("INVALID_INPUT", "内部viewer workerは親CLIから起動してください。");
+      }
+      const databaseFilePath = databasePathConfiguration().filePath;
+      const startup = await acquireRuntimeOrReuseExisting(
+        runtimeViewerOpenInput(reference, process.cwd(), requestedPort, list),
+        databaseFilePath,
+      );
+      if (startup.kind === "reused") {
+        const result = startup.result;
+        if (!(await sendOpenWorkerMessage({ type: "ready", url: result.url }))) return;
+        await Promise.race([waitForWorkerParentDisconnect(), signals.stopped]);
+        return;
+      }
+      agentSocket = startup.agentSocket;
+      activeRuntime = runtimeFactory();
+      const opened = list
+        ? null
+        : await activeRuntime.service.openPullRequest(reference, process.cwd());
+      running = await startServer(activeRuntime.service, {
+        port,
+        staticDirectory: staticDirectory(),
+      });
+      agentSocket.setHandler(createRuntimeAgentSocketHandler(activeRuntime, running));
+      const url = new URL(running.origin);
+      if (opened) url.searchParams.set("pullRequestId", opened.pullRequest.id);
+      void agentSocket.stopRequested.then(() => signals.requestStop());
+      if (!(await sendOpenWorkerMessage({ type: "ready", url: url.toString() }))) {
+        agentSocket.requestStop();
+      }
+      await signals.stopped;
+    },
+    async () => {
+      await closeOwnedRuntime(agentSocket, running, activeRuntime);
+    },
+  );
 }
 
 const defaultRuntimeFactory = (): Runtime => createRuntime();

@@ -6,8 +6,9 @@ import {
   closeOwnedRuntime,
   completeBackgroundOpen,
   createRuntimeAgentSocketHandler,
+  openBrowserUnlessStopped,
+  runWithTerminationSignals,
   startBackgroundOpen,
-  waitForServerShutdown,
   type BackgroundOpenChild,
 } from "../../src/cli/main.js";
 import type { Runtime } from "../../src/application/runtime.js";
@@ -36,19 +37,102 @@ function backgroundChild(): BackgroundOpenChild & {
 
 afterEach(() => vi.useRealTimers());
 
-describe("waitForServerShutdown", () => {
-  it("resolves from an explicit stop request and removes process signal listeners", async () => {
-    const listenersBefore = {
+describe("termination signal owner", () => {
+  it("keeps one listener from browser launch through cleanup, including a second signal", async () => {
+    const before = {
       sigint: process.listenerCount("SIGINT"),
       sigterm: process.listenerCount("SIGTERM"),
     };
-    const stopRequested = Promise.withResolvers<void>();
-    const waiting = waitForServerShutdown(stopRequested.promise);
+    const browser = Promise.withResolvers<void>();
+    let duringLaunch: typeof before | undefined;
+    let duringCleanup: typeof before | undefined;
+    try {
+      await runWithTerminationSignals(
+        async (signals) => {
+          duringLaunch = {
+            sigint: process.listenerCount("SIGINT"),
+            sigterm: process.listenerCount("SIGTERM"),
+          };
+          const opening = openBrowserUnlessStopped(signals, () => browser.promise);
+          process.emit("SIGINT");
+          process.emit("SIGTERM");
+          await opening;
+          expect(process.listenerCount("SIGINT")).toBe(before.sigint + 1);
+          expect(process.listenerCount("SIGTERM")).toBe(before.sigterm + 1);
+        },
+        () => {
+          duringCleanup = {
+            sigint: process.listenerCount("SIGINT"),
+            sigterm: process.listenerCount("SIGTERM"),
+          };
+          process.emit("SIGINT");
+          process.emit("SIGTERM");
+        },
+      );
+    } finally {
+      browser.resolve();
+    }
+    expect(duringLaunch).toEqual({
+      sigint: before.sigint + 1,
+      sigterm: before.sigterm + 1,
+    });
+    expect(duringCleanup).toEqual(duringLaunch);
+    expect(process.listenerCount("SIGINT")).toBe(before.sigint);
+    expect(process.listenerCount("SIGTERM")).toBe(before.sigterm);
+  });
 
-    stopRequested.resolve();
-    await expect(waiting).resolves.toBe("stop-command");
-    expect(process.listenerCount("SIGINT")).toBe(listenersBefore.sigint);
-    expect(process.listenerCount("SIGTERM")).toBe(listenersBefore.sigterm);
+  it("stops for an explicit request without waiting for the browser", async () => {
+    const before = process.listenerCount("SIGINT");
+    const browser = Promise.withResolvers<void>();
+    let reason: string | undefined;
+    try {
+      await runWithTerminationSignals(
+        async (signals) => {
+          void signals.stopped.then((next) => {
+            reason = next;
+          });
+          const opening = openBrowserUnlessStopped(signals, () => browser.promise);
+          signals.requestStop();
+          await opening;
+        },
+        () => undefined,
+      );
+    } finally {
+      browser.resolve();
+    }
+    expect(reason).toBe("stop-command");
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("releases the termination listener when runtime cleanup throws", async () => {
+    const before = process.listenerCount("SIGINT");
+    await expect(
+      runWithTerminationSignals(
+        async (signals) => {
+          signals.requestStop();
+          await signals.stopped;
+        },
+        () => {
+          throw new Error("stop failed");
+        },
+      ),
+    ).rejects.toThrow("stop failed");
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("still reports a browser launch failure while the listener is held", async () => {
+    const before = process.listenerCount("SIGTERM");
+    await expect(
+      runWithTerminationSignals(
+        async (signals) => {
+          await openBrowserUnlessStopped(signals, () =>
+            Promise.reject(new Error("browser launch failed")),
+          );
+        },
+        () => undefined,
+      ),
+    ).rejects.toThrow("browser launch failed");
+    expect(process.listenerCount("SIGTERM")).toBe(before);
   });
 });
 
@@ -447,54 +531,6 @@ describe("runtime shutdown sequencing", () => {
     );
 
     expect(calls).toEqual(["agent-stop", "http-close", "runtime-close", "owner-release"]);
-  });
-
-  it("holds SIGINT and SIGTERM until runtime cleanup finishes", async () => {
-    const sigintBefore = process.listenerCount("SIGINT");
-    const sigtermBefore = process.listenerCount("SIGTERM");
-    let duringCleanup: { sigint: number; sigterm: number } | undefined;
-    const agentSocket = {
-      stopAccepting: vi.fn(() => {
-        duringCleanup = {
-          sigint: process.listenerCount("SIGINT"),
-          sigterm: process.listenerCount("SIGTERM"),
-        };
-        process.emit("SIGINT");
-        process.emit("SIGTERM");
-        return Promise.resolve();
-      }),
-      releaseOwnership: vi.fn(() => Promise.resolve()),
-    };
-
-    await closeOwnedRuntime(
-      agentSocket as unknown as Parameters<typeof closeOwnedRuntime>[0],
-      { close: () => Promise.resolve() } as unknown as Parameters<typeof closeOwnedRuntime>[1],
-      { close: () => undefined } as unknown as Parameters<typeof closeOwnedRuntime>[2],
-    );
-
-    expect(duringCleanup).toEqual({
-      sigint: sigintBefore + 1,
-      sigterm: sigtermBefore + 1,
-    });
-    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
-    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
-  });
-
-  it("releases the termination listener when runtime cleanup throws", async () => {
-    const sigintBefore = process.listenerCount("SIGINT");
-    const sigtermBefore = process.listenerCount("SIGTERM");
-    await expect(
-      closeOwnedRuntime(
-        {
-          stopAccepting: () => Promise.reject(new Error("stop failed")),
-          releaseOwnership: () => Promise.resolve(),
-        } as unknown as Parameters<typeof closeOwnedRuntime>[0],
-        undefined,
-        undefined,
-      ),
-    ).rejects.toThrow("stop failed");
-    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
-    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
   });
 
   it("drains an accepted HTTP operation even after its browser connection is aborted", async () => {
