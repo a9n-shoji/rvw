@@ -155,9 +155,12 @@ async function readStdinJson(): Promise<unknown> {
   }
 }
 
-function parsePort(value: string): number {
+export function parseListenPort(value: string): number {
+  if (!/^(?:0|[1-9]\d*)$/.test(value)) {
+    throw new InvalidArgumentError("portは0〜65535の整数です。");
+  }
   const port = Number(value);
-  if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+  if (port > 65_535) {
     throw new InvalidArgumentError("portは0〜65535の整数です。");
   }
   return port;
@@ -868,7 +871,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
   program
     .option("--no-open", "ブラウザを開かない")
     .option("--foreground", "terminalに接続したままviewerを実行")
-    .option("--port <port>", `listen port（既定${DEFAULT_VIEWER_PORT}、0は自動）`, parsePort)
+    .option("--port <port>", `listen port（既定${DEFAULT_VIEWER_PORT}、0は自動）`, parseListenPort)
     .action(async (options: ViewerLaunchOptions) => {
       await launchViewer(undefined, options, true);
     });
@@ -878,7 +881,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
     .argument("[pull-request]", "PR URLまたは番号")
     .option("--no-open", "ブラウザを開かない")
     .option("--foreground", "terminalに接続したままviewerを実行")
-    .option("--port <port>", `listen port（既定${DEFAULT_VIEWER_PORT}、0は自動）`, parsePort)
+    .option("--port <port>", `listen port（既定${DEFAULT_VIEWER_PORT}、0は自動）`, parseListenPort)
     .description("Pull Requestを開いてローカルviewerを起動")
     .action(
       async (reference: string | undefined, _options: ViewerLaunchOptions, command: Command) => {
@@ -890,8 +893,8 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
     .command("__open-worker", { hidden: true })
     .option("--reference <pull-request>")
     .option("--list", "登録済みPR一覧を開く")
-    .requiredOption("--port <port>", "listen port", parsePort)
-    .requiredOption("--requested-port <port>", "requested listen port", parsePort)
+    .requiredOption("--port <port>", "listen port", parseListenPort)
+    .requiredOption("--requested-port <port>", "requested listen port", parseListenPort)
     .action(
       async (options: {
         reference?: string;
