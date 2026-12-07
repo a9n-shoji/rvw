@@ -246,7 +246,8 @@ recorded.
 The auto-ack claim initially has no repository write reservation. This lets acknowledgement remain
 fast without a live GitHub round trip. If the batch later passes every code-write authorization check, reserve its
 verified head repository and branch immediately before the first code write. Encode the branch
-with `encodeURIComponent`, preserving its case:
+with `encodeURIComponent`, preserving its case. A branch whose percent-encoding is malformed is
+rejected before claim and before any comment read:
 
 ```bash
 node '<SKILL_DIR>/scripts/watch-state.mjs' reserve-write \

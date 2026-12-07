@@ -745,13 +745,18 @@ async function waitForPending(database, options) {
 
 function normalizeWriteKey(writeKey) {
   if (typeof writeKey !== "string" || !/^[^/#\s]+\/[^/#\s]+(?:#[^/#\s]+)?$/.test(writeKey)) {
-    fail("--write-key must be owner/repository");
+    fail("--write-key must be owner/repository or owner/repository#percent-encoded-branch");
   }
   const [repositoryKey, branchKey] = writeKey.split("#");
-  return (
-    repositoryKey.toLowerCase() +
-    (branchKey ? `#${encodeURIComponent(decodeURIComponent(branchKey))}` : "")
-  );
+  if (!branchKey) return repositoryKey.toLowerCase();
+  let decoded;
+  try {
+    decoded = decodeURIComponent(branchKey);
+  } catch (error) {
+    if (!(error instanceof URIError)) throw error;
+    fail("--write-key must be owner/repository or owner/repository#percent-encoded-branch");
+  }
+  return repositoryKey.toLowerCase() + `#${encodeURIComponent(decoded)}`;
 }
 
 function createBatch(database, pullRequestUrl, now, lane) {
@@ -910,6 +915,7 @@ function abandonClaim(database, leaseId) {
 
 async function reserveWrite(database, leaseId, writeKey, purpose = "code") {
   if (!["code", "artifact"].includes(purpose)) fail("purpose must be code or artifact");
+  normalizeWriteKey(writeKey);
   assertPermissionPolicy(database);
   if (getMeta(database, "own_mode") === "per-comment") {
     const batch = database
@@ -1293,7 +1299,10 @@ async function main() {
           : options["no-author-label"] === true
             ? null
             : undefined;
-      if (options["write-key"] !== undefined) assertPermissionPolicy(database);
+      if (options["write-key"] !== undefined) {
+        assertPermissionPolicy(database);
+        normalizeWriteKey(options["write-key"]);
+      }
       const claimed = claim(
         database,
         required(options, "pull-request"),
