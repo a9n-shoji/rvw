@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -382,14 +383,31 @@ describe("CLI protocol discovery", () => {
   });
 
   it("resolves a comment watch interval when stop wins the race with the timer", async () => {
-    const stopped = Promise.withResolvers<void>();
-    const waiting = waitForCommentWatchInterval(300_000, stopped.promise);
+    const controller = new AbortController();
+    const waiting = waitForCommentWatchInterval(300_000, controller.signal);
     const outcome = Promise.race([
       waiting.then(() => "done"),
       new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 500)),
     ]);
-    stopped.resolve();
+    controller.abort();
     await expect(outcome).resolves.toBe("done");
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+  });
+
+  it("drops the abort listener when a comment watch interval elapses", async () => {
+    const controller = new AbortController();
+    await waitForCommentWatchInterval(0, controller.signal);
+    expect(controller.signal.aborted).toBe(false);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    await waitForCommentWatchInterval(0, controller.signal);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+  });
+
+  it("resolves a comment watch interval immediately when already stopped", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await waitForCommentWatchInterval(300_000, controller.signal);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
   });
 
   it("activates a logical comment watch task and returns its shared generation", async () => {

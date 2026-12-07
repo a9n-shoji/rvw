@@ -117,18 +117,20 @@ function writeJsonSequence(value: unknown): void {
 
 export function waitForCommentWatchInterval(
   milliseconds: number,
-  stopped: Promise<void>,
+  signal: AbortSignal,
 ): Promise<void> {
   return new Promise((resolve) => {
-    let settled = false;
-    const finish = (): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
+    if (signal.aborted) {
       resolve();
-    };
+      return;
+    }
     const timer = setTimeout(finish, milliseconds);
-    void stopped.then(finish, finish);
+    signal.addEventListener("abort", finish);
+    function finish(): void {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
   });
 }
 
@@ -1356,10 +1358,10 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
       let cursor = options.after;
       let first = true;
       let stopping = false;
-      const stopped = Promise.withResolvers<void>();
+      const stopController = new AbortController();
       const stop = (): void => {
         stopping = true;
-        stopped.resolve();
+        stopController.abort();
       };
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
@@ -1388,7 +1390,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           first = false;
           if (options.once || stopping) break;
           if (!result.hasMore) {
-            await waitForCommentWatchInterval(options.interval * 1_000, stopped.promise);
+            await waitForCommentWatchInterval(options.interval * 1_000, stopController.signal);
           }
         } while (!stopping);
         writeJsonSequence({ type: "stopped", cursor });
