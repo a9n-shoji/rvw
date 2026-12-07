@@ -6,7 +6,7 @@ import {
   MAX_GITHUB_ATTACHMENT_BYTES,
   MAX_GITHUB_ATTACHMENT_STDERR_BYTES,
 } from "../../shared/constants.js";
-import { RvwError } from "../../shared/errors.js";
+import { isAbortedStartupError, RvwError } from "../../shared/errors.js";
 import { canonicalGitHubAttachmentUrl } from "../../shared/image-assets.js";
 import { runProcess, type RunProcessOptions } from "../process/run-process.js";
 
@@ -163,6 +163,7 @@ export class GitHubClient implements GitHubPort {
         });
         output = result.stdout.toString("utf8").trimEnd();
       } catch (error) {
+        if (isAbortedStartupError(error)) throw error;
         if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
           throw new RvwError(
             "GITHUB_ERROR",
@@ -323,6 +324,7 @@ export class GitHubClient implements GitHubPort {
       });
       output = result.stdout.toString("utf8").trimEnd();
     } catch (error) {
+      if (isAbortedStartupError(error)) throw error;
       if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
         throw new RvwError("GITHUB_ERROR", "Pull Request情報をGitHubから取得できませんでした。", {
           cause: error,
