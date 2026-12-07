@@ -192,6 +192,7 @@ UIは起動後に更新を試み、失敗時もcacheを表示し続ける。
 
 不足objectはbase repository URLから操作固有の一時refへfetchし、GitHubのOIDと一致を
 検証する。`FETCH_HEAD`を共有状態にしない。一時refは成功・失敗にかかわらず削除する。
+削除できない場合、取得自体が成功していても操作は失敗する。取得と削除が両方失敗した場合は取得の失敗を返す。
 
 各同期でPR headを次のimmutable refへ保持する。
 
