@@ -486,6 +486,7 @@ async function acquireSharedWriteReservation(database, leaseId, writeKey) {
   if (!successfulJson(result)) {
     fail(
       `rvw writer reservation failed: ${rvwCommandFailure("comment watch-task reserve-write", result)}`,
+      result.json?.error?.code === "WATCH_TASK_SUPERSEDED" ? "authority" : undefined,
     );
   }
   if (
