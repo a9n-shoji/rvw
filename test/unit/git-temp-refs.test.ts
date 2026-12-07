@@ -78,12 +78,15 @@ describe("ensurePullRequestObjects temporary refs", () => {
       code: "PROCESS_FAILED",
       message: "起動の中断中に一時refの削除に失敗しました。",
       cause: cleanup,
+    });
+    expect((error as RvwError).toJSON()).toMatchObject({
       details: {
         cancellation: {
           code: "PROCESS_FAILED",
           message: "git の実行が中断されました。",
           details: { reason: "aborted" },
         },
+        cleanup: cleanup.toJSON(),
       },
     });
   });
