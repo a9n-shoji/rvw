@@ -196,17 +196,13 @@ describe("GitHubClient Pull Request status fetching", () => {
       );
     };
 
-    await expect(
-      new GitHubClient(runner).getPullRequestStatuses([pullRequestUrl]),
-    ).resolves.toEqual([
-      {
-        status: "rejected",
-        error: expect.objectContaining({
-          code: "GITHUB_ERROR",
-          details: { pullRequestId: "PR_unbounded", maxPages: MAX_OPINIONATED_REVIEW_PAGES },
-        }),
-      },
-    ]);
+    const [outcome] = await new GitHubClient(runner).getPullRequestStatuses([pullRequestUrl]);
+    expect(outcome?.status).toBe("rejected");
+    if (outcome?.status !== "rejected") return;
+    expect(outcome.error).toMatchObject({
+      code: "GITHUB_ERROR",
+      details: { pullRequestId: "PR_unbounded", maxPages: MAX_OPINIONATED_REVIEW_PAGES },
+    });
     expect(pages).toBe(MAX_OPINIONATED_REVIEW_PAGES);
   });
 
