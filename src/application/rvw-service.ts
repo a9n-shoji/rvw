@@ -761,6 +761,30 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+function serializedFailure(error: unknown): SerializedRvwError | { message: string } {
+  if (error instanceof RvwError) return error.toJSON();
+  if (error instanceof Error) return { message: error.message };
+  return { message: "書き込みに失敗しました。" };
+}
+
+export function retainedCommitCleanupFailure(
+  subject: string,
+  writeError: unknown,
+  cleanupError: unknown,
+): RvwError {
+  return new RvwError(
+    "LOCAL_STATE_INCONSISTENT",
+    `${subject}の書き込み失敗後にGit refを復元できませんでした。`,
+    {
+      ...(cleanupError instanceof Error ? { cause: cleanupError } : {}),
+      details: {
+        write: serializedFailure(writeError),
+        cleanup: serializedFailure(cleanupError),
+      },
+    },
+  );
+}
+
 export class RvwService {
   private codeNavigation: GitCodeNavigation | undefined;
 
@@ -2907,11 +2931,7 @@ export class RvwService {
         try {
           await this.git.deleteRef(pullRequest.localRepositoryPath, commitRef.ref, sourceOid);
         } catch (cleanupError) {
-          throw new RvwError(
-            "LOCAL_STATE_INCONSISTENT",
-            `${subject}の書き込み失敗後にGit refを復元できませんでした。`,
-            { cause: cleanupError },
-          );
+          throw retainedCommitCleanupFailure(subject, error, cleanupError);
         }
       }
       throw error;
