@@ -17,6 +17,22 @@ function isConnectionError(error: unknown): boolean {
   return error instanceof ApiError && error.code === "LOCAL_SERVER_UNAVAILABLE";
 }
 
+/** One menu entry per repository. Different saved spellings stay one choice. */
+export function repositoryFilterOptions(
+  pullRequests: readonly { owner: string; repository: string }[],
+): string[] {
+  const options: string[] = [];
+  const seen = new Set<string>();
+  for (const pullRequest of pullRequests) {
+    const label = `${pullRequest.owner}/${pullRequest.repository}`;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    options.push(label);
+  }
+  return options;
+}
+
 export function commentReviewUrl(comment: ReviewComment, extra?: Record<string, string>): string {
   const url = new URL(window.location.href);
   url.hash = "";
@@ -450,7 +466,7 @@ export function CommentFeedScreen({
     setDefaultExpanded(expanded);
     setExpansions({});
   };
-  const repositoryOptions = [...new Set(options.map((pr) => `${pr.owner}/${pr.repository}`))];
+  const repositoryOptions = repositoryFilterOptions(options);
   const selectedRepository =
     repositoryOptions.find((repo) => repo.toLowerCase() === filters.repository.toLowerCase()) ??
     filters.repository;
