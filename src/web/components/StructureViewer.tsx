@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { changedFilePath } from "../../domain/changed-file.js";
+import { changeKindsByPath } from "../../domain/changed-file.js";
 import type {
   ChangedFile,
   ChangeKind,
@@ -113,17 +113,6 @@ function renderedStructureViewport(world: HTMLElement): StructureViewport | null
   } catch {
     return null;
   }
-}
-
-function structureSourceChangeKinds(changedFiles: readonly ChangedFile[]): Map<string, ChangeKind> {
-  const result = new Map<string, ChangeKind>();
-  for (const change of changedFiles) {
-    const path = changedFilePath(change);
-    if (path) result.set(path, change.kind);
-    if (change.oldPath) result.set(change.oldPath, change.kind);
-    if (change.newPath) result.set(change.newPath, change.kind);
-  }
-  return result;
 }
 
 function structureSourceChangeKindsKey(changeKinds: ReadonlyMap<string, ChangeKind>): string {
@@ -628,7 +617,7 @@ export function StructureViewer({
   const domId = `structure-${paneId}-${structure.id}`;
   const [initialState] = useState(() => {
     const cachedSession = getStructureSession(paneId, structure.id);
-    const sourceChangeKinds = structureSourceChangeKinds(changedFiles);
+    const sourceChangeKinds = changeKindsByPath(changedFiles);
     if (cachedSession) {
       const reconciled = retryAutomaticFullLayoutAfterBasisChange({
         structure,
@@ -675,7 +664,7 @@ export function StructureViewer({
     };
   });
   const initial = initialState.session;
-  const sourceChangeKinds = useMemo(() => structureSourceChangeKinds(changedFiles), [changedFiles]);
+  const sourceChangeKinds = useMemo(() => changeKindsByPath(changedFiles), [changedFiles]);
   const sourceChangeKindsKey = useMemo(
     () => structureSourceChangeKindsKey(sourceChangeKinds),
     [sourceChangeKinds],

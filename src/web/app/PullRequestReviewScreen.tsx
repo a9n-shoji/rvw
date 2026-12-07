@@ -13,11 +13,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { changedFilePath } from "../../domain/changed-file.js";
+import { changedFilePath, changeKindsByPath } from "../../domain/changed-file.js";
 import { structureSourceAnchor } from "../../domain/source-reference.js";
 import type {
   ChangedFile,
-  ChangeKind,
   CodeReference,
   CommentPlacement,
   DocumentRef,
@@ -1894,15 +1893,10 @@ export function PullRequestReviewScreen({
     }
     return allFiles;
   }, [allFiles, changedQuery.data?.files, treeMode]);
-  const tabChangeKinds = useMemo(() => {
-    const kinds = new Map<string, ChangeKind>();
-    for (const change of changedQuery.data?.files ?? []) {
-      kinds.set(changePath(change), change.kind);
-      if (change.oldPath) kinds.set(change.oldPath, change.kind);
-      if (change.newPath) kinds.set(change.newPath, change.kind);
-    }
-    return kinds;
-  }, [changedQuery.data?.files]);
+  const tabChangeKinds = useMemo(
+    () => changeKindsByPath(changedQuery.data?.files ?? []),
+    [changedQuery.data?.files],
+  );
   const filteredFiles = useMemo(() => {
     if (!fileFilter.trim()) return files;
     const matches = new Set(
