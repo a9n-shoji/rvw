@@ -6,6 +6,7 @@ import {
 import { htmlCommentAnchorSchema } from "../../shared/html-comment-anchor.js";
 import { createHash, randomUUID } from "node:crypto";
 import { STRUCTURE_NODE_NOTATIONS } from "../../domain/models.js";
+import { storedCommentTargetKind, storedDocumentKind } from "../../domain/stored-comment-target.js";
 import {
   chmodSync,
   closeSync,
@@ -2301,45 +2302,68 @@ export class RvwDatabase {
 
   private mapCommentWithoutPosts(row: DbRow): Omit<ReviewComment, "posts"> {
     const id = stringValue(row, "id");
-    const targetKind = stringValue(row, "target_kind");
+    const targetKind = storedCommentTargetKind(stringValue(row, "target_kind"));
     let target: CommentTarget;
-    if (targetKind === "pull_request") {
-      target = { kind: "pull-request" };
-    } else if (targetKind === "walkthrough") {
-      target = {
-        kind: "walkthrough",
-        walkthroughId: stringValue(row, "walkthrough_id"),
-        walkthroughTitle: stringValue(row, "walkthrough_title"),
-        ...(row.html_anchor !== undefined && nullableString(row, "html_anchor")
-          ? {
-              htmlAnchor: htmlCommentAnchorSchema.parse(
-                JSON.parse(stringValue(row, "html_anchor")),
-              ),
-            }
-          : {}),
-        sourceDocumentHash: nullableString(row, "source_document_hash"),
-        quotedText: nullableString(row, "quoted_text"),
-        startLine: nullableNumber(row, "start_line"),
-        endLine: nullableNumber(row, "end_line"),
-      };
-    } else if (stringValue(row, "document_kind") === "pull_request_markdown") {
-      target = {
-        kind: "document",
-        documentKind: "pull-request-markdown",
-        sourceDocumentHash: stringValue(row, "source_document_hash"),
-        quotedText: nullableString(row, "quoted_text"),
-        startLine: row.start_line === null ? null : numberValue(row, "start_line"),
-        endLine: row.end_line === null ? null : numberValue(row, "end_line"),
-      };
-    } else {
-      target = {
-        kind: "document",
-        documentKind: "repository-file",
-        sourceOid: stringValue(row, "source_oid"),
-        path: stringValue(row, "file_path"),
-        startLine: row.start_line === null ? null : numberValue(row, "start_line"),
-        endLine: row.end_line === null ? null : numberValue(row, "end_line"),
-      };
+    switch (targetKind) {
+      case "pull_request":
+        target = { kind: "pull-request" };
+        break;
+      case "walkthrough":
+        target = {
+          kind: "walkthrough",
+          walkthroughId: stringValue(row, "walkthrough_id"),
+          walkthroughTitle: stringValue(row, "walkthrough_title"),
+          ...(row.html_anchor !== undefined && nullableString(row, "html_anchor")
+            ? {
+                htmlAnchor: htmlCommentAnchorSchema.parse(
+                  JSON.parse(stringValue(row, "html_anchor")),
+                ),
+              }
+            : {}),
+          sourceDocumentHash: nullableString(row, "source_document_hash"),
+          quotedText: nullableString(row, "quoted_text"),
+          startLine: nullableNumber(row, "start_line"),
+          endLine: nullableNumber(row, "end_line"),
+        };
+        break;
+      case "document": {
+        const documentKind = storedDocumentKind(stringValue(row, "document_kind"));
+        switch (documentKind) {
+          case "pull_request_markdown":
+            target = {
+              kind: "document",
+              documentKind: "pull-request-markdown",
+              sourceDocumentHash: stringValue(row, "source_document_hash"),
+              quotedText: nullableString(row, "quoted_text"),
+              startLine: row.start_line === null ? null : numberValue(row, "start_line"),
+              endLine: row.end_line === null ? null : numberValue(row, "end_line"),
+            };
+            break;
+          case "repository_file":
+            target = {
+              kind: "document",
+              documentKind: "repository-file",
+              sourceOid: stringValue(row, "source_oid"),
+              path: stringValue(row, "file_path"),
+              startLine: row.start_line === null ? null : numberValue(row, "start_line"),
+              endLine: row.end_line === null ? null : numberValue(row, "end_line"),
+            };
+            break;
+          default: {
+            const unexpected: never = documentKind;
+            throw new RvwError("DATABASE_ERROR", "DB列 document_kind が不正です。", {
+              details: { documentKind: unexpected },
+            });
+          }
+        }
+        break;
+      }
+      default: {
+        const unexpected: never = targetKind;
+        throw new RvwError("DATABASE_ERROR", "DB列 target_kind が不正です。", {
+          details: { targetKind: unexpected },
+        });
+      }
     }
     return {
       id,
