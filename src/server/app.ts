@@ -417,6 +417,7 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
           wholeWord,
         },
         optionalContentFingerprint(context.req.query("expectedPullRequestContentFingerprint")),
+        context.req.raw.signal,
       )),
     });
   });

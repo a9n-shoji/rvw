@@ -392,6 +392,7 @@ empty fileは従来どおり明示的に扱う。
 - file名filterはbrowser内のfuzzy searchとし、repository本文検索とは分ける。
 - 本文検索は選択destination OIDのGit objectだけを`git grep -z -n -I -F`で検索し、worktreeや
   indexの未commit内容を混ぜない。queryは1 KiB、結果は500件、stdoutは8 MiBを上限とする。
+  viewerがsearch requestを中断したら、そのgit grepも中断し、中断した検索結果は返さない。
 - `Pull Request.md`も最新本文だけをfixed-string検索対象に含める。
 - 本文検索はExplorer内のSearch viewに置き、正規表現は提供しない。case-insensitiveと部分一致を既定にし、
   case-sensitiveとwhole-wordを明示toggleできる。入力は250 ms debounceで自動反映し、submit buttonを

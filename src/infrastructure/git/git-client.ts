@@ -835,6 +835,7 @@ export class GitClient {
     oid: string,
     query: string,
     options: SearchOptions,
+    signal?: AbortSignal,
   ): Promise<SearchGitResult> {
     const searchFlags = [
       ...(options.matchCase ? [] : ["-i"]),
@@ -845,6 +846,7 @@ export class GitClient {
       ["grep", "-z", "-n", "-I", "-F", ...searchFlags, "-e", query, oid],
       {
         cwd,
+        ...(signal ? { signal } : {}),
         allowExitCodes: [1],
         maxStdoutBytes: MAX_SEARCH_STDOUT_BYTES,
         truncateStdout: true,
