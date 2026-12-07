@@ -1708,7 +1708,8 @@ Runtime / SQLiteのclose、socket cleanup、owner lock解放の順に処理す�
 lockのowner PIDが生存中またはlockが安全に読めない間はtakeoverせず、owner終了後の起動またはstopだけがexact
 inodeを確認してstale socketを除去する。owner lockは削除直前にinode・UUID token・観測したPIDを再照合する。
 この確認とunlinkはatomicではなく、照合後に別processがpathを置換するTOCTOUを完全に排除するものではない。`doctor --json`はDBの
-mode/ownerに加えてrollbackするwrite transactionとAgent疎通を実行・報告する。
+mode/ownerに加えてrollbackするwrite transactionとAgent疎通を実行・報告する。書き込み試験の失敗は、そのSQLite失敗を
+probe errorの`details.database`に残す。
 
 ```sql
 CREATE TABLE app_meta (
