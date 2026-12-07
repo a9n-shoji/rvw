@@ -767,6 +767,14 @@ function serializedFailure(error: unknown): SerializedRvwError | { message: stri
   return { message: "書き込みに失敗しました。" };
 }
 
+export function resetSqliteUpdateFailure(pullRequestUrl: string, error: unknown): RvwError {
+  return new RvwError("LOCAL_STATE_INCONSISTENT", "reset中にSQLite更新が失敗しました。", {
+    ...(error instanceof Error ? { cause: error } : {}),
+    details: { database: serializedFailure(error) },
+    suggestions: [`rvw pr reset ${pullRequestUrl} --yes を再実行してください。`],
+  });
+}
+
 export function retainedCommitCleanupFailure(
   subject: string,
   writeError: unknown,
@@ -3537,8 +3545,9 @@ export class RvwService {
       github.number,
       github.headOid,
     );
+    let pullRequest;
     try {
-      const pullRequest = this.database.resetPullRequest(
+      pullRequest = this.database.resetPullRequest(
         github,
         {
           localRepositoryPath: repository.worktreePath,
@@ -3546,16 +3555,13 @@ export class RvwService {
         },
         comparisonBaseOid,
       );
-      return {
-        pullRequest,
-        commits: await this.git.commits(repository.worktreePath, comparisonBaseOid, github.headOid),
-        deleted: preview.counts,
-      };
     } catch (error) {
-      throw new RvwError("LOCAL_STATE_INCONSISTENT", "reset中にSQLite更新が失敗しました。", {
-        cause: error,
-        suggestions: [`rvw pr reset ${github.url} --yes を再実行してください。`],
-      });
+      throw resetSqliteUpdateFailure(github.url, error);
     }
+    return {
+      pullRequest,
+      commits: await this.git.commits(repository.worktreePath, comparisonBaseOid, github.headOid),
+      deleted: preview.counts,
+    };
   }
 }
