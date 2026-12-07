@@ -382,4 +382,23 @@ describe("GitHubClient initial registration metadata", () => {
       headRepositoryName: null,
     });
   });
+
+  it("reports invalid Pull Request JSON as a GitHub error", async () => {
+    const runner: typeof runProcess = (_executable, args) => {
+      if (args[0] === "pr") {
+        return Promise.resolve({
+          stdout: Buffer.from("not json"),
+          stderr: Buffer.alloc(0),
+          exitCode: 0,
+          stdoutTruncated: false,
+        });
+      }
+      return Promise.resolve(
+        jsonProcessResult(args[0] === "api" ? opinionatedReviewsPage([]) : {}),
+      );
+    };
+    await expect(
+      new GitHubClient(runner).getPullRequest(pullRequestUrl, "/repo"),
+    ).rejects.toMatchObject({ code: "GITHUB_ERROR" });
+  });
 });
