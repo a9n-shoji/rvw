@@ -1429,6 +1429,7 @@ export class RvwService {
     query: string,
     options: SearchOptions,
     expectedPullRequestContentFingerprint?: string,
+    signal?: AbortSignal,
   ): Promise<SearchResponse & { pullRequestContentFingerprint: string }> {
     const queryBytes = Buffer.byteLength(query, "utf8");
     if (
@@ -1463,7 +1464,13 @@ export class RvwService {
       }
       if (results.length >= MAX_SEARCH_RESULTS) break;
     }
-    const gitResult = await this.git.search(pullRequest.localRepositoryPath, oid, query, options);
+    const gitResult = await this.git.search(
+      pullRequest.localRepositoryPath,
+      oid,
+      query,
+      options,
+      signal,
+    );
     for (const result of gitResult.results) {
       if (results.length >= MAX_SEARCH_RESULTS) break;
       results.push({
