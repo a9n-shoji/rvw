@@ -2185,6 +2185,7 @@ ref更新後のSQLite失敗はJSONの`details.database`にその失敗を残し�
 
 同一PRを同じruntimeの複数viewer tabで開くことは許容する。SQLite writeは`BEGIN IMMEDIATE`を使う。
 migration fileのversionが安全な正の整数でない、または同じversionが複数ある場合は、一つも適用せず失敗する。
+適用中のSQL失敗は`details.database`に残し、ファイル名だけのmessageで置き換えない。
 Phase 1ではDBとGit refを単一transactionにできないため、失敗時の補償削除と起動・同期時の
 invariant検証を行う。書き込みに失敗し、その補償として作ったcommit refの削除にも失敗した場合は、
 両方をJSONの詳細へ残す。refとSQLiteの不整合を検出した場合は部分的に自動修復せずresetを案内する。

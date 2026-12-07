@@ -812,6 +812,11 @@ export class RvwDatabase {
         throw new RvwError("DATABASE_ERROR", `DB migration ${filename} に失敗しました。`, {
           cause: error,
           status: 500,
+          details: {
+            database: {
+              message: error instanceof Error ? error.message : "databaseの操作に失敗しました。",
+            },
+          },
         });
       }
     }
