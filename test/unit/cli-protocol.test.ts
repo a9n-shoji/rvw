@@ -1989,7 +1989,11 @@ describe("CLI viewer runtime options", () => {
           ok: true,
           pullRequests: [pullRequest],
         });
-        expect(openPullRequest).toHaveBeenCalledExactlyOnceWith(reference, process.cwd());
+        expect(openPullRequest).toHaveBeenCalledExactlyOnceWith(
+          reference,
+          process.cwd(),
+          expect.any(AbortSignal),
+        );
         expect(openBrowser).not.toHaveBeenCalled();
       } finally {
         process.emit("SIGTERM", "SIGTERM");

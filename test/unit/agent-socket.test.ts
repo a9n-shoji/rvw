@@ -539,6 +539,41 @@ describe("Agent socket", () => {
     }
   });
 
+  it("stops waiting on a runtime socket when the startup signal aborts", async () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-agent-abort-wait-"));
+    const socketPath = path.join(directory, "agent.sock");
+    const connections = new Set<net.Socket>();
+    const server = net.createServer((socket) => {
+      connections.add(socket);
+      socket.on("error", () => undefined);
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, () => resolve());
+    });
+    const controller = new AbortController();
+    const pending = tryAgentSocketRequest(
+      "viewer.open",
+      {},
+      {
+        socketPath,
+        requireSocket: false,
+        signal: controller.signal,
+        operationTimeoutMs: 30_000,
+      },
+    );
+    controller.abort();
+    try {
+      await expect(pending).rejects.toMatchObject({
+        code: "PROCESS_FAILED",
+        details: { reason: "aborted" },
+      });
+    } finally {
+      for (const socket of connections) socket.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
   it("fails closed when an explicit Agent socket path is unavailable", async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-agent-explicit-missing-"));
     process.env.RVW_AGENT_SOCKET_PATH = path.join(directory, "missing.sock");

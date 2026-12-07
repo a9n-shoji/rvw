@@ -6,13 +6,16 @@ import {
   closeOwnedRuntime,
   completeBackgroundOpen,
   createRuntimeAgentSocketHandler,
+  openBrowserUnlessStopped,
+  runOpenServer,
+  runOpenWorker,
+  runWithTerminationSignals,
   startBackgroundOpen,
-  waitForServerShutdown,
   type BackgroundOpenChild,
 } from "../../src/cli/main.js";
 import type { Runtime } from "../../src/application/runtime.js";
 import { DEFAULT_VIEWER_PORT } from "../../src/shared/constants.js";
-import { RvwError } from "../../src/shared/errors.js";
+import { abortedStartupError, RvwError } from "../../src/shared/errors.js";
 import type { RunningRuntimeAgentSocket } from "../../src/server/agent-socket.js";
 import { startServer, type RunningServer } from "../../src/server/start-server.js";
 
@@ -36,19 +39,439 @@ function backgroundChild(): BackgroundOpenChild & {
 
 afterEach(() => vi.useRealTimers());
 
-describe("waitForServerShutdown", () => {
-  it("resolves from an explicit stop request and removes process signal listeners", async () => {
-    const listenersBefore = {
+describe("termination signal owner", () => {
+  it("keeps one listener from browser launch through cleanup, including a second signal", async () => {
+    const before = {
       sigint: process.listenerCount("SIGINT"),
       sigterm: process.listenerCount("SIGTERM"),
     };
-    const stopRequested = Promise.withResolvers<void>();
-    const waiting = waitForServerShutdown(stopRequested.promise);
+    const browser = Promise.withResolvers<void>();
+    let duringLaunch: typeof before | undefined;
+    let duringCleanup: typeof before | undefined;
+    try {
+      await runWithTerminationSignals(
+        async (signals) => {
+          duringLaunch = {
+            sigint: process.listenerCount("SIGINT"),
+            sigterm: process.listenerCount("SIGTERM"),
+          };
+          const opening = openBrowserUnlessStopped(signals, () => browser.promise);
+          process.emit("SIGINT");
+          process.emit("SIGTERM");
+          await opening;
+          expect(process.listenerCount("SIGINT")).toBe(before.sigint + 1);
+          expect(process.listenerCount("SIGTERM")).toBe(before.sigterm + 1);
+        },
+        () => {
+          duringCleanup = {
+            sigint: process.listenerCount("SIGINT"),
+            sigterm: process.listenerCount("SIGTERM"),
+          };
+          process.emit("SIGINT");
+          process.emit("SIGTERM");
+        },
+      );
+    } finally {
+      browser.resolve();
+    }
+    expect(duringLaunch).toEqual({
+      sigint: before.sigint + 1,
+      sigterm: before.sigterm + 1,
+    });
+    expect(duringCleanup).toEqual(duringLaunch);
+    expect(process.listenerCount("SIGINT")).toBe(before.sigint);
+    expect(process.listenerCount("SIGTERM")).toBe(before.sigterm);
+  });
 
-    stopRequested.resolve();
-    await expect(waiting).resolves.toBe("stop-command");
-    expect(process.listenerCount("SIGINT")).toBe(listenersBefore.sigint);
-    expect(process.listenerCount("SIGTERM")).toBe(listenersBefore.sigterm);
+  it("does not launch the browser once shutdown was already requested", async () => {
+    const open = vi.fn(() => Promise.resolve());
+    await runWithTerminationSignals(
+      async (signals) => {
+        signals.requestStop();
+        await openBrowserUnlessStopped(signals, open);
+      },
+      () => undefined,
+    );
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("stops for an explicit request without waiting for the browser", async () => {
+    const before = process.listenerCount("SIGINT");
+    const browser = Promise.withResolvers<void>();
+    let reason: string | undefined;
+    try {
+      await runWithTerminationSignals(
+        async (signals) => {
+          void signals.stopped.then((next) => {
+            reason = next;
+          });
+          const opening = openBrowserUnlessStopped(signals, () => browser.promise);
+          signals.requestStop();
+          await opening;
+        },
+        () => undefined,
+      );
+    } finally {
+      browser.resolve();
+    }
+    expect(reason).toBe("stop-command");
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("releases the termination listener when runtime cleanup throws", async () => {
+    const before = process.listenerCount("SIGINT");
+    await expect(
+      runWithTerminationSignals(
+        async (signals) => {
+          signals.requestStop();
+          await signals.stopped;
+        },
+        () => {
+          throw new Error("stop failed");
+        },
+      ),
+    ).rejects.toThrow("stop failed");
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("still reports a browser launch failure while the listener is held", async () => {
+    const before = process.listenerCount("SIGTERM");
+    await expect(
+      runWithTerminationSignals(
+        async (signals) => {
+          await openBrowserUnlessStopped(signals, () =>
+            Promise.reject(new Error("browser launch failed")),
+          );
+        },
+        () => undefined,
+      ),
+    ).rejects.toThrow("browser launch failed");
+    expect(process.listenerCount("SIGTERM")).toBe(before);
+  });
+
+  it("does not close sqlite until the in-flight open has settled", async () => {
+    const before = process.listenerCount("SIGINT");
+    const opened = Promise.withResolvers<void>();
+    const openPullRequest = Promise.withResolvers<never>();
+    const close = vi.fn();
+    const done = runOpenServer(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => {
+              opened.resolve();
+              return openPullRequest.promise;
+            },
+          },
+          close,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      false,
+      false,
+      false,
+    );
+    await opened.promise;
+    process.emit("SIGINT");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(close).not.toHaveBeenCalled();
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    openPullRequest.reject(abortedStartupError());
+    await done;
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("does not report the worker ready or keep the owner lock while startup is still in progress", async () => {
+    const before = process.listenerCount("SIGTERM");
+    const opened = Promise.withResolvers<void>();
+    const openPullRequest = Promise.withResolvers<never>();
+    const releaseOwnership = vi.fn(async () => {});
+    const sent: unknown[] = [];
+    const done = runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => {
+              opened.resolve();
+              return openPullRequest.promise;
+            },
+          },
+          close: () => undefined,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: new Promise<void>(() => {}),
+              requestStop() {},
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    await opened.promise;
+    process.emit("SIGTERM");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(releaseOwnership).not.toHaveBeenCalled();
+    expect(process.listenerCount("SIGTERM")).toBe(before + 1);
+    expect(sent).toEqual([]);
+    openPullRequest.reject(abortedStartupError());
+    await done;
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(process.listenerCount("SIGTERM")).toBe(before);
+  });
+
+  it("does not report the worker ready when shutdown was requested before the server exists", async () => {
+    const releaseOwnership = vi.fn(async () => {});
+    const sent: unknown[] = [];
+    await runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => {
+              process.emit("SIGINT");
+              return Promise.resolve({ pullRequest: { id: "pr-1" } });
+            },
+          },
+          close: () => undefined,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: new Promise<void>(() => {}),
+              requestStop() {},
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  it("closes a server that starts after shutdown and does not report it ready", async () => {
+    const listening = Promise.withResolvers<RunningServer>();
+    const started = Promise.withResolvers<void>();
+    const close = vi.fn(() => Promise.resolve());
+    const releaseOwnership = vi.fn(() => Promise.resolve());
+    const sent: unknown[] = [];
+    const done = runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: () => Promise.resolve({ pullRequest: { id: "pr-1" } }),
+          },
+          close: () => undefined,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: new Promise<void>(() => {}),
+              requestStop() {},
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+        startServer: () => {
+          started.resolve();
+          return listening.promise;
+        },
+      },
+    );
+    await started.promise;
+    process.emit("SIGTERM");
+    listening.resolve({ close } as unknown as RunningServer);
+    await done;
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the signal owner until an abandoned handoff releases the lock", async () => {
+    const before = process.listenerCount("SIGINT");
+    const handoff = Promise.withResolvers<{
+      kind: "owned";
+      agentSocket: RunningRuntimeAgentSocket;
+    }>();
+    const releaseOwnership = vi.fn(() => Promise.resolve());
+    const done = runOpenWorker(
+      () => ({ close: () => undefined }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () => handoff.promise,
+        parentConnected: () => true,
+        send: () => Promise.resolve(true),
+      },
+    );
+    process.emit("SIGINT");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    process.emit("SIGTERM");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(process.listenerCount("SIGINT")).toBe(before + 1);
+    handoff.resolve({
+      kind: "owned",
+      agentSocket: {
+        releaseOwnership,
+        stopAccepting: () => Promise.resolve(),
+        stopRequested: new Promise<void>(() => {}),
+        requestStop() {},
+        setHandler() {},
+      } as unknown as RunningRuntimeAgentSocket,
+    });
+    await done;
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+    expect(process.listenerCount("SIGINT")).toBe(before);
+  });
+
+  it("aborts a blocked startup fetch when the owner socket is asked to stop", async () => {
+    const stop = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const releaseOwnership = vi.fn(async () => {});
+    const close = vi.fn();
+    let startup: AbortSignal | undefined;
+    const done = runOpenWorker(
+      () =>
+        ({
+          service: {
+            openPullRequest: (
+              _reference: string | undefined,
+              _cwd: string,
+              signal?: AbortSignal,
+            ) => {
+              startup = signal;
+              opened.resolve();
+              return new Promise((_resolve, reject) => {
+                signal?.addEventListener(
+                  "abort",
+                  () => {
+                    expect(releaseOwnership).not.toHaveBeenCalled();
+                    reject(abortedStartupError());
+                  },
+                  { once: true },
+                );
+              });
+            },
+          },
+          close,
+        }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () =>
+          Promise.resolve({
+            kind: "owned" as const,
+            agentSocket: {
+              releaseOwnership,
+              stopAccepting: () => Promise.resolve(),
+              stopRequested: stop.promise,
+              requestStop() {
+                stop.resolve();
+              },
+              setHandler() {},
+            } as unknown as RunningRuntimeAgentSocket,
+          }),
+        parentConnected: () => true,
+        send: () => Promise.resolve(true),
+      },
+    );
+    await opened.promise;
+    expect(startup?.aborted).toBe(false);
+    stop.resolve();
+    await done;
+    expect(startup?.aborted).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a startup failure that is not cancellation", async () => {
+    const close = vi.fn();
+    await expect(
+      runOpenServer(
+        () =>
+          ({
+            service: {
+              openPullRequest: () => {
+                process.emit("SIGINT");
+                return Promise.reject(new Error("rollback failed"));
+              },
+            },
+            close,
+          }) as unknown as Runtime,
+        "1",
+        0,
+        false,
+        false,
+        false,
+      ),
+    ).rejects.toThrow("rollback failed");
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a startup failure and still releases the listener", async () => {
+    const before = process.listenerCount("SIGINT");
+    const close = vi.fn();
+    await expect(
+      runOpenServer(
+        () =>
+          ({
+            service: {
+              openPullRequest: () => Promise.reject(new Error("open failed")),
+            },
+            close,
+          }) as unknown as Runtime,
+        "1",
+        0,
+        false,
+        false,
+        false,
+      ),
+    ).rejects.toThrow("open failed");
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(process.listenerCount("SIGINT")).toBe(before);
   });
 });
 
@@ -449,54 +872,6 @@ describe("runtime shutdown sequencing", () => {
     expect(calls).toEqual(["agent-stop", "http-close", "runtime-close", "owner-release"]);
   });
 
-  it("holds SIGINT and SIGTERM until runtime cleanup finishes", async () => {
-    const sigintBefore = process.listenerCount("SIGINT");
-    const sigtermBefore = process.listenerCount("SIGTERM");
-    let duringCleanup: { sigint: number; sigterm: number } | undefined;
-    const agentSocket = {
-      stopAccepting: vi.fn(() => {
-        duringCleanup = {
-          sigint: process.listenerCount("SIGINT"),
-          sigterm: process.listenerCount("SIGTERM"),
-        };
-        process.emit("SIGINT");
-        process.emit("SIGTERM");
-        return Promise.resolve();
-      }),
-      releaseOwnership: vi.fn(() => Promise.resolve()),
-    };
-
-    await closeOwnedRuntime(
-      agentSocket as unknown as Parameters<typeof closeOwnedRuntime>[0],
-      { close: () => Promise.resolve() } as unknown as Parameters<typeof closeOwnedRuntime>[1],
-      { close: () => undefined } as unknown as Parameters<typeof closeOwnedRuntime>[2],
-    );
-
-    expect(duringCleanup).toEqual({
-      sigint: sigintBefore + 1,
-      sigterm: sigtermBefore + 1,
-    });
-    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
-    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
-  });
-
-  it("releases the termination listener when runtime cleanup throws", async () => {
-    const sigintBefore = process.listenerCount("SIGINT");
-    const sigtermBefore = process.listenerCount("SIGTERM");
-    await expect(
-      closeOwnedRuntime(
-        {
-          stopAccepting: () => Promise.reject(new Error("stop failed")),
-          releaseOwnership: () => Promise.resolve(),
-        } as unknown as Parameters<typeof closeOwnedRuntime>[0],
-        undefined,
-        undefined,
-      ),
-    ).rejects.toThrow("stop failed");
-    expect(process.listenerCount("SIGINT")).toBe(sigintBefore);
-    expect(process.listenerCount("SIGTERM")).toBe(sigtermBefore);
-  });
-
   it("drains an accepted HTTP operation even after its browser connection is aborted", async () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -594,5 +969,137 @@ describe("runtime shutdown sequencing", () => {
       }),
     ).resolves.toEqual({ kind: "owned", agentSocket: owner });
     expect(startSocket).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops runtime handoff when shutdown aborts and releases a lock it just took", async () => {
+    const controller = new AbortController();
+    const releaseOwnership = vi.fn(() => Promise.resolve());
+    const startSocket = vi.fn(() => {
+      controller.abort();
+      return Promise.resolve({
+        owned: true,
+        releaseOwnership,
+        close: vi.fn(),
+      } as unknown as RunningRuntimeAgentSocket);
+    });
+
+    await expect(
+      acquireRuntimeOrReuseExisting({ cwd: "/repo", requestedPort: 0 }, "/data/review.db", 60_000, {
+        startSocket,
+        signal: controller.signal,
+        wait: () => Promise.resolve(),
+      }),
+    ).rejects.toMatchObject({ code: "PROCESS_FAILED", details: { reason: "aborted" } });
+    expect(startSocket).toHaveBeenCalledTimes(1);
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops waiting for an existing runtime when startup aborts", async () => {
+    const controller = new AbortController();
+    const waiting = Promise.withResolvers<void>();
+    const pending = acquireRuntimeOrReuseExisting(
+      { cwd: "/repo", requestedPort: 0 },
+      "/data/review.db",
+      60_000,
+      {
+        signal: controller.signal,
+        startSocket: () =>
+          Promise.resolve({
+            owned: false,
+            close: () => Promise.resolve(),
+            releaseOwnership: () => Promise.resolve(),
+          } as unknown as RunningRuntimeAgentSocket),
+        tryRuntimeOpen: (_input, _databaseFilePath, options) =>
+          new Promise((_resolve, reject) => {
+            waiting.resolve();
+            options?.signal?.addEventListener(
+              "abort",
+              () => {
+                reject(abortedStartupError());
+              },
+              { once: true },
+            );
+          }),
+        wait: () => new Promise(() => {}),
+        now: () => 0,
+      },
+    );
+    await waiting.promise;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({
+      code: "PROCESS_FAILED",
+      details: { reason: "aborted" },
+    });
+  });
+
+  it("keeps a viewer URL when shutdown arrives after the existing runtime answers", async () => {
+    const controller = new AbortController();
+    await expect(
+      acquireRuntimeOrReuseExisting({ cwd: "/repo", requestedPort: 0 }, "/data/review.db", 60_000, {
+        signal: controller.signal,
+        startSocket: () =>
+          Promise.resolve({
+            owned: false,
+            close: () => Promise.resolve(),
+            releaseOwnership: () => Promise.resolve(),
+          } as unknown as RunningRuntimeAgentSocket),
+        tryRuntimeOpen: () => {
+          controller.abort();
+          return Promise.resolve({
+            available: true,
+            result: {
+              url: "http://127.0.0.1:4317/?pullRequestId=pr",
+              origin: "http://127.0.0.1:4317",
+              port: 4317,
+              pullRequestId: "pr",
+              ownerPid: 1,
+            },
+          });
+        },
+        wait: () => new Promise(() => {}),
+        now: () => 0,
+      }),
+    ).resolves.toEqual({
+      kind: "reused",
+      result: {
+        url: "http://127.0.0.1:4317/?pullRequestId=pr",
+        origin: "http://127.0.0.1:4317",
+        port: 4317,
+        pullRequestId: "pr",
+        ownerPid: 1,
+      },
+    });
+  });
+
+  it("sends a reused viewer URL when shutdown arrives after the existing runtime answers", async () => {
+    const sent: unknown[] = [];
+    await runOpenWorker(
+      () => ({ close: () => undefined }) as unknown as Runtime,
+      "1",
+      0,
+      0,
+      false,
+      {
+        acquireRuntime: () => {
+          process.emit("SIGINT");
+          return Promise.resolve({
+            kind: "reused",
+            result: {
+              url: "http://127.0.0.1:4317/?pullRequestId=pr",
+              origin: "http://127.0.0.1:4317",
+              port: 4317,
+              pullRequestId: "pr",
+              ownerPid: 1,
+            },
+          });
+        },
+        parentConnected: () => true,
+        send: (message) => {
+          sent.push(message);
+          return Promise.resolve(true);
+        },
+      },
+    );
+    expect(sent).toEqual([{ type: "ready", url: "http://127.0.0.1:4317/?pullRequestId=pr" }]);
   });
 });
