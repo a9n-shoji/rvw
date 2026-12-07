@@ -2109,6 +2109,7 @@ stable-ID位置とviewportをreconcileする。source actionとpane移動後にS
 `refs/rvw/pr/<n>/...`
 を削除し、現在のGitHub状態を同期してcurrent head refを作り直す。削除件数を事前表示し、
 CLIは`--yes`必須とする。不可逆であり、明示的な利用者authorizationなしにAgentが実行しない。
+ref更新後のSQLite失敗はJSONの`details.database`にその失敗を残し、その後のcommit読取失敗をSQLite失敗としては返さない。
 
 ## 12. Server / security
 
