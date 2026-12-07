@@ -78,12 +78,18 @@ describe("placement failure recovery", () => {
     });
     queryClient.setQueryData(["comment-placements", "sidebar", "failed"], partialPlacement);
     queryClient.setQueryData(["comment-placements", "sidebar", "healthy"], successfulPlacement);
-    queryClient.setQueryData(["comments", "unrelated"], partialPlacement);
+    queryClient.setQueryData(["walkthrough-comment-placements", "failed"], partialPlacement);
+    queryClient.setQueryData(["comments", "unrelated"], {
+      comments: [{ id: "comment", body: "not a placement" }],
+    });
 
     await invalidateFailedPlacementQueries(queryClient);
 
     expect(
       queryClient.getQueryState(["comment-placements", "sidebar", "failed"])?.isInvalidated,
+    ).toBe(true);
+    expect(
+      queryClient.getQueryState(["walkthrough-comment-placements", "failed"])?.isInvalidated,
     ).toBe(true);
     expect(
       queryClient.getQueryState(["comment-placements", "sidebar", "healthy"])?.isInvalidated,

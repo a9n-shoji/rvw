@@ -1182,7 +1182,9 @@ viewerのplacementは
 missing IDは`missingCommentIds`へ明示する。viewerが保持するPR内comment全件を一requestへ渡せるものとし、
 comment ID件数にUIより小さい固定上限を設けない。別PRのcommentは混在させない。destination自体が利用不能な場合と
 予期しない内部errorはbatch全体を失敗させる。一方、保持refの外部削除などcomment固有のsource取得失敗は
-そのcommentの`failures`へdestinationとserialized errorを返し、他commentのplacementを維持する。document viewerはnew/oldを
+そのcommentの`failures`へdestinationとserialized errorを返し、他commentのplacementを維持する。失敗を含む
+placement cacheはquery key名にかかわらず同じ失敗batchとして扱い、comment集合が置き換わったときと明示refreshのときに
+再解決する。失敗のないcacheは再実行しない。document viewerはnew/oldを
 同じ一requestへ含め、repository paneにはrepository-file commentだけ、`Pull Request.md` paneには
 pull-request-markdown commentだけを渡してpaneごとに最大1回とする。展開中sidebarは未解決／解決済みfilterと
 独立した全non-PR comment集合に対して最大1回とし、sidebarを閉じている間は呼ばない。sidebarのplacement identityは

@@ -21,6 +21,7 @@ import type {
   DiffTokenEventBaseProps,
 } from "@pierre/diffs";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRefreshFailedPlacements } from "../failed-placement-refresh.js";
 import {
   Children,
   createContext,
@@ -1464,6 +1465,11 @@ export function DocumentViewer({
     placeholderData: (previousData) =>
       previousData?.contentFingerprint === annotationContentFingerprint ? previousData : undefined,
   });
+  const failedPlacementKey = useMemo(
+    () => ["comment-placements", "document", pullRequestId] as const,
+    [pullRequestId],
+  );
+  useRefreshFailedPlacements(queryClient, failedPlacementKey, comments, annotationQuery.data);
   const retainedAnnotationData = useRef(annotationQuery.data);
   useLayoutEffect(() => {
     if (annotationQuery.data?.contentFingerprint === annotationContentFingerprint) {

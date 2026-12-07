@@ -9,9 +9,19 @@ export async function cancelAndInvalidateQueries(
   await queryClient.invalidateQueries(filters);
 }
 
+function isPlacementComment(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "failures" in value &&
+    Array.isArray(value.failures)
+  );
+}
+
 function placementResponse(value: unknown): CommentPlacementBatchResult | null {
   if (typeof value !== "object" || value === null) return null;
   if ("comments" in value && Array.isArray(value.comments)) {
+    if (!value.comments.every(isPlacementComment)) return null;
     return value as CommentPlacementBatchResult;
   }
   if ("response" in value) return placementResponse(value.response);
@@ -24,7 +34,6 @@ export function placementQueryHasFailures(value: unknown): boolean {
 
 export async function invalidateFailedPlacementQueries(queryClient: QueryClient): Promise<void> {
   await cancelAndInvalidateQueries(queryClient, {
-    predicate: ({ queryKey, state }) =>
-      queryKey[0] === "comment-placements" && placementQueryHasFailures(state.data),
+    predicate: ({ state }) => placementQueryHasFailures(state.data),
   });
 }

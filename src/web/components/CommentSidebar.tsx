@@ -9,6 +9,7 @@ import type {
 } from "../../domain/models.js";
 import type { SerializedRvwError } from "../../shared/errors.js";
 import { api, jsonRequest, resolveCommentPlacements } from "../api.js";
+import { useRefreshFailedPlacements } from "../failed-placement-refresh.js";
 import {
   cancelCommentQuery,
   invalidateCommentQuery,
@@ -236,6 +237,11 @@ export function CommentSidebar({
     enabled: expanded && placementComments.length > 0 && placementContentFingerprint !== undefined,
     staleTime: Number.POSITIVE_INFINITY,
   });
+  const failedPlacementKey = useMemo(
+    () => ["comment-placements", "sidebar", pullRequestId] as const,
+    [pullRequestId],
+  );
+  useRefreshFailedPlacements(queryClient, failedPlacementKey, comments, placementQuery.data);
   const placements = useMemo(
     () =>
       new Map(
