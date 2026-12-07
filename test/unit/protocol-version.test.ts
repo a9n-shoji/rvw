@@ -43,21 +43,29 @@ describe("protocol version contract", () => {
     },
   );
 
-  it("states the current public and private socket protocol versions", () => {
-    const specification = readFileSync("docs/implementation-spec.md", "utf8");
-    const architecture = readFileSync("docs/architecture.md", "utf8");
-    const protocol = readFileSync("docs/cli-protocol.md", "utf8");
-    expect(specification).toContain(
-      `公開CLI protocol ${PROTOCOL_VERSION}、内部socket protocol ${AGENT_SOCKET_PROTOCOL_VERSION}を要求する`,
-    );
-    expect(architecture).toContain(
-      `Private socket protocol ${AGENT_SOCKET_PROTOCOL_VERSION} prevents reuse of older browser-owned runtimes`,
-    );
-    expect(architecture).toContain(`public Agent protocol remains ${PROTOCOL_VERSION}`);
-    expect(protocol).toContain(
-      `Internal socket protocol ${AGENT_SOCKET_PROTOCOL_VERSION} rejects older, browser-owned`,
-    );
-    expect(protocol).toContain(`public Agent protocol is ${PROTOCOL_VERSION}`);
+  it("records the current public and private socket protocol versions as marked values", () => {
+    const expected = {
+      PROTOCOL_VERSION: String(PROTOCOL_VERSION),
+      AGENT_SOCKET_PROTOCOL_VERSION: String(AGENT_SOCKET_PROTOCOL_VERSION),
+    };
+    const marker = /<!-- rvw-value:([A-Z0-9_]+) -->(\d+)<!-- \/rvw-value -->/g;
+    for (const path of [
+      "docs/implementation-spec.md",
+      "docs/architecture.md",
+      "docs/cli-protocol.md",
+    ]) {
+      const found = new Map<string, string[]>();
+      for (const match of readFileSync(path, "utf8").matchAll(marker)) {
+        const key = match[1];
+        const value = match[2];
+        if (key === undefined || value === undefined || !(key in expected)) continue;
+        found.set(key, [...(found.get(key) ?? []), value]);
+      }
+      expect(found.get("PROTOCOL_VERSION"), path).toEqual([expected.PROTOCOL_VERSION]);
+      expect(found.get("AGENT_SOCKET_PROTOCOL_VERSION"), path).toEqual([
+        expected.AGENT_SOCKET_PROTOCOL_VERSION,
+      ]);
+    }
   });
 
   it("documents every current Structure warning code and additive unknown-code handling", () => {
