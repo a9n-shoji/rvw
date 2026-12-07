@@ -31,6 +31,26 @@ import {
 import { createApp } from "../../src/server/app.js";
 import { startServer } from "../../src/server/start-server.js";
 
+const ownerLockRead = vi.hoisted(() => ({
+  path: "",
+  reads: 0,
+  beforeRead: null as ((read: number) => void) | null,
+}));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    readFileSync: ((file: Parameters<typeof actual.readFileSync>[0], options?: unknown) => {
+      if (typeof file === "string" && file === ownerLockRead.path && ownerLockRead.beforeRead) {
+        ownerLockRead.reads += 1;
+        ownerLockRead.beforeRead(ownerLockRead.reads);
+      }
+      return actual.readFileSync(file, options as never);
+    }) as typeof actual.readFileSync,
+  };
+});
+
 const cliPath = path.resolve("src/cli/main.ts");
 const fixturePath = path.resolve("test/fixtures/runtime-lifecycle-process.ts");
 const stopOptions = { timeoutMs: 2_000, pollIntervalMs: 5 };
@@ -673,6 +693,126 @@ describe("explicit runtime stop", () => {
       databasePath,
     });
     expect(existsSync(databasePath)).toBe(false);
+  });
+
+  it.each(["ECONNRESET", "EPIPE", "ECONNABORTED"])(
+    "does not delete a live socket that resets when its owner is unknown (%s)",
+    async (code) => {
+      writeFileSync(socketPath, "foreign socket");
+      mockConnectionFailure(code);
+      await expect(stopRuntime(databasePath, stopOptions)).rejects.toMatchObject({
+        code: "AGENT_SOCKET_UNAVAILABLE",
+        details: { reason: "connection-error" },
+      });
+      expect(readFileSync(socketPath, "utf8")).toBe("foreign socket");
+      expect(existsSync(`${socketPath}.owner`)).toBe(false);
+      expect(existsSync(databasePath)).toBe(false);
+    },
+  );
+
+  it("does not report success when the owner lock disappears but the socket path remains", async () => {
+    writeFileSync(socketPath, "remaining socket");
+    writeFileSync(`${socketPath}.owner`, JSON.stringify({ pid: process.pid, token: ownerToken }), {
+      mode: 0o600,
+    });
+    mockConnectionFailure("ECONNRESET", () => rmSync(`${socketPath}.owner`));
+    await expect(stopRuntime(databasePath, stopOptions)).rejects.toMatchObject({
+      code: "AGENT_SOCKET_UNAVAILABLE",
+      details: { reason: "socket-still-present" },
+    });
+    expect(readFileSync(socketPath, "utf8")).toBe("remaining socket");
+    expect(existsSync(`${socketPath}.owner`)).toBe(false);
+    expect(existsSync(databasePath)).toBe(false);
+  });
+
+  it("converges when the owner lock vanishes between the identity read and the pid read", async () => {
+    const lockPath = `${socketPath}.owner`;
+    writeFileSync(socketPath, "observed socket");
+    writeFileSync(lockPath, JSON.stringify({ pid: process.pid, token: ownerToken }), {
+      mode: 0o600,
+    });
+    mockConnectionFailure("ECONNRESET");
+    ownerLockRead.path = lockPath;
+    ownerLockRead.reads = 0;
+    ownerLockRead.beforeRead = (read) => {
+      if (read !== 4) return;
+      rmSync(lockPath);
+      rmSync(socketPath);
+    };
+    try {
+      await expect(stopRuntime(databasePath, stopOptions)).resolves.toEqual({
+        ok: true,
+        stopped: false,
+        databasePath,
+      });
+      expect(ownerLockRead.reads).toBe(4);
+    } finally {
+      ownerLockRead.path = "";
+      ownerLockRead.beforeRead = null;
+    }
+    expect(existsSync(lockPath)).toBe(false);
+    expect(existsSync(socketPath)).toBe(false);
+    expect(existsSync(databasePath)).toBe(false);
+  });
+
+  it.each(["ECONNRESET", "EPIPE", "ECONNABORTED"])(
+    "converges when the socket resets before the stop request is written (%s)",
+    async (code) => {
+      writeFileSync(
+        `${socketPath}.owner`,
+        JSON.stringify({ pid: process.pid, token: ownerToken }),
+        { mode: 0o600 },
+      );
+      mockConnectionFailure(code, () => rmSync(`${socketPath}.owner`));
+      await expect(stopRuntime(databasePath, stopOptions)).resolves.toEqual({
+        ok: true,
+        stopped: false,
+        databasePath,
+      });
+      expect(existsSync(`${socketPath}.owner`)).toBe(false);
+      expect(existsSync(databasePath)).toBe(false);
+    },
+  );
+
+  it("times out rather than failing closed when a pre-request reset leaves the owner live", async () => {
+    writeFileSync(`${socketPath}.owner`, JSON.stringify({ pid: process.pid, token: ownerToken }), {
+      mode: 0o600,
+    });
+    mockConnectionFailure("ECONNRESET");
+    await expect(
+      stopRuntime(databasePath, { timeoutMs: 40, pollIntervalMs: 5 }),
+    ).rejects.toMatchObject({ code: "PROCESS_TIMEOUT" });
+    expect(existsSync(`${socketPath}.owner`)).toBe(true);
+  });
+
+  it("fails closed when an undelivered stop finds an owner lock with no pid", async () => {
+    writeFileSync(`${socketPath}.owner`, JSON.stringify({ token: ownerToken }), { mode: 0o600 });
+    mockConnectionFailure("ECONNRESET");
+    await expect(stopRuntime(databasePath, stopOptions)).rejects.toMatchObject({
+      code: "AGENT_SOCKET_UNAVAILABLE",
+      details: { reason: "unreadable-owner" },
+    });
+    expect(existsSync(`${socketPath}.owner`)).toBe(true);
+  });
+
+  it("rejects a replacement owner after a reset before the stop request is written", async () => {
+    writeFileSync(`${socketPath}.owner`, JSON.stringify({ pid: process.pid, token: ownerToken }), {
+      mode: 0o600,
+    });
+    mockConnectionFailure("ECONNRESET", () => {
+      writeFileSync(
+        `${socketPath}.owner`,
+        JSON.stringify({ pid: process.pid, token: replacementToken }),
+      );
+    });
+    await expect(stopRuntime(databasePath, stopOptions)).rejects.toMatchObject({
+      code: "AGENT_SOCKET_UNAVAILABLE",
+      details: { reason: "owner-changed" },
+    });
+    expect(JSON.parse(readFileSync(`${socketPath}.owner`, "utf8"))).toEqual({
+      pid: process.pid,
+      token: replacementToken,
+    });
   });
 
   it.each([null, "ECONNRESET", "EPIPE"])(
