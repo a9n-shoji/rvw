@@ -1441,6 +1441,8 @@ export class RvwDatabase {
       !existing || existing.latestTitle !== github.title || existing.latestBody !== github.body;
     const semanticChanged =
       !existing ||
+      existing.owner !== github.owner ||
+      existing.repository !== github.repository ||
       existing.url !== github.url ||
       existing.latestAuthorLogin !== github.authorLogin ||
       existing.latestHeadRepositoryOwner !== github.headRepositoryOwner ||
@@ -1469,7 +1471,9 @@ export class RvwDatabase {
           github_state, github_is_draft, github_approval_count, fetched_at,
           created_at, updated_at, latest_comparison_base_oid
         ) VALUES (?, 'github.com', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(host, owner, repository, number) DO UPDATE SET
+        ON CONFLICT(id) DO UPDATE SET
+          owner = excluded.owner,
+          repository = excluded.repository,
           github_url = excluded.github_url,
           local_repository_path = excluded.local_repository_path,
           git_common_dir = excluded.git_common_dir,
@@ -2421,7 +2425,7 @@ export class RvwDatabase {
       FROM comments c JOIN pull_requests pr ON pr.id = c.pull_request_id
       WHERE (? = 'all' OR CASE WHEN ? = 'resolved' THEN c.resolved_at IS NOT NULL ELSE c.resolved_at IS NULL END)
         AND (? = 0 OR pr.github_state IS NULL OR pr.github_state = 'OPEN')
-        AND (? = '' OR pr.owner || '/' || pr.repository = ?)
+        AND (? = '' OR lower(pr.owner || '/' || pr.repository) = lower(?))
         AND (? = '' OR pr.id = ?)
         AND (? = '' OR EXISTS (SELECT 1 FROM comment_posts p WHERE p.comment_id = c.id
           AND instr(lower(p.body), lower(?)) > 0))
