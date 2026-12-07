@@ -25,6 +25,11 @@ export interface RunProcessOptions {
   truncateStdout?: boolean;
 }
 
+/** Abort replaces the result only when the child was killed before it exited. */
+export function childCloseWasAborted(exitCode: number | null, signalAborted: boolean): boolean {
+  return signalAborted && exitCode === null;
+}
+
 export async function runProcess(
   executable: string,
   args: readonly string[],
@@ -125,7 +130,7 @@ export async function runProcess(
       stderr.push(chunk);
     });
     child.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.name === "AbortError" || error.code === "ABORT_ERR" || aborted()) {
+      if (error.name === "AbortError" || error.code === "ABORT_ERR") {
         finishWithError(abortedError());
         return;
       }
@@ -144,7 +149,7 @@ export async function runProcess(
     });
     child.on("close", (exitCode) => {
       if (settled) return;
-      if (aborted()) {
+      if (childCloseWasAborted(exitCode, aborted())) {
         finishWithError(abortedError());
         return;
       }

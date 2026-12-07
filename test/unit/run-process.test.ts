@@ -2,7 +2,9 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runProcess } from "../../src/infrastructure/process/run-process.js";
+import { childCloseWasAborted, runProcess } from "../../src/infrastructure/process/run-process.js";
+import { repositoryContextFailure } from "../../src/infrastructure/git/git-client.js";
+import { RvwError } from "../../src/shared/errors.js";
 
 const directories: string[] = [];
 
@@ -57,5 +59,33 @@ describe("runProcess child failures", () => {
       code: "PROCESS_FAILED",
       details: { systemCode: "EACCES" },
     });
+  });
+
+  it("treats only a signal death with no exit code as an abort", () => {
+    expect(childCloseWasAborted(0, true)).toBe(false);
+    expect(childCloseWasAborted(1, true)).toBe(false);
+    expect(childCloseWasAborted(null, true)).toBe(true);
+    expect(childCloseWasAborted(null, false)).toBe(false);
+  });
+});
+
+describe("repositoryContextFailure", () => {
+  it("maps a completed git failure to a missing repository and keeps a spawn failure", () => {
+    const exited = new RvwError("PROCESS_FAILED", "git failed", {
+      details: { exitCode: 128, stderr: "not a git repository" },
+    });
+    expect(repositoryContextFailure("/work", exited)).toMatchObject({
+      code: "NOT_IN_GIT_REPOSITORY",
+    });
+
+    const spawnFailure = new RvwError("PROCESS_FAILED", "git を起動できませんでした。", {
+      details: { executable: "git", systemCode: "EACCES" },
+    });
+    expect(repositoryContextFailure("/work", spawnFailure)).toBe(spawnFailure);
+
+    const aborted = new RvwError("PROCESS_FAILED", "git の実行が中断されました。", {
+      details: { reason: "aborted" },
+    });
+    expect(repositoryContextFailure("/work", aborted)).toBe(aborted);
   });
 });
