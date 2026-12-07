@@ -24,6 +24,46 @@ describe("git grep lines", () => {
     ]);
   });
 
+  it("applies the result cap after the whole-word boundary", () => {
+    const rejected = Buffer.concat(
+      Array.from({ length: 3 }, (_, index) =>
+        record("abc:skip.txt", String(index + 1), "category"),
+      ),
+    );
+    const kept = record("abc:keep.txt", "9", "a-b");
+    const parsed = parseGitGrepOutput(
+      Buffer.concat([rejected, kept]),
+      "-",
+      {
+        matchCase: true,
+        wholeWord: true,
+      },
+      1,
+    );
+    expect(parsed.results).toEqual([
+      {
+        path: "keep.txt",
+        line: 9,
+        text: "a-b",
+        matches: [{ start: 1, end: 2 }],
+      },
+    ]);
+    expect(parsed.offset).toBe(rejected.length + kept.length);
+  });
+
+  it("leaves unread output when a later whole-word match exceeds the cap", () => {
+    const parsed = parseGitGrepOutput(
+      Buffer.concat([record("abc:a.txt", "1", "a-b"), record("abc:b.txt", "2", "a-b")]),
+      "-",
+      { matchCase: true, wholeWord: true },
+      1,
+    );
+    expect(parsed.results).toHaveLength(1);
+    expect(parsed.offset).toBeLessThan(
+      record("abc:a.txt", "1", "a-b").length + record("abc:b.txt", "2", "a-b").length,
+    );
+  });
+
   it("rejects a line that is not a positive integer", () => {
     const invalid = { code: "INTERNAL_ERROR" } as const;
     expect(() =>

@@ -264,8 +264,8 @@ repository documentは`sourceOid + path`がexact snapshotである。PR本文は
   `comparison_base_oid`、それ以外はearliest側commitのfirst parentからlatest側commit OID
 - changed files: `git diff --name-status -z --find-renames <old> <new>`
 - all files: `git ls-tree`でdestination tree全体
-- code search: `git grep -z -n -I -F`へcase-insensitiveの`-i`とwhole-wordの`-w`を選択的に
-  追加し、destination OIDへ実行
+- code search: `git grep -z -n -I -F`へcase-insensitiveの`-i`を選択的に追加し、destination OIDへ実行する。
+  whole wordは候補を読んだあと、pane findと同じcode point境界で残す
 - PR本文検索: latest `Pull Request.md`だけ
 
 UTF-8 textだけを通常表示し、CRLFはLFへ正規化する。binary、1 MiB超、symlink、submodule、
@@ -394,6 +394,8 @@ empty fileは従来どおり明示的に扱う。
 - file名filterはbrowser内のfuzzy searchとし、repository本文検索とは分ける。
 - 本文検索は選択destination OIDのGit objectだけを`git grep -z -n -I -F`で検索し、worktreeや
   indexの未commit内容を混ぜない。queryは1 KiB、結果は500件、stdoutは8 MiBを上限とする。
+  whole wordはgitの`-w`で候補を落とさず、境界を通過した一致だけを500件へ数える。stdoutが上限で切れたときは、
+  境界後の件数が500未満でもtruncatedにする。
   viewerがsearch requestを中断したら、そのgit grepも中断し、中断した検索結果は返さない。
 - `Pull Request.md`も最新本文だけをfixed-string検索対象に含める。
 - 本文検索はExplorer内のSearch viewに置き、正規表現は提供しない。case-insensitiveと部分一致を既定にし、

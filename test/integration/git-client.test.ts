@@ -142,4 +142,26 @@ describe("GitClient with real git", () => {
     expect(await client.hasObject(local, head)).toBe(true);
     expect(await client.listRefsByPrefix(local, "refs/rvw/tmp/")).toEqual([]);
   });
+
+  it("matches a hyphen in a-b as a whole word, which git grep -w does not", async () => {
+    const repository = createGitRepository("rvw-whole-word-");
+    writeFileSync(path.join(repository, "words.txt"), "a-b\ncategory\n");
+    git(repository, "add", "words.txt");
+    git(repository, "commit", "-m", "words");
+    const head = git(repository, "rev-parse", "HEAD");
+    const client = new GitClient();
+    const search = await client.search(repository, head, "-", {
+      matchCase: true,
+      wholeWord: true,
+    });
+    expect(search.truncated).toBe(false);
+    expect(search.results).toEqual([
+      {
+        path: "words.txt",
+        line: 1,
+        text: "a-b",
+        matches: [{ start: 1, end: 2 }],
+      },
+    ]);
+  });
 });

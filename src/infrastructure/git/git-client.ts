@@ -837,10 +837,7 @@ export class GitClient {
     options: SearchOptions,
     signal?: AbortSignal,
   ): Promise<SearchGitResult> {
-    const searchFlags = [
-      ...(options.matchCase ? [] : ["-i"]),
-      ...(options.wholeWord ? ["-w"] : []),
-    ];
+    const searchFlags = [...(options.matchCase ? [] : ["-i"])];
     const processResult = await runProcess(
       "git",
       ["grep", "-z", "-n", "-I", "-F", ...searchFlags, "-e", query, oid],
