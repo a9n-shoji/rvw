@@ -2182,7 +2182,8 @@ CLIは`--yes`必須とする。不可逆であり、明示的な利用者authori
 同一PRを同じruntimeの複数viewer tabで開くことは許容する。SQLite writeは`BEGIN IMMEDIATE`を使う。
 migration fileのversionが安全な正の整数でない、または同じversionが複数ある場合は、一つも適用せず失敗する。
 Phase 1ではDBとGit refを単一transactionにできないため、失敗時の補償削除と起動・同期時の
-invariant検証を行う。refとSQLiteの不整合を検出した場合は部分的に自動修復せずresetを案内する。
+invariant検証を行う。書き込みに失敗し、その補償として作ったcommit refの削除にも失敗した場合は、
+両方をJSONの詳細へ残す。refとSQLiteの不整合を検出した場合は部分的に自動修復せずresetを案内する。
 
 ## 13. Error方針
 
