@@ -12,8 +12,15 @@ const currentPortDocs = [
 
 const valueMarker = /<!-- rvw-value:([A-Z0-9_]+) -->([\s\S]*?)<!-- \/rvw-value -->/g;
 
+const markerTokens = [
+  "<!-- rvw-value:DEFAULT_VIEWER_PORT -->",
+  "<!-- rvw-value:PROTOCOL_VERSION -->",
+  "<!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->",
+  "<!-- /rvw-value -->",
+];
+
 function visibleMarkdown(source: string): string {
-  return source.replace(/<!--[\s\S]*?-->/g, "");
+  return markerTokens.reduce((text, token) => text.split(token).join(""), source);
 }
 
 function markerInsideInlineCode(source: string): string | null {
@@ -117,6 +124,17 @@ describe("e2e viewer port", () => {
       }
       expect(mentions, path).toBe(marked.length);
     }
+  });
+
+  it("shows the marked port once its own markers are removed", () => {
+    expect(
+      visibleMarkdown("<!-- rvw-value:DEFAULT_VIEWER_PORT -->`43117`<!-- /rvw-value -->"),
+    ).toBe("`43117`");
+    expect(
+      visibleMarkdown(
+        "<!-- rvw-value:DEFAULT_VIEWER_PORT -->`http://127.0.0.1:43117`<!-- /rvw-value -->",
+      ),
+    ).toBe("`http://127.0.0.1:43117`");
   });
 
   it("rejects a default-port marker placed inside inline code", () => {
