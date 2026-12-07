@@ -1,8 +1,9 @@
 import { defineConfig } from "@playwright/test";
 import path from "node:path";
+import { DEFAULT_VIEWER_PORT } from "./src/shared/constants.ts";
 import { e2eShardPatterns } from "./scripts/e2e-shards.ts";
 
-const port = Number(process.env.RVW_E2E_PORT ?? 43117);
+const port = Number(process.env.RVW_E2E_PORT ?? DEFAULT_VIEWER_PORT);
 const baseURL = `http://127.0.0.1:${port}`;
 const realisticPort = Number(process.env.RVW_REALISTIC_E2E_PORT ?? port + 1);
 const realisticBaseURL = `http://127.0.0.1:${realisticPort}`;

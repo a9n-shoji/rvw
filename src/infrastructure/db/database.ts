@@ -6,6 +6,7 @@ import {
 import { htmlCommentAnchorSchema } from "../../shared/html-comment-anchor.js";
 import { createHash, randomUUID } from "node:crypto";
 import { STRUCTURE_NODE_NOTATIONS } from "../../domain/models.js";
+import { storedCommentTargetKind, storedDocumentKind } from "../../domain/stored-comment-target.js";
 import {
   chmodSync,
   closeSync,
@@ -125,12 +126,25 @@ function nullableString(row: DbRow, key: string): string | null {
   return value;
 }
 
+function safeInteger(value: number | bigint, key: string): number {
+  if (typeof value === "bigint") {
+    if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
+      throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
+    }
+    return Number(value);
+  }
+  if (!Number.isSafeInteger(value)) {
+    throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
+  }
+  return value;
+}
+
 function numberValue(row: DbRow, key: string): number {
   const value = row[key];
   if (typeof value !== "number" && typeof value !== "bigint") {
     throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
   }
-  return Number(value);
+  return safeInteger(value, key);
 }
 
 function nullableNumber(row: DbRow, key: string): number | null {
@@ -139,7 +153,14 @@ function nullableNumber(row: DbRow, key: string): number | null {
   if (typeof value !== "number" && typeof value !== "bigint") {
     throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
   }
-  return Number(value);
+  return safeInteger(value, key);
+}
+
+function storedInteger(text: string, key: string): number {
+  if (!/^(?:0|-?[1-9]\d*)$/.test(text)) {
+    throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
+  }
+  return safeInteger(Number(text), key);
 }
 
 function nullableBoolean(row: DbRow, key: string): boolean | null {
@@ -824,7 +845,7 @@ export class RvwDatabase {
     const row = this.database
       .prepare("SELECT value FROM app_meta WHERE key = 'change_sequence'")
       .get() as DbRow;
-    return Number(stringValue(row, "value"));
+    return storedInteger(stringValue(row, "value"), "change_sequence");
   }
 
   getRevisionSnapshot(): RevisionSnapshot {
@@ -846,7 +867,7 @@ export class RvwDatabase {
     const value = (key: string): number => {
       const raw = values.get(key);
       if (raw === undefined) throw new RvwError("DATABASE_ERROR", `revisionがありません: ${key}`);
-      return Number(raw);
+      return storedInteger(raw, key);
     };
     return {
       changeSequence: value("change_sequence"),
@@ -1000,9 +1021,20 @@ export class RvwDatabase {
       throw new RvwError("INVALID_INPUT", "writer reservation keyはowner/repository形式です。");
     }
     const [repositoryKey, branchKey] = writeKey.split("#");
-    const canonicalWriteKey =
-      repositoryKey!.toLowerCase() +
-      (branchKey ? `#${encodeURIComponent(decodeURIComponent(branchKey))}` : "");
+    let canonicalBranch = "";
+    if (branchKey) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(branchKey);
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        throw new RvwError("INVALID_INPUT", "writer reservation keyはowner/repository形式です。", {
+          cause: error,
+        });
+      }
+      canonicalBranch = `#${encodeURIComponent(decoded)}`;
+    }
+    const canonicalWriteKey = repositoryKey!.toLowerCase() + canonicalBranch;
     return this.immediateTransaction(() => {
       const authority = this.assertCommentWatchTaskAuthority(taskId, generation);
       const existingLease = this.database
@@ -2270,45 +2302,68 @@ export class RvwDatabase {
 
   private mapCommentWithoutPosts(row: DbRow): Omit<ReviewComment, "posts"> {
     const id = stringValue(row, "id");
-    const targetKind = stringValue(row, "target_kind");
+    const targetKind = storedCommentTargetKind(stringValue(row, "target_kind"));
     let target: CommentTarget;
-    if (targetKind === "pull_request") {
-      target = { kind: "pull-request" };
-    } else if (targetKind === "walkthrough") {
-      target = {
-        kind: "walkthrough",
-        walkthroughId: stringValue(row, "walkthrough_id"),
-        walkthroughTitle: stringValue(row, "walkthrough_title"),
-        ...(row.html_anchor !== undefined && nullableString(row, "html_anchor")
-          ? {
-              htmlAnchor: htmlCommentAnchorSchema.parse(
-                JSON.parse(stringValue(row, "html_anchor")),
-              ),
-            }
-          : {}),
-        sourceDocumentHash: nullableString(row, "source_document_hash"),
-        quotedText: nullableString(row, "quoted_text"),
-        startLine: nullableNumber(row, "start_line"),
-        endLine: nullableNumber(row, "end_line"),
-      };
-    } else if (stringValue(row, "document_kind") === "pull_request_markdown") {
-      target = {
-        kind: "document",
-        documentKind: "pull-request-markdown",
-        sourceDocumentHash: stringValue(row, "source_document_hash"),
-        quotedText: nullableString(row, "quoted_text"),
-        startLine: row.start_line === null ? null : numberValue(row, "start_line"),
-        endLine: row.end_line === null ? null : numberValue(row, "end_line"),
-      };
-    } else {
-      target = {
-        kind: "document",
-        documentKind: "repository-file",
-        sourceOid: stringValue(row, "source_oid"),
-        path: stringValue(row, "file_path"),
-        startLine: row.start_line === null ? null : numberValue(row, "start_line"),
-        endLine: row.end_line === null ? null : numberValue(row, "end_line"),
-      };
+    switch (targetKind) {
+      case "pull_request":
+        target = { kind: "pull-request" };
+        break;
+      case "walkthrough":
+        target = {
+          kind: "walkthrough",
+          walkthroughId: stringValue(row, "walkthrough_id"),
+          walkthroughTitle: stringValue(row, "walkthrough_title"),
+          ...(row.html_anchor !== undefined && nullableString(row, "html_anchor")
+            ? {
+                htmlAnchor: htmlCommentAnchorSchema.parse(
+                  JSON.parse(stringValue(row, "html_anchor")),
+                ),
+              }
+            : {}),
+          sourceDocumentHash: nullableString(row, "source_document_hash"),
+          quotedText: nullableString(row, "quoted_text"),
+          startLine: nullableNumber(row, "start_line"),
+          endLine: nullableNumber(row, "end_line"),
+        };
+        break;
+      case "document": {
+        const documentKind = storedDocumentKind(stringValue(row, "document_kind"));
+        switch (documentKind) {
+          case "pull_request_markdown":
+            target = {
+              kind: "document",
+              documentKind: "pull-request-markdown",
+              sourceDocumentHash: stringValue(row, "source_document_hash"),
+              quotedText: nullableString(row, "quoted_text"),
+              startLine: row.start_line === null ? null : numberValue(row, "start_line"),
+              endLine: row.end_line === null ? null : numberValue(row, "end_line"),
+            };
+            break;
+          case "repository_file":
+            target = {
+              kind: "document",
+              documentKind: "repository-file",
+              sourceOid: stringValue(row, "source_oid"),
+              path: stringValue(row, "file_path"),
+              startLine: row.start_line === null ? null : numberValue(row, "start_line"),
+              endLine: row.end_line === null ? null : numberValue(row, "end_line"),
+            };
+            break;
+          default: {
+            const unexpected: never = documentKind;
+            throw new RvwError("DATABASE_ERROR", "DB列 document_kind が不正です。", {
+              details: { documentKind: unexpected },
+            });
+          }
+        }
+        break;
+      }
+      default: {
+        const unexpected: never = targetKind;
+        throw new RvwError("DATABASE_ERROR", "DB列 target_kind が不正です。", {
+          details: { targetKind: unexpected },
+        });
+      }
     }
     return {
       id,

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { StructureAuthoringWarning } from "../../src/domain/structure-projection.js";
+import { AGENT_SOCKET_PROTOCOL_VERSION } from "../../src/server/agent-socket.js";
 import { PROTOCOL_VERSION } from "../../src/shared/constants.js";
 
 const contractFiles = [
@@ -42,13 +43,36 @@ describe("protocol version contract", () => {
     },
   );
 
+  it("states the current public and private socket protocol versions", () => {
+    const specification = readFileSync("docs/implementation-spec.md", "utf8");
+    const architecture = readFileSync("docs/architecture.md", "utf8");
+    const protocol = readFileSync("docs/cli-protocol.md", "utf8");
+    expect(specification).toContain(
+      `公開CLI protocol ${PROTOCOL_VERSION}、内部socket protocol ${AGENT_SOCKET_PROTOCOL_VERSION}を要求する`,
+    );
+    expect(architecture).toContain(
+      `Private socket protocol ${AGENT_SOCKET_PROTOCOL_VERSION} prevents reuse of older browser-owned runtimes`,
+    );
+    expect(architecture).toContain(`public Agent protocol remains ${PROTOCOL_VERSION}`);
+    expect(protocol).toContain(
+      `Internal socket protocol ${AGENT_SOCKET_PROTOCOL_VERSION} rejects older, browser-owned`,
+    );
+    expect(protocol).toContain(`public Agent protocol is ${PROTOCOL_VERSION}`);
+  });
+
   it("documents every current Structure warning code and additive unknown-code handling", () => {
     const protocol = readFileSync("docs/cli-protocol.md", "utf8");
-    const warningCodes: StructureAuthoringWarning["code"][] = [
+    const warningCodes = [
       "STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION",
       "STRUCTURE_LAYOUT_MAX_ROWS_HIGH",
       "STRUCTURE_LAYOUT_NON_FORWARD_DIRECTIONAL_LINK_RATIO_HIGH",
-    ];
+    ] as const satisfies readonly StructureAuthoringWarning["code"][];
+    type MissingStructureWarningCode = Exclude<
+      StructureAuthoringWarning["code"],
+      (typeof warningCodes)[number]
+    >;
+    const missingStructureWarningCodes: Record<MissingStructureWarningCode, true> = {};
+    expect(missingStructureWarningCodes).toEqual({});
     for (const code of warningCodes) expect(protocol).toContain(code);
     expect(protocol).toContain(
       "Consumers branch on `code`, never on the display-oriented `message`",
