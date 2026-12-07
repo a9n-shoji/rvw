@@ -116,6 +116,7 @@ import { useRefreshFailedPlacementCaches } from "../failed-placement-refresh.js"
 import { gitBackedQueryBelongsToPullRequest } from "../git-backed-query.js";
 import {
   cancelAndInvalidateQueries,
+  domainRevisionQueryFilters,
   invalidateFailedPlacementQueries,
 } from "../query-invalidation.js";
 import { transferStructureSession, type StructureNavigationTarget } from "../structure-session.js";
@@ -1643,29 +1644,8 @@ export function PullRequestReviewScreen({
     const previous = observedDomainRevisions.current;
     observedDomainRevisions.current = next;
     if (!previous) return;
-    if (previous.pullRequests !== next.pullRequests) {
-      void cancelAndInvalidateQueries(queryClient, {
-        queryKey: ["pull-request", pullRequestId],
-      });
-    }
-    if (previous.comments !== next.comments) {
-      void cancelAndInvalidateQueries(queryClient, { queryKey: ["comments", pullRequestId] });
-    }
-    if (previous.walkthroughs !== next.walkthroughs) {
-      void cancelAndInvalidateQueries(queryClient, {
-        queryKey: ["walkthroughs", pullRequestId],
-      });
-      void cancelAndInvalidateQueries(queryClient, {
-        queryKey: ["walkthrough", pullRequestId],
-      });
-    }
-    if (previous.structures !== next.structures) {
-      void cancelAndInvalidateQueries(queryClient, {
-        queryKey: ["structures", pullRequestId],
-      });
-      void cancelAndInvalidateQueries(queryClient, {
-        queryKey: ["structure", pullRequestId],
-      });
+    for (const filters of domainRevisionQueryFilters(pullRequestId, previous, next)) {
+      void cancelAndInvalidateQueries(queryClient, filters);
     }
   }, [changeSequence.data?.revisions, pullRequestId, queryClient]);
   const commentsQuery = useQuery({
