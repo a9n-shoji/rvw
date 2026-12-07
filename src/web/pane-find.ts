@@ -1,3 +1,5 @@
+import { isWholeWordMatch } from "../domain/search.js";
+
 export interface PaneFindOptions {
   matchCase: boolean;
   wholeWord: boolean;
@@ -39,10 +41,6 @@ function escapeRegularExpression(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function isWordCharacter(value: string | undefined): boolean {
-  return value !== undefined && /[\p{L}\p{N}_]/u.test(value);
-}
-
 function advancesByCodePoint(value: string, index: number): number {
   const codePoint = value.codePointAt(index);
   return codePoint !== undefined && codePoint > 0xffff ? 2 : 1;
@@ -69,8 +67,7 @@ export function findPaneTextMatches(
   while ((match = expression.exec(text)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    const hasWholeWordBoundary =
-      !options.wholeWord || (!isWordCharacter(text[start - 1]) && !isWordCharacter(text[end]));
+    const hasWholeWordBoundary = !options.wholeWord || isWholeWordMatch(text, start, end);
     if (hasWholeWordBoundary) matches.push({ start, end });
     if (match[0].length === 0) {
       expression.lastIndex = Math.min(

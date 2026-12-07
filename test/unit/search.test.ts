@@ -27,6 +27,19 @@ describe("fixed-string search matching", () => {
     expect(findFixedStringMatches(text, "日本", { matchCase: true, wholeWord: true })).toEqual([
       { start: 24, end: 26 },
     ]);
+    const supplementaryLetter = "\u{10348}";
+    expect(
+      findFixedStringMatches(`cat${supplementaryLetter}`, "cat", {
+        matchCase: true,
+        wholeWord: true,
+      }),
+    ).toEqual([]);
+    expect(
+      findFixedStringMatches(`${supplementaryLetter}cat`, "cat", {
+        matchCase: true,
+        wholeWord: true,
+      }),
+    ).toEqual([]);
   });
 
   it("treats regular-expression characters as literals", () => {
