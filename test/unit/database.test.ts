@@ -113,6 +113,31 @@ function legacyComment(
 }
 
 describe("RvwDatabase", () => {
+  it("refuses to apply migrations when two files share a version", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-duplicate-migration-"));
+    const migrationsDirectory = path.join(directory, "migrations");
+    mkdirSync(migrationsDirectory);
+    const sql = `CREATE TABLE schema_migrations (
+      version INTEGER PRIMARY KEY,
+      applied_at TEXT NOT NULL
+    );
+    CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO app_meta(key, value) VALUES ('change_sequence', '0');
+    `;
+    writeFileSync(path.join(migrationsDirectory, "001_first.sql"), sql);
+    writeFileSync(
+      path.join(migrationsDirectory, "001_second.sql"),
+      "CREATE TABLE skipped_by_duplicate(id INTEGER);",
+    );
+
+    expect(() => new RvwDatabase({ filePath: ":memory:", migrationsDirectory })).toThrow(
+      expect.objectContaining({
+        code: "DATABASE_ERROR",
+        message: "DB migration version 1 が重複しています。",
+      }),
+    );
+  });
+
   it("migrates old posts without granting permission and preserves durable event positions", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-permission-migration-"));
     const filePath = path.join(directory, "rvw.db");

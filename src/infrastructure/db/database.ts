@@ -767,6 +767,17 @@ export class RvwDatabase {
     const migrations = readdirSync(directory)
       .filter((name) => /^\d+_.*\.sql$/.test(name))
       .sort();
+    const seenVersions = new Set<number>();
+    for (const filename of migrations) {
+      const version = Number(filename.split("_")[0]);
+      if (!Number.isSafeInteger(version) || version < 1) {
+        throw new RvwError("DATABASE_ERROR", `DB migration ${filename} のversionが不正です。`);
+      }
+      if (seenVersions.has(version)) {
+        throw new RvwError("DATABASE_ERROR", `DB migration version ${version} が重複しています。`);
+      }
+      seenVersions.add(version);
+    }
     for (const filename of migrations) {
       const version = Number(filename.split("_")[0]);
       if (applied.has(version)) continue;
