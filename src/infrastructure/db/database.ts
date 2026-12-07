@@ -126,12 +126,25 @@ function nullableString(row: DbRow, key: string): string | null {
   return value;
 }
 
+function safeInteger(value: number | bigint, key: string): number {
+  if (typeof value === "bigint") {
+    if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
+      throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
+    }
+    return Number(value);
+  }
+  if (!Number.isSafeInteger(value)) {
+    throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
+  }
+  return value;
+}
+
 function numberValue(row: DbRow, key: string): number {
   const value = row[key];
   if (typeof value !== "number" && typeof value !== "bigint") {
     throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
   }
-  return Number(value);
+  return safeInteger(value, key);
 }
 
 function nullableNumber(row: DbRow, key: string): number | null {
@@ -140,7 +153,14 @@ function nullableNumber(row: DbRow, key: string): number | null {
   if (typeof value !== "number" && typeof value !== "bigint") {
     throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
   }
-  return Number(value);
+  return safeInteger(value, key);
+}
+
+function storedInteger(text: string, key: string): number {
+  if (!/^(?:0|-?[1-9]\d*)$/.test(text)) {
+    throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`);
+  }
+  return safeInteger(Number(text), key);
 }
 
 function nullableBoolean(row: DbRow, key: string): boolean | null {
@@ -825,7 +845,7 @@ export class RvwDatabase {
     const row = this.database
       .prepare("SELECT value FROM app_meta WHERE key = 'change_sequence'")
       .get() as DbRow;
-    return Number(stringValue(row, "value"));
+    return storedInteger(stringValue(row, "value"), "change_sequence");
   }
 
   getRevisionSnapshot(): RevisionSnapshot {
@@ -847,7 +867,7 @@ export class RvwDatabase {
     const value = (key: string): number => {
       const raw = values.get(key);
       if (raw === undefined) throw new RvwError("DATABASE_ERROR", `revisionがありません: ${key}`);
-      return Number(raw);
+      return storedInteger(raw, key);
     };
     return {
       changeSequence: value("change_sequence"),
