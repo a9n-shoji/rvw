@@ -1471,6 +1471,28 @@ describe("CLI protocol discovery", () => {
     });
   });
 
+  it("keeps a stdin JSON syntax error in the machine-readable details", async () => {
+    const readStdout = captureStdout();
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    vi.spyOn(process, "stdin", "get").mockReturnValue(
+      Readable.from(["{ not json"]) as unknown as typeof process.stdin,
+    );
+
+    await runCli(["node", "rvw", "structure", "preview", "--stdin", "--json"]);
+
+    expect(process.exitCode).toBe(2);
+    const output = readStdout() as {
+      ok?: unknown;
+      error?: { code?: unknown; message?: unknown; details?: { parse?: unknown } };
+    };
+    expect(output.ok).toBe(false);
+    expect(output.error?.code).toBe("INVALID_INPUT");
+    expect(output.error?.message).toBe("stdinのJSONを解析できません。");
+    expect(output.error?.details?.parse).toBe(
+      "Expected property name or '}' in JSON at position 2 (line 1 column 3)",
+    );
+  });
+
   it("returns a machine-readable error for invalid Structure preview stdin", async () => {
     const readStdout = captureStdout();
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);

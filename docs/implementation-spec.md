@@ -1623,6 +1623,7 @@ passiveでviewerを操作しない。
 - 長時間の`comment watch`だけは`--json-seq`を必須とし、stdoutへRFC 7464 frameを複数返す。
 - progressとdiagnosticはstderrへ出し、errorは`code`、`message`、`suggestions`を持つ。
 - stdinは40 MiB以下の単一JSON objectとし、EOFを受けてからparseする。改行だけでは入力を終了しない。
+  JSONとして解析できないstdinは`INVALID_INPUT`とし、`details.parse`に構文エラーを残す。schema不一致とは別の失敗である。
   process callerはJSON送信後にstdinをcloseし、shell callerはpipe、quoted heredoc、input redirectionの
   いずれかを使って対話PTYでのEOF待ちを避ける。Agent socket frameはこの入力とprotocol envelopeを
   収める固定上限を持つ。

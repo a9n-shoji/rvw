@@ -172,7 +172,10 @@ async function readStdinJson(): Promise<unknown> {
   try {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch (error) {
-    throw new RvwError("INVALID_INPUT", "stdinのJSONを解析できません。", { cause: error });
+    throw new RvwError("INVALID_INPUT", "stdinのJSONを解析できません。", {
+      cause: error,
+      details: { parse: error instanceof Error ? error.message : String(error) },
+    });
   }
 }
 
