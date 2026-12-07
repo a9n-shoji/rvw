@@ -718,6 +718,25 @@ export async function tryAgentSocketRequest<T>(
           );
           return;
         }
+        if (operation === "ping") {
+          const result = response.result;
+          const receivedProtocolVersion =
+            result !== null && typeof result === "object" && "protocolVersion" in result
+              ? result.protocolVersion
+              : null;
+          if (receivedProtocolVersion !== AGENT_SOCKET_PROTOCOL_VERSION) {
+            reject(
+              new RvwError("STALE_PROTOCOL", "Agent socket protocol versionが一致しません。", {
+                details: {
+                  expectedProtocolVersion: AGENT_SOCKET_PROTOCOL_VERSION,
+                  receivedProtocolVersion,
+                },
+                suggestions: [AGENT_SOCKET_RESTART_SUGGESTION],
+              }),
+            );
+            return;
+          }
+        }
         resolve({ available: true, result: response.result as T });
       } catch (error) {
         reject(uncertainOutcome(operation, error));
