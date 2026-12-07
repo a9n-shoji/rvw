@@ -5,7 +5,6 @@ import {
   acquireRuntimeOrReuseExisting,
   closeOwnedRuntime,
   completeBackgroundOpen,
-  continueStartupUnlessStopped,
   createRuntimeAgentSocketHandler,
   openBrowserUnlessStopped,
   runOpenServer,
@@ -150,7 +149,7 @@ describe("termination signal owner", () => {
     expect(process.listenerCount("SIGTERM")).toBe(before);
   });
 
-  it("releases an owned runtime when startup is still in progress", async () => {
+  it("does not close sqlite until the in-flight open has settled", async () => {
     const before = process.listenerCount("SIGINT");
     const opened = Promise.withResolvers<void>();
     const openPullRequest = Promise.withResolvers<never>();
@@ -174,10 +173,12 @@ describe("termination signal owner", () => {
     );
     await opened.promise;
     process.emit("SIGINT");
-    await vi.waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(close).not.toHaveBeenCalled();
     expect(process.listenerCount("SIGINT")).toBe(before + 1);
     openPullRequest.reject(new Error("aborted"));
     await done;
+    expect(close).toHaveBeenCalledTimes(1);
     expect(process.listenerCount("SIGINT")).toBe(before);
   });
 
@@ -223,11 +224,13 @@ describe("termination signal owner", () => {
     );
     await opened.promise;
     process.emit("SIGTERM");
-    await vi.waitFor(() => expect(releaseOwnership).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(releaseOwnership).not.toHaveBeenCalled();
     expect(process.listenerCount("SIGTERM")).toBe(before + 1);
     expect(sent).toEqual([]);
     openPullRequest.reject(new Error("aborted"));
     await done;
+    expect(releaseOwnership).toHaveBeenCalledTimes(1);
     expect(process.listenerCount("SIGTERM")).toBe(before);
   });
 
@@ -383,20 +386,6 @@ describe("termination signal owner", () => {
     ).rejects.toThrow("open failed");
     expect(close).toHaveBeenCalledTimes(1);
     expect(process.listenerCount("SIGINT")).toBe(before);
-  });
-
-  it("retains a startup rejection that arrives after shutdown", async () => {
-    const failure = Promise.withResolvers<never>();
-    await runWithTerminationSignals(
-      async (signals) => {
-        const pending = continueStartupUnlessStopped(signals, failure.promise);
-        signals.requestStop();
-        await expect(pending).resolves.toEqual({ completed: false });
-      },
-      () => undefined,
-    );
-    failure.reject(new Error("late startup failure"));
-    await Promise.resolve();
   });
 });
 

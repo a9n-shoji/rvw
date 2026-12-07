@@ -48,29 +48,4 @@ describe("ensurePullRequestObjects temporary refs", () => {
       message: "not a repository",
     });
   });
-
-  it("deletes temporary refs without the runtime abort signal", async () => {
-    let options: { runtimeSignal?: boolean } | undefined;
-    class CleanupAfterAbort extends GitClient {
-      override hasObject(): Promise<boolean> {
-        return Promise.reject(
-          new RvwError("PROCESS_FAILED", "aborted", { details: { reason: "aborted" } }),
-        );
-      }
-
-      override deleteRefsByPrefix(
-        _cwd: string,
-        _prefix: string,
-        callOptions?: { runtimeSignal?: boolean },
-      ): Promise<number> {
-        options = callOptions;
-        return Promise.resolve(0);
-      }
-    }
-
-    await expect(
-      new CleanupAfterAbort(AbortSignal.abort()).ensurePullRequestObjects(input),
-    ).rejects.toMatchObject({ code: "PROCESS_FAILED" });
-    expect(options).toEqual({ runtimeSignal: false });
-  });
 });

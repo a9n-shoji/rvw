@@ -8,12 +8,16 @@ import {
 } from "../../shared/constants.js";
 import { RvwError } from "../../shared/errors.js";
 import { canonicalGitHubAttachmentUrl } from "../../shared/image-assets.js";
-import { runProcess, withAbortSignal, type RunProcessOptions } from "../process/run-process.js";
+import { runProcess, type RunProcessOptions } from "../process/run-process.js";
 
 export interface GitHubPort {
   doctor(): Promise<{ version: string; authenticated: boolean }>;
   getPullRequestStatuses(references: readonly string[]): Promise<GitHubPullRequestStatusResult[]>;
-  getPullRequest(reference: string | undefined, cwd: string): Promise<GitHubPullRequest>;
+  getPullRequest(
+    reference: string | undefined,
+    cwd: string,
+    startup?: AbortSignal,
+  ): Promise<GitHubPullRequest>;
   getAttachment(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }>;
 }
 
@@ -96,17 +100,14 @@ export function parsePullRequestUrl(url: string): {
 }
 
 export class GitHubClient implements GitHubPort {
-  constructor(
-    private readonly processRunner: ProcessRunner = runProcess,
-    private readonly signal?: AbortSignal,
-  ) {}
+  constructor(private readonly processRunner: ProcessRunner = runProcess) {}
 
   private run(
     executable: string,
     args: readonly string[],
     options: RunProcessOptions = {},
   ): ReturnType<ProcessRunner> {
-    return this.processRunner(executable, args, withAbortSignal(options, this.signal));
+    return this.processRunner(executable, args, options);
   }
 
   async doctor(): Promise<{ version: string; authenticated: boolean }> {
@@ -118,9 +119,10 @@ export class GitHubClient implements GitHubPort {
     return { version: version.split("\n")[0] ?? version, authenticated: auth.exitCode === 0 };
   }
 
-  async assertAuthenticated(): Promise<void> {
+  async assertAuthenticated(startup?: AbortSignal): Promise<void> {
     const status = await this.run("gh", ["auth", "status", "--hostname", "github.com"], {
       allowExitCodes: [1],
+      ...(startup ? { signal: startup } : {}),
     });
     if (status.exitCode !== 0) {
       throw new RvwError("GH_NOT_AUTHENTICATED", "GitHub CLIがgithub.comへ認証されていません。", {
@@ -129,7 +131,7 @@ export class GitHubClient implements GitHubPort {
     }
   }
 
-  private async getApprovalCount(pullRequestId: string): Promise<number> {
+  private async getApprovalCount(pullRequestId: string, startup?: AbortSignal): Promise<number> {
     let approvalCount = 0;
     let after: string | null = null;
     const seenCursors = new Set<string>();
@@ -155,7 +157,10 @@ export class GitHubClient implements GitHubPort {
       if (after !== null) args.push("-f", `after=${after}`);
       let output: string;
       try {
-        const result = await this.run("gh", args, { timeoutMs: 60_000 });
+        const result = await this.run("gh", args, {
+          timeoutMs: 60_000,
+          ...(startup ? { signal: startup } : {}),
+        });
         output = result.stdout.toString("utf8").trimEnd();
       } catch (error) {
         if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
@@ -282,8 +287,12 @@ export class GitHubClient implements GitHubPort {
     });
   }
 
-  async getPullRequest(reference: string | undefined, cwd: string): Promise<GitHubPullRequest> {
-    await this.assertAuthenticated();
+  async getPullRequest(
+    reference: string | undefined,
+    cwd: string,
+    startup?: AbortSignal,
+  ): Promise<GitHubPullRequest> {
+    await this.assertAuthenticated(startup);
     const fields = [
       "id",
       "author",
@@ -307,7 +316,11 @@ export class GitHubClient implements GitHubPort {
     args.push("--json", fields);
     let output: string;
     try {
-      const result = await this.run("gh", args, { cwd, timeoutMs: 60_000 });
+      const result = await this.run("gh", args, {
+        cwd,
+        timeoutMs: 60_000,
+        ...(startup ? { signal: startup } : {}),
+      });
       output = result.stdout.toString("utf8").trimEnd();
     } catch (error) {
       if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
@@ -353,7 +366,7 @@ export class GitHubClient implements GitHubPort {
       updatedAt: parsed.data.updatedAt,
       state: parsed.data.state,
       isDraft: parsed.data.isDraft,
-      approvalCount: await this.getApprovalCount(parsed.data.id),
+      approvalCount: await this.getApprovalCount(parsed.data.id, startup),
     };
   }
 

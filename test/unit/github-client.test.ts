@@ -471,34 +471,41 @@ describe("GitHubClient initial registration metadata", () => {
     ).rejects.toMatchObject({ code: "GITHUB_ERROR" });
   });
 
-  it("forwards the runtime abort signal to gh", async () => {
+  it("forwards a startup abort signal to the pull request read", async () => {
     const controller = new AbortController();
-    const runner = vi.fn<typeof runProcess>(() =>
-      Promise.resolve({
-        stdout: Buffer.alloc(0),
-        stderr: Buffer.alloc(0),
-        exitCode: 0,
-        stdoutTruncated: false,
-      }),
-    );
-    await new GitHubClient(runner, controller.signal).assertAuthenticated();
-    expect(runner.mock.calls[0]?.[2]).toMatchObject({ signal: controller.signal });
-  });
-
-  it("forwards the runtime abort signal from doctor", async () => {
-    const controller = new AbortController();
-    const runner = vi.fn<typeof runProcess>(() =>
-      Promise.resolve({
-        stdout: Buffer.from("gh version 1.0.0\n"),
-        stderr: Buffer.alloc(0),
-        exitCode: 0,
-        stdoutTruncated: false,
-      }),
-    );
-    await new GitHubClient(runner, controller.signal).doctor();
-    expect(runner.mock.calls.map((call) => call[2])).toEqual([
-      expect.objectContaining({ signal: controller.signal }),
-      expect.objectContaining({ signal: controller.signal }),
-    ]);
+    const signals: Array<AbortSignal | undefined> = [];
+    const runner: typeof runProcess = (_executable, args, options) => {
+      signals.push(options?.signal);
+      if (args[0] === "auth") return Promise.resolve(jsonProcessResult({}));
+      if (args[0] === "api") {
+        return Promise.resolve(jsonProcessResult(opinionatedReviewsPage(["APPROVED"])));
+      }
+      return Promise.resolve(
+        jsonProcessResult({
+          id: "PR_startup",
+          author: { login: "octocat" },
+          headRepository: { name: "review-repo" },
+          headRepositoryOwner: { login: "acme" },
+          number: 7,
+          url: pullRequestUrl,
+          title: "Startup",
+          body: "",
+          updatedAt: "2026-09-14T00:00:00Z",
+          state: "OPEN",
+          isDraft: false,
+          baseRefName: "main",
+          baseRefOid: "a".repeat(40),
+          headRefName: "feature",
+          headRefOid: "b".repeat(40),
+          createdAt: "2026-09-13T00:00:00Z",
+        }),
+      );
+    };
+    await new GitHubClient(runner).getPullRequest(pullRequestUrl, "/repo", controller.signal);
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((signal) => signal === controller.signal)).toBe(true);
+    signals.length = 0;
+    await new GitHubClient(runner).doctor();
+    expect(signals.every((signal) => signal === undefined)).toBe(true);
   });
 });

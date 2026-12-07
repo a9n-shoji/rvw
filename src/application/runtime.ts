@@ -17,13 +17,11 @@ export function createRuntime(
     database?: DatabaseOptions;
     github?: GitHubPort;
     git?: GitClient;
-    /** Aborts in-flight git and gh when the runtime is asked to stop. */
-    signal?: AbortSignal;
   } = {},
 ): Runtime {
   const database = new RvwDatabase(options.database);
-  const git = options.git ?? new GitClient(options.signal);
-  const github = options.github ?? new GitHubClient(runProcess, options.signal);
+  const git = options.git ?? new GitClient();
+  const github = options.github ?? new GitHubClient(runProcess);
   const service = new RvwService(database, git, github);
   return {
     database,

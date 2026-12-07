@@ -28,36 +28,33 @@ describe("git search cancellation", () => {
     });
   });
 
-  it("stops git when the runtime abort signal is already aborted", async () => {
-    const error = await new GitClient(AbortSignal.abort()).repositoryContext(os.tmpdir()).then(
-      () => {
-        throw new Error("aborted git returned a repository");
-      },
-      (caught: unknown) => caught,
-    );
-    expect(error).toBeInstanceOf(RvwError);
-    expect(error).toMatchObject({
-      code: "PROCESS_FAILED",
-      details: { reason: "aborted" },
-    });
-  });
-
-  it("deletes temporary refs after the runtime signal has aborted", async () => {
-    const repository = createGitRepository("rvw-abort-ref-");
+  it("deletes temporary refs when the startup fetch is aborted", async () => {
+    const repository = createGitRepository("rvw-abort-fetch-");
     try {
       const head = git(repository, "rev-parse", "HEAD");
-      git(repository, "update-ref", "refs/rvw/tmp/abort-test/head", head);
-      const client = new GitClient(AbortSignal.abort());
+      let cleaned = "";
+      class CleanupAfterAbort extends GitClient {
+        override async deleteRefsByPrefix(cwd: string, prefix: string): Promise<number> {
+          cleaned = prefix;
+          git(cwd, "update-ref", `${prefix}head`, head);
+          return await super.deleteRefsByPrefix(cwd, prefix);
+        }
+      }
       await expect(
-        client.deleteRefsByPrefix(repository, "refs/rvw/tmp/abort-test/"),
+        new CleanupAfterAbort().ensurePullRequestObjects(
+          {
+            cwd: repository,
+            remoteUrl: "https://github.com/acme/review-repo.git",
+            number: 7,
+            baseRefName: "main",
+            baseOid: "a".repeat(40),
+            headOid: "b".repeat(40),
+          },
+          AbortSignal.abort(),
+        ),
       ).rejects.toMatchObject({ code: "PROCESS_FAILED", details: { reason: "aborted" } });
-      expect(git(repository, "rev-parse", "refs/rvw/tmp/abort-test/head")).toBe(head);
-      await expect(
-        client.deleteRefsByPrefix(repository, "refs/rvw/tmp/abort-test/", { runtimeSignal: false }),
-      ).resolves.toBe(1);
-      expect(() =>
-        git(repository, "rev-parse", "--verify", "refs/rvw/tmp/abort-test/head"),
-      ).toThrow();
+      expect(cleaned.startsWith("refs/rvw/tmp/")).toBe(true);
+      expect(() => git(repository, "rev-parse", "--verify", `${cleaned}head`)).toThrow();
     } finally {
       rmSync(repository, { recursive: true, force: true });
     }

@@ -24,12 +24,7 @@ import {
 import { findFixedStringMatches } from "../../domain/search.js";
 import { RvwError } from "../../shared/errors.js";
 import { parseCanonicalInteger } from "../../shared/parse-canonical-integer.js";
-import {
-  runProcess,
-  runText,
-  withAbortSignal,
-  type RunProcessOptions,
-} from "../process/run-process.js";
+import { runProcess, runText, type RunProcessOptions } from "../process/run-process.js";
 
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
 
@@ -343,19 +338,12 @@ export function parseGitGrepOutput(
 }
 
 export class GitClient {
-  constructor(private readonly signal?: AbortSignal) {}
-
   private gitProcess(
     executable: string,
     args: readonly string[],
     options: RunProcessOptions = {},
-    runtimeSignal = true,
   ): ReturnType<typeof runProcess> {
-    return runProcess(
-      executable,
-      args,
-      runtimeSignal ? withAbortSignal(options, this.signal) : options,
-    );
+    return runProcess(executable, args, options);
   }
 
   private gitText(
@@ -363,7 +351,7 @@ export class GitClient {
     args: readonly string[],
     options: RunProcessOptions = {},
   ): ReturnType<typeof runText> {
-    return runText(executable, args, withAbortSignal(options, this.signal));
+    return runText(executable, args, options);
   }
 
   async doctor(cwd: string): Promise<{ version: string; repository: RepositoryContext | null }> {
@@ -434,14 +422,17 @@ export class GitClient {
     return result.exitCode === 0;
   }
 
-  async ensurePullRequestObjects(input: {
-    cwd: string;
-    remoteUrl: string;
-    number: number;
-    baseRefName: string;
-    baseOid: string;
-    headOid: string;
-  }): Promise<void> {
+  async ensurePullRequestObjects(
+    input: {
+      cwd: string;
+      remoteUrl: string;
+      number: number;
+      baseRefName: string;
+      baseOid: string;
+      headOid: string;
+    },
+    startup?: AbortSignal,
+  ): Promise<void> {
     const operationId = randomUUID();
     const prefix = `refs/rvw/tmp/${operationId}`;
     let operationError: unknown;
@@ -457,7 +448,7 @@ export class GitClient {
             input.remoteUrl,
             `+refs/pull/${input.number}/head:${temporaryRef}`,
           ],
-          { cwd: input.cwd, timeoutMs: 120_000 },
+          { cwd: input.cwd, timeoutMs: 120_000, ...(startup ? { signal: startup } : {}) },
         );
         const fetched = await this.gitText("git", ["rev-parse", temporaryRef], { cwd: input.cwd });
         if (fetched !== input.headOid) {
@@ -482,7 +473,7 @@ export class GitClient {
             input.remoteUrl,
             `+refs/heads/${input.baseRefName}:${temporaryRef}`,
           ],
-          { cwd: input.cwd, timeoutMs: 120_000 },
+          { cwd: input.cwd, timeoutMs: 120_000, ...(startup ? { signal: startup } : {}) },
         );
         const fetched = await this.gitText("git", ["rev-parse", temporaryRef], { cwd: input.cwd });
         if (fetched !== input.baseOid) {
@@ -502,7 +493,7 @@ export class GitClient {
     // Cleanup failure after a successful fetch must not look like the temporary ref is gone.
     let cleanupError: unknown;
     try {
-      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`, { runtimeSignal: false });
+      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`);
     } catch (error) {
       cleanupError = error;
     }
@@ -609,28 +600,13 @@ export class GitClient {
       .filter(Boolean);
   }
 
-  async deleteRefsByPrefix(
-    cwd: string,
-    prefix: string,
-    options: { runtimeSignal?: boolean } = {},
-  ): Promise<number> {
-    const runtimeSignal = options.runtimeSignal !== false;
-    const output = await this.gitProcess(
-      "git",
-      ["for-each-ref", "--format=%(refname)%00", prefix],
-      { cwd },
-      runtimeSignal,
-    );
-    const refs = output.stdout
-      .toString("utf8")
-      .split("\0")
-      .map((value) => value.trim())
-      .filter(Boolean);
+  async deleteRefsByPrefix(cwd: string, prefix: string): Promise<number> {
+    const refs = await this.listRefsByPrefix(cwd, prefix);
     if (refs.length === 0) return 0;
     const input = ["start", ...refs.map((ref) => `delete ${ref}`), "prepare", "commit", ""].join(
       "\n",
     );
-    await this.gitProcess("git", ["update-ref", "--stdin"], { cwd, input }, runtimeSignal);
+    await this.gitProcess("git", ["update-ref", "--stdin"], { cwd, input });
     return refs.length;
   }
 
