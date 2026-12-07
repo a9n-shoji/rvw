@@ -2,6 +2,7 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import {
   cancelAndInvalidateQueries,
+  domainRevisionQueryFilters,
   invalidateFailedPlacementQueries,
   placementQueryHasFailures,
 } from "../../src/web/query-invalidation.js";
@@ -89,5 +90,31 @@ describe("placement failure recovery", () => {
       queryClient.getQueryState(["comment-placements", "sidebar", "healthy"])?.isInvalidated,
     ).toBe(false);
     expect(queryClient.getQueryState(["comments", "unrelated"])?.isInvalidated).toBe(false);
+  });
+});
+
+describe("domainRevisionQueryFilters", () => {
+  const revisions = {
+    pullRequests: 1,
+    pullRequestContent: 1,
+    comments: 1,
+    walkthroughs: 1,
+    structures: 1,
+  };
+
+  it("refreshes the pull request view when only title or body content changes", () => {
+    expect(
+      domainRevisionQueryFilters("pr-1", revisions, { ...revisions, pullRequestContent: 2 }).map(
+        (filters) => filters.queryKey,
+      ),
+    ).toEqual([["pull-request", "pr-1"]]);
+  });
+
+  it("leaves the pull request view in place when another domain changes", () => {
+    expect(
+      domainRevisionQueryFilters("pr-1", revisions, { ...revisions, comments: 2 }).map(
+        (filters) => filters.queryKey,
+      ),
+    ).toEqual([["comments", "pr-1"]]);
   });
 });
