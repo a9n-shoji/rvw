@@ -715,6 +715,67 @@ describe("rvw-watch-comments bundled scripts", () => {
     });
   });
 
+  it("rejects a writer key whose branch percent-encoding is malformed before claiming", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-write-key-"));
+    const fake = createFakeRvw(directory);
+    const state = path.join(directory, "task.db");
+    runState(state, "init", []);
+    activateState(state, fake);
+    runState(state, "ingest", [], {
+      type: "ready",
+      databaseId: "0123456789abcdef0123456789abcdef",
+      cursor: "cursor-0",
+      anchoredAtCurrent: true,
+    });
+    runState(state, "ingest", [], {
+      type: "comment-posted",
+      cursor: "cursor-1",
+      event: {
+        sequence: 1,
+        postId: "human-post-bad-key",
+        commentRef: "rvw://comment/comment-bad-key",
+        pullRequestUrl: "https://github.com/acme/repo/pull/1",
+        createdAt: "2026-08-20T00:00:00.000Z",
+        deleted: false,
+        allowChanges: true,
+      },
+    });
+
+    const rejected = spawnSync(
+      process.execPath,
+      [
+        stateScript,
+        "claim",
+        "--state",
+        state,
+        "--lane",
+        "change",
+        "--pull-request",
+        "https://github.com/acme/repo/pull/1",
+        "--write-key",
+        "acme/repo#%",
+      ],
+      {
+        encoding: "utf8",
+        env: {
+          ...fakeEnvironment(fake),
+          FAKE_RVW_POSTS: JSON.stringify([{ id: "human-post-bad-key", allowChanges: true }]),
+        },
+      },
+    );
+
+    expect(rejected.status).toBe(1);
+    const failure = JSON.parse(rejected.stderr) as { error?: unknown };
+    expect(failure.error).toBe("Error: --write-key must be owner/repository");
+    expect(rejected.stderr).not.toContain("URIError");
+    expect(
+      readFakeCalls(fake.log).some((call) => ["get", "reply", "edit"].includes(call.args[1]!)),
+    ).toBe(false);
+    expect(runState(state, "status")).toMatchObject({
+      batches: { pending: 0, inFlight: 0, unbatchedEvents: 1 },
+    });
+  });
+
   it("does not expose a write-capable claim when shared reservation loses the generation race", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-writer-fence-"));
     const fake = createFakeRvw(directory);
