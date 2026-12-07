@@ -133,7 +133,7 @@ rvw comment list <PULL_REQUEST> --state unresolved --limit 50 --offset 0 --json
 rvw comment watch [--after <CURSOR>] [--interval 10] --json-seq
 rvw comment watch-task activate --task-id <UUID> --json
 rvw comment watch-task verify --task-id <UUID> --generation <N> --json
-rvw comment watch-task reserve-write --task-id <UUID> --generation <N> --lease-id <UUID> --write-key <OWNER/REPOSITORY> --json
+rvw comment watch-task reserve-write --task-id <UUID> --generation <N> --lease-id <UUID> --write-key <OWNER/REPOSITORY[#ENCODED_BRANCH]> --json
 rvw comment watch-task release-write --task-id <UUID> --generation <N> --lease-id <UUID> --json
 rvw comment get <COMMENT_URI> --json
 rvw comment get <COMMENT_URI> --include-pr-body --json
@@ -143,6 +143,8 @@ rvw comment edit <COMMENT_URI> --post <POST_ID> --stdin --json
 rvw comment resolve <COMMENT_URI> --json
 rvw comment reopen <COMMENT_URI> --json
 ```
+
+`reserve-write` accepts `owner/repository` or `owner/repository#percent-encoded-branch`. The repository name is lowercased. The branch keeps its case, and its percent-encoding is decoded and re-encoded, so `%2F` and `%2f` name the same branch.
 
 `comment create` records one new unresolved thread for a registered Pull Request. Its stdin value is:
 
