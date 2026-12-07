@@ -711,11 +711,9 @@ describe("explicit runtime stop", () => {
   );
 
   it.skipIf(!unixSocketsAvailable)(
-    "does not delete a listening socket that resets when its owner is unknown",
+    "does not delete a listening socket when connect resets before the request is sent",
     async () => {
-      const server = net.createServer((socket) => {
-        socket.destroy();
-      });
+      const server = net.createServer();
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
         server.listen(socketPath, () => resolve());
@@ -728,7 +726,14 @@ describe("explicit runtime stop", () => {
       );
       const before = statSync(socketPath);
       expect(before.isSocket()).toBe(true);
-      await expect(stopRuntime(databasePath, stopOptions)).rejects.toThrow();
+      mockConnectionFailure("ECONNRESET");
+      await expect(stopRuntime(databasePath, stopOptions)).rejects.toMatchObject({
+        code: "AGENT_SOCKET_UNAVAILABLE",
+        details: {
+          reason: "connection-error",
+          causeDetails: { code: "ECONNRESET" },
+        },
+      });
       const after = statSync(socketPath);
       expect(after.isSocket()).toBe(true);
       expect(after.ino).toBe(before.ino);
