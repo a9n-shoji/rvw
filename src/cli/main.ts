@@ -115,8 +115,23 @@ function writeJsonSequence(value: unknown): void {
   process.stdout.write(`\u001e${JSON.stringify(value)}\n`);
 }
 
-async function waitForCommentWatchInterval(milliseconds: number): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
+export function waitForCommentWatchInterval(
+  milliseconds: number,
+  signal: AbortSignal,
+): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(finish, milliseconds);
+    signal.addEventListener("abort", finish);
+    function finish(): void {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    }
+  });
 }
 
 function writeOutput(options: OutputOptions, value: unknown, human: string): void {
@@ -1360,11 +1375,13 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
       let cursor = options.after;
       let first = true;
       let stopping = false;
+      const stopController = new AbortController();
       const stop = (): void => {
         stopping = true;
+        stopController.abort();
       };
-      process.once("SIGINT", stop);
-      process.once("SIGTERM", stop);
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
       try {
         do {
           const result = await callService(
@@ -1390,7 +1407,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           first = false;
           if (options.once || stopping) break;
           if (!result.hasMore) {
-            await waitForCommentWatchInterval(options.interval * 1_000);
+            await waitForCommentWatchInterval(options.interval * 1_000, stopController.signal);
           }
         } while (!stopping);
         writeJsonSequence({ type: "stopped", cursor });

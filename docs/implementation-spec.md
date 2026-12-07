@@ -1410,7 +1410,9 @@ sequenceとして出力する。cursor省略時は現在の最新event位置へa
 current threadを読み直し、resolvedまたは削除済みならoperation単位でdurableにskipする。
 
 `--after`は同じdatabaseのcursorから再生し、別database、最新sequenceより先、破損、未知versionのcursorを拒否する。poll間隔は
-既定10秒、1〜300秒とする。event rowはcomment/post削除と独立して保持し、削除後の再生は`deleted: true`
+既定10秒、1〜300秒とする。SIGINT / SIGTERMはpoll待ちを直ちに終え、`stopped` frameを書いてからlistenerを外す。
+poll待ちは停止用`AbortSignal`へlistenerを一つ付け、timerかabortで待ちが終わった時点で外す。長時間watchはintervalごとにstop reactionを保持しない。
+その終了処理中の追加signalも`stopped` frameを省略しない。event rowはcomment/post削除と独立して保持し、削除後の再生は`deleted: true`
 として返す。汎用event APIでは複数consumerが別cursorで同じlogを読める。cursorはevent-stream position
 だけを表し、logical watcher authorityを含めない。
 
