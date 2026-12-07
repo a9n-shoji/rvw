@@ -2096,7 +2096,7 @@ CLIは`--yes`必須とする。不可逆であり、明示的な利用者authori
 ## 12. Server / security
 
 - Node 24 LTS、Hono、React/Vite、TypeScript strict、pnpm 11
-- `127.0.0.1`だけへbindし、`rvw`または`rvw open`でactive runtimeがない場合の既定portは`43117`とする。
+- `127.0.0.1`だけへbindし、`rvw`または`rvw open`でactive runtimeがない場合の既定portは`<!-- rvw-value:DEFAULT_VIEWER_PORT -->43117<!-- /rvw-value -->`とする。
   `--port 0`を明示した場合だけ空きportを自動選択する。既定portが使用中ならsilentに別portへ移らず、
   別の`--port`または`--port 0`を案内する明示errorを返す
 - expected Hostを検証
@@ -2147,7 +2147,7 @@ CLIは`--yes`必須とする。不可逆であり、明示的な利用者authori
   browserを閉じても停止せず、Ctrl+Cまたは`rvw stop`で停止する
 - `--no-open`はbrowser自動起動だけを無効にする。active runtimeはURLを表示して再利用し、CLIを直ちに終了する。
   active runtimeがなければterminal接続のsignal管理serverを起動し、Ctrl+Cまたは`rvw stop`まで稼働する
-- 初回の明示`--port`は尊重する。省略時は新規runtimeに既定`43117`を使うが、active runtimeがある場合は
+- 初回の明示`--port`は尊重する。省略時は新規runtimeに既定`<!-- rvw-value:DEFAULT_VIEWER_PORT -->43117<!-- /rvw-value -->`を使うが、active runtimeがある場合は
   そのportを問わず同じoriginを再利用する。active runtimeと異なる非0 portを明示した再利用はconflict errorとし、
   二つ目のserverを起動しない。異なるdatabaseのruntimeを同時に使う場合は、二つ目へ別の固定portまたは
   `--port 0`を明示する

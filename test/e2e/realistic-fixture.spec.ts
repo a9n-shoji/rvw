@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { DEFAULT_VIEWER_PORT } from "../../src/shared/constants.ts";
+import { resolveE2eViewerPort, resolveRealisticE2ePort } from "./viewer-port.ts";
 
-const defaultPort = Number(process.env.RVW_E2E_PORT ?? DEFAULT_VIEWER_PORT);
-const realisticPort = Number(process.env.RVW_REALISTIC_E2E_PORT ?? defaultPort + 1);
+const realisticPort = resolveRealisticE2ePort(
+  process.env.RVW_REALISTIC_E2E_PORT,
+  resolveE2eViewerPort(process.env.RVW_E2E_PORT),
+);
 const realisticBaseURL = `http://127.0.0.1:${realisticPort}`;
 const pullRequestId = "22222222-2222-4222-8222-222222222222";
 
