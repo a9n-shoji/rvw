@@ -12,6 +12,7 @@ import {
   GIT_OBJECT_ID_PATTERN,
   MAX_HTTP_BODY_BYTES,
 } from "../shared/constants.js";
+import { canonicalInteger } from "../shared/canonical-integer.js";
 import { asRvwError, RvwError } from "../shared/errors.js";
 import {
   detectImageContentType,
@@ -46,7 +47,7 @@ export interface CreateAppOptions {
 
 const oidSchema = z.string().regex(GIT_OBJECT_ID_PATTERN);
 const contentFingerprintSchema = z.string().regex(CONTENT_FINGERPRINT_PATTERN);
-const nonnegativeIndexSchema = z.coerce.number().int().nonnegative();
+const nonnegativeIndexSchema = canonicalInteger({ min: 0, max: Number.MAX_SAFE_INTEGER });
 const svgAssetContentSecurityPolicy =
   "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox";
 
@@ -245,7 +246,7 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
         repository: z.string().max(300).default(""),
         pullRequestId: z.union([z.uuid(), z.literal("")]).default(""),
         search: z.string().max(500).default(""),
-        limit: z.coerce.number().int().min(1).max(1000).default(20),
+        limit: canonicalInteger({ min: 1, max: 1000, fallback: 20 }),
       })
       .parse(context.req.query());
     return context.json({ ok: true, ...service.database.listCommentFeed(input) });
@@ -299,8 +300,8 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
   app.get("/api/pull-requests/:id/definitions", async (context) => {
     const sourceOid = oidQuery(context.req.query("sourceOid"), "sourceOid");
     const filePath = z.string().min(1).max(4096).parse(context.req.query("path"));
-    const line = z.coerce.number().int().min(1).max(1_000_000).parse(context.req.query("line"));
-    const column = z.coerce.number().int().min(1).max(1_000_000).parse(context.req.query("column"));
+    const line = canonicalInteger({ min: 1, max: 1_000_000 }).parse(context.req.query("line"));
+    const column = canonicalInteger({ min: 1, max: 1_000_000 }).parse(context.req.query("column"));
     return context.json({
       ok: true,
       ...(await service.findDefinitions(

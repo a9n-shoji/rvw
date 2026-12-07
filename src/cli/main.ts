@@ -20,9 +20,12 @@ import {
   DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS,
   DEFAULT_COMMENT_WATCH_LIMIT,
   DEFAULT_WALKTHROUGH_LIST_LIMIT,
+  DEFAULT_PULL_REQUEST_LIST_LIMIT,
   DEFAULT_VIEWER_PORT,
+  MAX_PULL_REQUEST_LIST_LIMIT,
   PROTOCOL_VERSION,
 } from "../shared/constants.js";
+import { canonicalInteger } from "../shared/canonical-integer.js";
 import {
   asRvwError,
   RvwError,
@@ -936,8 +939,14 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
         },
       ) => {
         const input = {
-          offset: Number(options.offset),
-          limit: Number(options.limit),
+          offset: canonicalInteger({ min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }).parse(
+            options.offset,
+          ),
+          limit: canonicalInteger({
+            min: 1,
+            max: MAX_PULL_REQUEST_LIST_LIMIT,
+            fallback: DEFAULT_PULL_REQUEST_LIST_LIMIT,
+          }).parse(options.limit),
           hideArchived: !options.includeArchived,
           hideClosedOrMerged: !options.includeClosed,
         };
@@ -1399,7 +1408,9 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
     .action(async (options: { taskId: string; generation: string }) => {
       const input = {
         taskId: z.uuid().parse(options.taskId),
-        generation: z.coerce.number().int().positive().parse(options.generation),
+        generation: canonicalInteger({ min: 1, max: Number.MAX_SAFE_INTEGER }).parse(
+          options.generation,
+        ),
       };
       const result = await callService("comment.watch.verify", input, () =>
         getRuntime().service.verifyCommentWatchTask(input.taskId, input.generation),
@@ -1423,7 +1434,9 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
       }) => {
         const input = {
           taskId: z.uuid().parse(options.taskId),
-          generation: z.coerce.number().int().positive().parse(options.generation),
+          generation: canonicalInteger({ min: 1, max: Number.MAX_SAFE_INTEGER }).parse(
+            options.generation,
+          ),
           leaseId: z.uuid().parse(options.leaseId),
           writeKey: z
             .string()
@@ -1451,7 +1464,9 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
     .action(async (options: { taskId: string; generation: string; leaseId: string }) => {
       const input = {
         taskId: z.uuid().parse(options.taskId),
-        generation: z.coerce.number().int().positive().parse(options.generation),
+        generation: canonicalInteger({ min: 1, max: Number.MAX_SAFE_INTEGER }).parse(
+          options.generation,
+        ),
         leaseId: z.uuid().parse(options.leaseId),
       };
       const result = await callService("comment.watch.releaseWrite", input, () =>
