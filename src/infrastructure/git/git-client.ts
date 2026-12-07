@@ -105,6 +105,32 @@ export interface SearchGitResult {
   stdoutBytes: number;
 }
 
+function completedProcessExit(error: RvwError): boolean {
+  const details = error.details;
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    "exitCode" in details &&
+    typeof details.exitCode === "number" &&
+    !("systemCode" in details)
+  );
+}
+
+/** A finished git command can mean the directory is not a repository. A spawn failure cannot. */
+export function repositoryContextFailure(cwd: string, error: unknown): RvwError {
+  if (error instanceof RvwError && error.code === "PROCESS_FAILED" && completedProcessExit(error)) {
+    return new RvwError("NOT_IN_GIT_REPOSITORY", `${cwd} はGit repositoryではありません。`, {
+      cause: error,
+    });
+  }
+  if (error instanceof RvwError) return error;
+  return new RvwError("INTERNAL_ERROR", "Git repositoryを確認できませんでした。", {
+    status: 500,
+    cause: error instanceof Error ? error : undefined,
+    ...(error instanceof Error ? {} : { details: { error } }),
+  });
+}
+
 function rethrowObserved(error: unknown): never {
   if (error instanceof Error) throw error;
   throw new RvwError("INTERNAL_ERROR", "一時refの後処理に失敗しました。", {
@@ -337,12 +363,7 @@ export class GitClient {
           : path.resolve(worktreePath, commonValue),
       };
     } catch (error) {
-      if (error instanceof RvwError && error.code === "PROCESS_FAILED") {
-        throw new RvwError("NOT_IN_GIT_REPOSITORY", `${cwd} はGit repositoryではありません。`, {
-          cause: error,
-        });
-      }
-      throw error;
+      throw repositoryContextFailure(cwd, error);
     }
   }
 
