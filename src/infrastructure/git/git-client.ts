@@ -313,6 +313,7 @@ export function parseGitGrepOutput(
   query: string,
   options: SearchOptions,
   limit = MAX_SEARCH_RESULTS,
+  dropIncompleteTail = false,
 ): { results: Array<Omit<SearchResult, "document">>; offset: number } {
   const results: Array<Omit<SearchResult, "document">> = [];
   let offset = 0;
@@ -323,6 +324,8 @@ export function parseGitGrepOutput(
     const lineSeparator = stdout.indexOf(0, nul + 1);
     if (lineSeparator < 0) break;
     const newline = stdout.indexOf(10, lineSeparator + 1);
+    // A capped stdout can end inside a line. That fragment is not a match.
+    if (newline < 0 && dropIncompleteTail) break;
     const end = newline < 0 ? stdout.length : newline;
     const line = gitGrepLine(stdout.subarray(nul + 1, lineSeparator).toString("utf8"));
     const text = stdout.subarray(lineSeparator + 1, end).toString("utf8");
@@ -914,7 +917,13 @@ export class GitClient {
     if (processResult.exitCode === 1) {
       return { results: [], truncated: false, stdoutBytes: 0 };
     }
-    const parsed = parseGitGrepOutput(processResult.stdout, query, options);
+    const parsed = parseGitGrepOutput(
+      processResult.stdout,
+      query,
+      options,
+      MAX_SEARCH_RESULTS,
+      processResult.stdoutTruncated,
+    );
     return {
       results: parsed.results,
       truncated:
