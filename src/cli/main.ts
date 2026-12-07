@@ -26,6 +26,7 @@ import {
   PROTOCOL_VERSION,
 } from "../shared/constants.js";
 import { canonicalInteger } from "../shared/canonical-integer.js";
+import { parseCanonicalInteger } from "../shared/parse-canonical-integer.js";
 import {
   asRvwError,
   RvwError,
@@ -159,13 +160,8 @@ async function readStdinJson(): Promise<unknown> {
 }
 
 export function parseListenPort(value: string): number {
-  if (!/^(?:0|[1-9]\d*)$/.test(value)) {
-    throw new InvalidArgumentError("portは0〜65535の整数です。");
-  }
-  const port = Number(value);
-  if (port > 65_535) {
-    throw new InvalidArgumentError("portは0〜65535の整数です。");
-  }
+  const port = parseCanonicalInteger(value, { min: 0, max: 65_535 });
+  if (port === undefined) throw new InvalidArgumentError("portは0〜65535の整数です。");
   return port;
 }
 
