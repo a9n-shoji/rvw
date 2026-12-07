@@ -959,10 +959,9 @@ describe("rvw-watch-comments bundled scripts", () => {
     );
 
     expect(rejected.status).toBe(1);
-    expect(JSON.parse(rejected.stderr)).toMatchObject({
-      domain: "authority",
-      error: expect.stringContaining("WATCH_TASK_SUPERSEDED"),
-    });
+    const failure = JSON.parse(rejected.stderr) as { domain?: unknown; error?: unknown };
+    expect(failure.domain).toBe("authority");
+    expect(failure.error).toEqual(expect.stringContaining("WATCH_TASK_SUPERSEDED"));
     expect(runState(state, "status")).toMatchObject({
       batches: { pending: 1, inFlight: 0 },
     });
