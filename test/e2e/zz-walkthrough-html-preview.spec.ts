@@ -567,7 +567,7 @@ test("keeps the reader's scroll after HTML preview navigation when the layout ch
   const commentBody = "スクロール回帰の確認です。";
   await composer.getByRole("textbox").fill(commentBody);
   await composer.getByRole("textbox").press("Control+Enter");
-  const commentPanel = page.getByRole("button", { name: /^コメント/u });
+  const commentPanel = page.locator(".sidebar-stack-toggle", { hasText: "コメント" });
   if ((await commentPanel.getAttribute("aria-expanded")) === "false") await commentPanel.click();
   const sidebarComment = page.locator(".comment-list-item").filter({ hasText: commentBody });
   await expect(sidebarComment).toBeVisible();
