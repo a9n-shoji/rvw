@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  shouldScrollPreviewNavigation,
   subscribeFrameNavigation,
   type FrameNavigationTarget,
 } from "../../src/web/frame-navigation.js";
@@ -24,6 +25,13 @@ function frame(): FrameNavigationTarget<{ ready: boolean }> & {
 }
 
 describe("frame navigation", () => {
+  it("scrolls a navigation request once", () => {
+    expect(shouldScrollPreviewNavigation(null, null)).toBe(false);
+    expect(shouldScrollPreviewNavigation(null, 4)).toBe(true);
+    expect(shouldScrollPreviewNavigation(4, 4)).toBe(false);
+    expect(shouldScrollPreviewNavigation(4, 5)).toBe(true);
+  });
+
   it("applies a line that arrives before the frame document loads", () => {
     const target = frame();
     const apply = vi.fn();

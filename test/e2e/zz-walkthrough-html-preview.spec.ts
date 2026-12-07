@@ -518,3 +518,109 @@ test("keeps a middle-row cell anchored while slowly crossing the next row to its
   await expect(alpha).toHaveClass(/rvw-html-active-comment/);
   await expect(bravo).not.toHaveClass(/rvw-html-active-comment/);
 });
+
+test("keeps the reader's scroll after HTML preview navigation when the layout changes", async ({
+  page,
+  request,
+}) => {
+  const currentResponse = await request.get(
+    `/api/pull-requests/${pullRequestId}/walkthroughs/${walkthroughId}`,
+  );
+  expect(currentResponse.ok()).toBe(true);
+  const current = (await currentResponse.json()) as {
+    walkthrough: { references: Array<{ label: string }> };
+  };
+  const title = "HTML visual：スクロール位置";
+  const body = [
+    "```html-preview",
+    "<h2>先頭</h2>",
+    "<p>最初の段落です。</p>",
+    '<div style="height: 1400px">余白</div>',
+    "<section data-rvw-commentable>",
+    "<h2>移動先</h2>",
+    "<p>ここへ一度だけ移動します。</p>",
+    "</section>",
+    "<details>",
+    "<summary>後から開く詳細</summary>",
+    '<div style="height: 400px">詳細を開くと高さが変わります。</div>',
+    "</details>",
+    "```",
+  ].join("\n");
+  const updateResponse = await request.post(`/api/fixture/walkthroughs/${walkthroughId}/update`, {
+    data: {
+      title,
+      body,
+      referenceLabel: current.walkthrough.references[0]?.label ?? "Route",
+    },
+  });
+  expect(updateResponse.ok()).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await openWalkthrough(page, title);
+  const shell = page.locator(".walkthrough-html-preview-shell");
+  const frame = shell.frameLocator("iframe");
+  const destination = frame.getByRole("heading", { name: "移動先" });
+  await destination.hover();
+  const commentAction = page.locator(".walkthrough-html-comment-action");
+  await expect(commentAction).toBeVisible();
+  await commentAction.click();
+  const composer = shell.locator(".walkthrough-html-comment-composer");
+  const commentBody = "スクロール回帰の確認です。";
+  await composer.getByRole("textbox").fill(commentBody);
+  await composer.getByRole("textbox").press("Control+Enter");
+  const commentPanel = page.getByRole("button", { name: /^コメント/u });
+  if ((await commentPanel.getAttribute("aria-expanded")) === "false") await commentPanel.click();
+  const sidebarComment = page.locator(".comment-list-item").filter({ hasText: commentBody });
+  await expect(sidebarComment).toBeVisible();
+  await sidebarComment.getByRole("button", { name: "コメント対象を開く" }).click();
+  await expect.poll(() => shell.evaluate(readPreviewScrollTop)).toBeGreaterThan(0);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+
+  await shell.evaluate((element) => {
+    let parent = element.parentElement;
+    while (parent) {
+      const overflow = getComputedStyle(parent).overflowY;
+      if (
+        (overflow === "auto" || overflow === "scroll") &&
+        parent.scrollHeight > parent.clientHeight + 1
+      ) {
+        parent.scrollTop = 0;
+        return;
+      }
+      parent = parent.parentElement;
+    }
+  });
+  await expect.poll(() => shell.evaluate(readPreviewScrollTop)).toBe(0);
+  await frame.locator("details").evaluate((element) => {
+    if (!(element instanceof HTMLDetailsElement)) return;
+    element.open = true;
+    element.dispatchEvent(new Event("toggle", { bubbles: true }));
+  });
+  await page.setViewportSize({ width: 1100, height: 640 });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await expect.poll(() => shell.evaluate(readPreviewScrollTop)).toBe(0);
+});
+
+function readPreviewScrollTop(element: Element): number {
+  let parent = element.parentElement;
+  while (parent) {
+    const overflow = getComputedStyle(parent).overflowY;
+    if (
+      (overflow === "auto" || overflow === "scroll") &&
+      parent.scrollHeight > parent.clientHeight + 1
+    ) {
+      return parent.scrollTop;
+    }
+    parent = parent.parentElement;
+  }
+  return 0;
+}

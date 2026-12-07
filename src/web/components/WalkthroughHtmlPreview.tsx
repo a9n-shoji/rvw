@@ -24,7 +24,7 @@ import {
   type HtmlPreviewOverlayAction,
   type HtmlPreviewOverlayMarker,
 } from "../html-preview-overlay.js";
-import { subscribeFrameNavigation } from "../frame-navigation.js";
+import { shouldScrollPreviewNavigation, subscribeFrameNavigation } from "../frame-navigation.js";
 import { markdownAssetUrl } from "../markdown-links.js";
 import type { MarkdownSourceRange } from "../markdown-source-map.js";
 import type { ThemePreference } from "../theme.js";
@@ -232,6 +232,7 @@ export function WalkthroughHtmlPreview({
   placedComments,
   activeCommentId,
   navigationLine,
+  navigationRequestId,
   themePreference,
   commentComposer,
   renderCommentThread,
@@ -250,6 +251,7 @@ export function WalkthroughHtmlPreview({
   placedComments: Array<{ comment: ReviewComment; placement: CommentPlacement }>;
   activeCommentId: string | null;
   navigationLine: number | null;
+  navigationRequestId: number | null;
   themePreference: ThemePreference;
   commentComposer: (label: string) => ReactNode;
   renderCommentThread: (commentId: string) => ReactNode;
@@ -262,6 +264,7 @@ export function WalkthroughHtmlPreview({
   const frameShellRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [navigationFrame, setNavigationFrame] = useState<HTMLIFrameElement | null>(null);
+  const appliedNavigationRequest = useRef<number | null>(null);
   const setIframe = useCallback((frame: HTMLIFrameElement | null): void => {
     iframeRef.current = frame;
     setNavigationFrame(frame);
@@ -736,19 +739,42 @@ export function WalkthroughHtmlPreview({
     updateLayout();
   }, [activeCommentId, placedComments, updateLayout, fenceRange.startLine]);
 
-  // Scroll with the committed frame height. updateLayout publishes that height on a later render.
+  // One navigation request scrolls when the frame is ready, and once more after that
+  // load's height commit. Later resizes and details toggles do not repeat it.
   useLayoutEffect(() => {
-    if (!navigationFrame || navigationLine === null) return;
-    return subscribeFrameNavigation(navigationFrame, (document) => {
-      const element = bestElementForRange(document, {
-        startLine: navigationLine,
-        endLine: navigationLine,
-      });
-      if (!element) return;
+    if (
+      !navigationFrame ||
+      navigationLine === null ||
+      !shouldScrollPreviewNavigation(appliedNavigationRequest.current, navigationRequestId)
+    ) {
+      return;
+    }
+    const requestId = navigationRequestId;
+    const line = navigationLine;
+    if (requestId === null) return;
+    let followUp = 0;
+    const scrollLine = (document: Document): boolean => {
+      const element = bestElementForRange(document, { startLine: line, endLine: line });
+      if (!element) return false;
       hostRef.current?.scrollIntoView({ block: "center", inline: "nearest" });
       element.scrollIntoView({ block: "center", inline: "nearest" });
+      return true;
+    };
+    const stop = subscribeFrameNavigation(navigationFrame, (document) => {
+      if (appliedNavigationRequest.current === requestId) return;
+      if (!scrollLine(document)) return;
+      followUp = window.requestAnimationFrame(() => {
+        if (appliedNavigationRequest.current === requestId) return;
+        const current = navigationFrame.contentDocument;
+        if (!current || !scrollLine(current)) return;
+        appliedNavigationRequest.current = requestId;
+      });
     });
-  }, [navigationFrame, navigationLine, rendered.value, frameHeight]);
+    return () => {
+      stop();
+      window.cancelAnimationFrame(followUp);
+    };
+  }, [navigationFrame, navigationLine, navigationRequestId, rendered.value]);
 
   if (assetError)
     return (
