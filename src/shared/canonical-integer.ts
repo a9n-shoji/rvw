@@ -1,25 +1,16 @@
 import { z } from "zod";
+import { parseCanonicalInteger } from "./parse-canonical-integer.js";
 
-const CANONICAL_INTEGER = /^(?:0|[1-9]\d*)$/;
-
-/**
- * The matched text has to be the whole string. `Number` trims one trailing line
- * terminator, so a match that stops before that terminator is not canonical.
- */
-function isCanonicalInteger(value: string): boolean {
-  const match = CANONICAL_INTEGER.exec(value);
-  return match?.[0] === value;
-}
-
-/** A decimal integer with no exponent, fraction, sign, leading zero, or trailing line break. */
+/** A Zod string schema for one canonical integer. An omitted value uses `fallback` when set. */
 export function canonicalInteger(bounds: { min: number; max: number; fallback?: number }) {
+  const range = { min: bounds.min, max: bounds.max };
   const parsed = z
     .string()
-    .refine(isCanonicalInteger)
-    .refine((value) => {
-      const number = Number(value);
-      return Number.isSafeInteger(number) && number >= bounds.min && number <= bounds.max;
-    })
-    .transform((value) => Number(value));
+    .refine((value) => parseCanonicalInteger(value, range) !== undefined)
+    .transform((value) => {
+      const number = parseCanonicalInteger(value, range);
+      if (number === undefined) throw new Error("Expected a canonical integer.");
+      return number;
+    });
   return bounds.fallback === undefined ? parsed : parsed.default(bounds.fallback);
 }

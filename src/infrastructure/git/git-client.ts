@@ -23,6 +23,7 @@ import {
 } from "../../shared/constants.js";
 import { findFixedStringMatches } from "../../domain/search.js";
 import { RvwError } from "../../shared/errors.js";
+import { parseCanonicalInteger } from "../../shared/parse-canonical-integer.js";
 import { runProcess, runText } from "../process/run-process.js";
 
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true });
@@ -262,13 +263,8 @@ function parseGithubRemote(remote: string): { owner: string; repository: string 
 }
 
 function gitGrepLine(value: string): number {
-  if (!/^[1-9]\d*$/.test(value)) {
-    throw new RvwError("INTERNAL_ERROR", "git grepの行番号が不正です。");
-  }
-  const line = Number(value);
-  if (!Number.isSafeInteger(line)) {
-    throw new RvwError("INTERNAL_ERROR", "git grepの行番号が不正です。");
-  }
+  const line = parseCanonicalInteger(value, { min: 1, max: Number.MAX_SAFE_INTEGER });
+  if (line === undefined) throw new RvwError("INTERNAL_ERROR", "git grepの行番号が不正です。");
   return line;
 }
 

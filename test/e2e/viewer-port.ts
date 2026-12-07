@@ -1,18 +1,11 @@
 import { DEFAULT_VIEWER_PORT } from "../../src/shared/constants.ts";
+import { parseCanonicalInteger } from "../../src/shared/parse-canonical-integer.ts";
 
 const MAX_PORT = 65_535;
-const CANONICAL_PORT = /^(?:0|[1-9]\d*)$/;
 
 function parsePort(raw: string, name: string): number {
-  const match = CANONICAL_PORT.exec(raw);
-  // `$` can stop before one trailing line terminator, and `Number` would trim it.
-  if (match?.[0] !== raw) {
-    throw new Error(`${name} must be an integer from 0 to 65535.`);
-  }
-  const port = Number(raw);
-  if (!Number.isSafeInteger(port) || port > MAX_PORT) {
-    throw new Error(`${name} must be an integer from 0 to 65535.`);
-  }
+  const port = parseCanonicalInteger(raw, { min: 0, max: MAX_PORT });
+  if (port === undefined) throw new Error(`${name} must be an integer from 0 to 65535.`);
   return port;
 }
 
