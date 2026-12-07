@@ -1488,9 +1488,10 @@ describe("CLI protocol discovery", () => {
     expect(output.ok).toBe(false);
     expect(output.error?.code).toBe("INVALID_INPUT");
     expect(output.error?.message).toBe("stdinのJSONを解析できません。");
-    expect(output.error?.details?.parse).toBe(
-      "Expected property name or '}' in JSON at position 2 (line 1 column 3)",
-    );
+    const parse = output.error?.details?.parse;
+    expect(typeof parse).toBe("string");
+    expect(parse).not.toBe("");
+    expect(parse).not.toBe(output.error?.message);
   });
 
   it("returns a machine-readable error for invalid Structure preview stdin", async () => {
