@@ -387,6 +387,7 @@ export class GitClient {
   }): Promise<void> {
     const operationId = randomUUID();
     const prefix = `refs/rvw/tmp/${operationId}`;
+    let operationError: unknown;
     try {
       if (!(await this.hasObject(input.cwd, input.headOid))) {
         const temporaryRef = `${prefix}/head`;
@@ -438,9 +439,18 @@ export class GitClient {
           );
         }
       }
-    } finally {
-      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`).catch(() => undefined);
+    } catch (error) {
+      operationError = error;
     }
+    // Cleanup failure after a successful fetch must not look like the temporary ref is gone.
+    let cleanupError: unknown;
+    try {
+      await this.deleteRefsByPrefix(input.cwd, `${prefix}/`);
+    } catch (error) {
+      cleanupError = error;
+    }
+    if (operationError === undefined && cleanupError !== undefined) throw cleanupError;
+    if (operationError !== undefined) throw operationError;
   }
 
   async mergeBase(cwd: string, baseOid: string, headOid: string): Promise<string> {
