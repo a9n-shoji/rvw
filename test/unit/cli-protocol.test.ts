@@ -477,6 +477,70 @@ describe("CLI protocol discovery", () => {
     expect(readStdout()).toMatchObject({ ok: true, leaseId, writeKey: "acme/repo" });
   });
 
+  it("canonicalizes a branch write key without lowercasing the branch", async () => {
+    const taskId = "11111111-1111-4111-8111-111111111111";
+    const leaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const writeKey = "acme/repo#Feature%2FA";
+    const reserveCommentWatchWriter = vi.fn().mockReturnValue({
+      databaseId: "0123456789abcdef0123456789abcdef",
+      taskId,
+      generation: 7,
+      leaseId,
+      writeKey,
+      status: "reserved",
+    });
+    const { runtime } = mockRuntime({ reserveCommentWatchWriter });
+    const readStdout = captureStdout();
+
+    await createProgram(() => runtime).parseAsync([
+      "node",
+      "rvw",
+      "comment",
+      "watch-task",
+      "reserve-write",
+      "--task-id",
+      taskId,
+      "--generation",
+      "7",
+      "--lease-id",
+      leaseId,
+      "--write-key",
+      "Acme/Repo#Feature%2fA",
+      "--json",
+    ]);
+
+    expect(reserveCommentWatchWriter).toHaveBeenCalledWith(taskId, 7, leaseId, writeKey);
+    expect(readStdout()).toMatchObject({ ok: true, writeKey });
+  });
+
+  it("rejects a branch write key with malformed percent-encoding", async () => {
+    const readStdout = captureStdout();
+    vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+    await runCli([
+      "node",
+      "rvw",
+      "comment",
+      "watch-task",
+      "reserve-write",
+      "--task-id",
+      "11111111-1111-4111-8111-111111111111",
+      "--generation",
+      "7",
+      "--lease-id",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "--write-key",
+      "acme/repo#%",
+      "--json",
+    ]);
+
+    expect(process.exitCode).toBe(2);
+    expect(readStdout()).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_INPUT" },
+    });
+  });
+
   it("releases an exact shared writer lease after supersession", async () => {
     const taskId = "11111111-1111-4111-8111-111111111111";
     const leaseId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

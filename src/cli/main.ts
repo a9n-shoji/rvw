@@ -25,6 +25,7 @@ import {
   MAX_PULL_REQUEST_LIST_LIMIT,
   PROTOCOL_VERSION,
 } from "../shared/constants.js";
+import { canonicalCommentWatchWriteKey } from "../shared/comment-watch-write-key.js";
 import { canonicalInteger } from "../shared/canonical-integer.js";
 import { parseCanonicalInteger } from "../shared/parse-canonical-integer.js";
 import {
@@ -1641,7 +1642,10 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
     .requiredOption("--task-id <task-id>", "logical watch task ID")
     .requiredOption("--generation <generation>", "watch generation")
     .requiredOption("--lease-id <lease-id>", "task-local batch lease ID")
-    .requiredOption("--write-key <owner-repository>", "共有するowner/repository writer key")
+    .requiredOption(
+      "--write-key <owner/repository[#branch]>",
+      "共有するowner/repositoryまたはowner/repository#percent-encoded-branch",
+    )
     .requiredOption("--json", "JSONで出力")
     .action(
       async (options: {
@@ -1656,10 +1660,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
             options.generation,
           ),
           leaseId: z.uuid().parse(options.leaseId),
-          writeKey: z
-            .string()
-            .regex(/^[^/\s]+\/[^/\s]+$/)
-            .parse(options.writeKey.toLowerCase()),
+          writeKey: canonicalCommentWatchWriteKey(options.writeKey).writeKey,
         };
         const result = await callService("comment.watch.reserveWrite", input, () =>
           getRuntime().service.reserveCommentWatchWriter(

@@ -1450,7 +1450,7 @@ Artifact用の一時ファイルはレビュー対象リポジトリ外に作成
 調査は同一PRのchange leaseを待たず、immutable commitを読み別workerへ渡す。2枠以上なら調査用に1枠を確保する。
 1枠のruntimeでは並行調査できないことを明示する。changeはPRごとに1 active leaseとし、後続依頼を同じPR担当へ
 lease境界で渡す。専用worktreeをPRごとに使い、別PRは並行できる。shared writer keyはhead repository + encoded
-head branchとし、同じbranchを共有するPRは直列化する。branchのpercent-encodingが不正なkeyはclaimとcomment readの前に拒否する。旧repository単位のreservationとも競合させる。
+head branchとし、同じbranchを共有するPRは直列化する。公開CLIの`reserve-write`はdatabaseと同じkeyを受け、repository名だけを小文字化し、branchの大文字小文字とpercent-encodingは同じ正規形にする。branchのpercent-encodingが不正なkeyはclaimとcomment readの前に拒否する。旧repository単位のreservationとも競合させる。
 watchの`reserve-write`は既定の`--purpose code`ではchange laneと最新の投稿許可を検証する。
 `--purpose artifact`はinvestigate laneからも利用でき、投稿の存在と未解決状態を検証して同じ共有branch予約を取得する。
 Artifact予約によってコード変更権限は増えない。予約待ちの後は対象Artifactを再取得してから更新する。
