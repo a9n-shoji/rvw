@@ -261,6 +261,52 @@ function parseGithubRemote(remote: string): { owner: string; repository: string 
   return { owner: match[1], repository: match[2] };
 }
 
+function gitGrepLine(value: string): number {
+  if (!/^[1-9]\d*$/.test(value)) {
+    throw new RvwError("INTERNAL_ERROR", "git grepの行番号が不正です。");
+  }
+  const line = Number(value);
+  if (!Number.isSafeInteger(line)) {
+    throw new RvwError("INTERNAL_ERROR", "git grepの行番号が不正です。");
+  }
+  return line;
+}
+
+export function parseGitGrepOutput(
+  stdout: Buffer,
+  query: string,
+  options: SearchOptions,
+  limit = MAX_SEARCH_RESULTS,
+): { results: Array<Omit<SearchResult, "document">>; offset: number } {
+  const results: Array<Omit<SearchResult, "document">> = [];
+  let offset = 0;
+  while (offset < stdout.length && results.length < limit) {
+    const nul = stdout.indexOf(0, offset);
+    if (nul < 0) break;
+    const filename = stdout.subarray(offset, nul).toString("utf8");
+    const lineSeparator = stdout.indexOf(0, nul + 1);
+    if (lineSeparator < 0) break;
+    const newline = stdout.indexOf(10, lineSeparator + 1);
+    const end = newline < 0 ? stdout.length : newline;
+    const line = gitGrepLine(stdout.subarray(nul + 1, lineSeparator).toString("utf8"));
+    const text = stdout.subarray(lineSeparator + 1, end).toString("utf8");
+    const pathSeparator = filename.indexOf(":");
+    const matches = findFixedStringMatches(text, query, options);
+    if (matches.length === 0) {
+      offset = end + (newline < 0 ? 0 : 1);
+      continue;
+    }
+    results.push({
+      path: pathSeparator < 0 ? filename : filename.slice(pathSeparator + 1),
+      line,
+      text,
+      matches,
+    });
+    offset = end + (newline < 0 ? 0 : 1);
+  }
+  return { results, offset };
+}
+
 export class GitClient {
   async doctor(cwd: string): Promise<{ version: string; repository: RepositoryContext | null }> {
     const version = await runText("git", ["--version"]);
@@ -772,38 +818,13 @@ export class GitClient {
     if (processResult.exitCode === 1) {
       return { results: [], truncated: false, stdoutBytes: 0 };
     }
-    const results: Array<Omit<SearchResult, "document">> = [];
-    let offset = 0;
-    while (offset < processResult.stdout.length && results.length < MAX_SEARCH_RESULTS) {
-      const nul = processResult.stdout.indexOf(0, offset);
-      if (nul < 0) break;
-      const filename = processResult.stdout.subarray(offset, nul).toString("utf8");
-      const lineSeparator = processResult.stdout.indexOf(0, nul + 1);
-      if (lineSeparator < 0) break;
-      const newline = processResult.stdout.indexOf(10, lineSeparator + 1);
-      const end = newline < 0 ? processResult.stdout.length : newline;
-      const line = Number(processResult.stdout.subarray(nul + 1, lineSeparator).toString("utf8"));
-      const text = processResult.stdout.subarray(lineSeparator + 1, end).toString("utf8");
-      const pathSeparator = filename.indexOf(":");
-      const matches = findFixedStringMatches(text, query, options);
-      if (matches.length === 0) {
-        offset = end + (newline < 0 ? 0 : 1);
-        continue;
-      }
-      results.push({
-        path: pathSeparator < 0 ? filename : filename.slice(pathSeparator + 1),
-        line,
-        text,
-        matches,
-      });
-      offset = end + (newline < 0 ? 0 : 1);
-    }
+    const parsed = parseGitGrepOutput(processResult.stdout, query, options);
     return {
-      results,
+      results: parsed.results,
       truncated:
         processResult.stdoutTruncated ||
-        results.length >= MAX_SEARCH_RESULTS ||
-        offset < processResult.stdout.length,
+        parsed.results.length >= MAX_SEARCH_RESULTS ||
+        parsed.offset < processResult.stdout.length,
       stdoutBytes: processResult.stdout.length,
     };
   }
