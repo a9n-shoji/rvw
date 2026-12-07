@@ -742,7 +742,7 @@ async function waitForPending(database, options) {
 
 function normalizeWriteKey(writeKey) {
   if (typeof writeKey !== "string" || !/^[^/#\s]+\/[^/#\s]+(?:#[^/#\s]+)?$/.test(writeKey)) {
-    fail("--write-key must be owner/repository");
+    fail("--write-key must be owner/repository or owner/repository#percent-encoded-branch");
   }
   const [repositoryKey, branchKey] = writeKey.split("#");
   if (!branchKey) return repositoryKey.toLowerCase();
@@ -751,7 +751,7 @@ function normalizeWriteKey(writeKey) {
     decoded = decodeURIComponent(branchKey);
   } catch (error) {
     if (!(error instanceof URIError)) throw error;
-    fail("--write-key must be owner/repository");
+    fail("--write-key must be owner/repository or owner/repository#percent-encoded-branch");
   }
   return repositoryKey.toLowerCase() + `#${encodeURIComponent(decoded)}`;
 }

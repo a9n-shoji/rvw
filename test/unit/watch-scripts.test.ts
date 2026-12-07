@@ -766,7 +766,9 @@ describe("rvw-watch-comments bundled scripts", () => {
 
     expect(rejected.status).toBe(1);
     const failure = JSON.parse(rejected.stderr) as { error?: unknown };
-    expect(failure.error).toBe("Error: --write-key must be owner/repository");
+    expect(failure.error).toBe(
+      "Error: --write-key must be owner/repository or owner/repository#percent-encoded-branch",
+    );
     expect(rejected.stderr).not.toContain("URIError");
     expect(
       readFakeCalls(fake.log).some((call) => ["get", "reply", "edit"].includes(call.args[1]!)),
