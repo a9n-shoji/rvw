@@ -367,6 +367,8 @@ export async function completeBackgroundOpen(
 
 export interface TerminationSignalSession {
   readonly stopped: Promise<ServerShutdownReason>;
+  /** True once the first signal or `requestStop()` has been accepted. */
+  readonly stopRequested: boolean;
   requestStop(): void;
   release(): void;
 }
@@ -389,6 +391,9 @@ export function captureTerminationSignals(): TerminationSignalSession {
   let released = false;
   return {
     stopped,
+    get stopRequested() {
+      return reason !== undefined;
+    },
     requestStop: () => finish("stop-command"),
     release() {
       if (released) return;
@@ -419,6 +424,9 @@ export async function openBrowserUnlessStopped(
   signals: TerminationSignalSession,
   open: () => Promise<unknown>,
 ): Promise<void> {
+  // Startup can already have accepted SIGINT/SIGTERM before this wait. Launching then
+  // would open a tab onto a runtime that is about to close.
+  if (signals.stopRequested) return;
   let browserFailure: unknown;
   const opening = open().then(
     () => "opened" as const,

@@ -81,6 +81,18 @@ describe("termination signal owner", () => {
     expect(process.listenerCount("SIGTERM")).toBe(before.sigterm);
   });
 
+  it("does not launch the browser once shutdown was already requested", async () => {
+    const open = vi.fn(() => Promise.resolve());
+    await runWithTerminationSignals(
+      async (signals) => {
+        signals.requestStop();
+        await openBrowserUnlessStopped(signals, open);
+      },
+      () => undefined,
+    );
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("stops for an explicit request without waiting for the browser", async () => {
     const before = process.listenerCount("SIGINT");
     const browser = Promise.withResolvers<void>();
