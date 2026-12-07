@@ -287,7 +287,9 @@ empty fileは従来どおり明示的に扱う。
 - focused document paneで`Cmd` / `Ctrl`+`F`を押すと、そのpane右上へVS Code型の検索widgetを重ねる。
   検索対象は現在表示中の文書本文だけとし、tab、viewer control、inline commentは含めない。左右paneはquery、
   option、現在位置を独立して持つ。fixed-string、case-insensitive、部分一致を既定とし、match case、whole word、
-  regular expressionを明示toggleできる。入力中に全一致と現在位置を表示・highlightし、前後button、`Enter` /
+  regular expressionを明示toggleできる。whole wordは文字・数字・`_`をword characterとし、
+  supplementary-planeの文字も1文字として境界を判定する。一致の端がword character同士の間にある場合だけ除外し、
+  repository searchと同じ規則をpane findにも使う。入力中に全一致と現在位置を表示・highlightし、前後button、`Enter` /
   `Shift+Enter`、`F3` / `Shift+F3`で末尾と先頭をwrapして移動する。`Escape`で閉じてpaneへfocusを戻し、
   `Cmd` / `Ctrl`+`Shift`+`F`のrepository本文検索とは混同しない。表示中の文書がsame-origin iframeへ登録した
   static visual本文も同じ検索順序・件数・前後移動へ含め、highlightは各child documentのregistryへ描画する。

@@ -19,6 +19,30 @@ describe("pane find", () => {
     });
   });
 
+  it("treats a supplementary-plane letter as part of the word", () => {
+    const supplementaryLetter = "\u{10348}";
+    expect(
+      findPaneTextMatches(`cat${supplementaryLetter} cat`, "cat", {
+        ...defaults,
+        matchCase: true,
+        wholeWord: true,
+      }).matches,
+    ).toEqual([{ start: supplementaryLetter.length + 4, end: supplementaryLetter.length + 7 }]);
+  });
+
+  it("uses the same word edge as repository search for a non-word query", () => {
+    expect(
+      findPaneTextMatches("a-b - c", "-", {
+        ...defaults,
+        matchCase: true,
+        wholeWord: true,
+      }).matches,
+    ).toEqual([
+      { start: 1, end: 2 },
+      { start: 4, end: 5 },
+    ]);
+  });
+
   it("supports case-sensitive whole-word matching", () => {
     expect(
       findPaneTextMatches("Fixture fixture fixtureSearch", "fixture", {
