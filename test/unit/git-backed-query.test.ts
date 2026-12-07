@@ -80,7 +80,7 @@ describe("git-backed query invalidation", () => {
     ["comments", pullRequestId],
     ["structures", pullRequestId],
     ["walkthrough", pullRequestId, "walkthrough-id"],
-    ["walkthrough-comment-placements", "walkthrough-id"],
+    ["walkthrough-comment-placements", pullRequestId, "walkthrough-id"],
     [
       "comment-placements",
       "document",

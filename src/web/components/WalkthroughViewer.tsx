@@ -937,6 +937,7 @@ export function WalkthroughViewer({
   const placementQuery = useQuery({
     queryKey: [
       "walkthrough-comment-placements",
+      walkthrough.pullRequestId,
       walkthrough.id,
       walkthrough.body,
       placementComments.map((comment) => [comment.id, comment.target]),

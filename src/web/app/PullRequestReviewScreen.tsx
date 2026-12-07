@@ -112,6 +112,7 @@ import {
   moveCommentDraftsForWorkspaceTransition,
 } from "../comment-draft-store.js";
 import { deriveDocumentViewerState, type ReferenceDisplayState } from "../document-viewer-state.js";
+import { useRefreshFailedPlacementCaches } from "../failed-placement-refresh.js";
 import { gitBackedQueryBelongsToPullRequest } from "../git-backed-query.js";
 import {
   cancelAndInvalidateQueries,
@@ -1660,6 +1661,12 @@ export function PullRequestReviewScreen({
         : undefined,
   });
   const comments = commentsQuery.data?.comments ?? [];
+  useRefreshFailedPlacementCaches(
+    queryClient,
+    pullRequestId,
+    commentsQuery.data?.comments,
+    commentsQuery.isSuccess,
+  );
   const unresolvedCommentCount = comments.filter((comment) => !comment.resolvedAt).length;
   const walkthroughsQuery = useQuery({
     queryKey: ["walkthroughs", pullRequestId],
@@ -1977,7 +1984,7 @@ export function PullRequestReviewScreen({
           queryKey: ["pull-request", pullRequestId],
           exact: true,
         });
-        await invalidateFailedPlacementQueries(queryClient);
+        await invalidateFailedPlacementQueries(queryClient, pullRequestId);
         return;
       }
       const revisionSnapshot: ChangeSequenceResponse = {
@@ -1994,7 +2001,7 @@ export function PullRequestReviewScreen({
       }
       queryClient.setQueryData<ChangeSequenceResponse>(["change-sequence"], revisionSnapshot);
       queryClient.setQueryData(["pull-request", pullRequestId], result);
-      await invalidateFailedPlacementQueries(queryClient);
+      await invalidateFailedPlacementQueries(queryClient, pullRequestId);
       const commitRangeUnchanged =
         refreshStart.commitRangeInteractionRevision === commitRangeInteractionRevision.current;
       const wasAtLatest = refreshStart.selectedOid === refreshStart.latestHeadOid;

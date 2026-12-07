@@ -1183,7 +1183,11 @@ viewerのplacementは
 missing IDは`missingCommentIds`へ明示する。viewerが保持するPR内comment全件を一requestへ渡せるものとし、
 comment ID件数にUIより小さい固定上限を設けない。別PRのcommentは混在させない。destination自体が利用不能な場合と
 予期しない内部errorはbatch全体を失敗させる。一方、保持refの外部削除などcomment固有のsource取得失敗は
-そのcommentの`failures`へdestinationとserialized errorを返し、他commentのplacementを維持する。document viewerはnew/oldを
+そのcommentの`failures`へdestinationとserialized errorを返し、他commentのplacementを維持する。失敗を含む
+placement cacheはquery key名にかかわらず同じ失敗batchとして扱う。再解決は各viewerのマウントではなく、そのPRの
+comment集合が置き換わったときの一度と、明示refreshのときに行う。対象はそのPRに属する失敗cacheだけで、表示中でない
+documentやWalkthroughのcacheも含む。失敗のないcacheは再実行しない。Walkthrough placementのquery keyはpull request IDを
+含み、別PRの失敗cacheを巻き込まない。document viewerはnew/oldを
 同じ一requestへ含め、repository paneにはrepository-file commentだけ、`Pull Request.md` paneには
 pull-request-markdown commentだけを渡してpaneごとに最大1回とする。展開中sidebarは未解決／解決済みfilterと
 独立した全non-PR comment集合に対して最大1回とし、sidebarを閉じている間は呼ばない。sidebarのplacement identityは
@@ -1198,8 +1202,8 @@ PR Markdown targetがある場合だけtitle/bodyから導出したcontent finge
 resolverはrequest内でcommit availability、source/destination pairのchanged files、PR/OID/pathのdocumentを
 Promiseごと共有し、最大4commentの固定並列度で処理する。cacheへPromiseを登録してからawaitし、同じGit処理の
 同時missを重複起動しない。
-item failureは成功cacheに含まれるため、affected threadに明示的な再試行を表示する。GitHub同期成功時もfailureを含む
-placement queryだけをinvalidateする。optimistic annotationはbatchが当該commentの成功、failure、missingを返した時点で終了し、
+item failureは成功cacheに含まれるため、affected threadに明示的な再試行を表示する。GitHub同期成功時も、そのPRの
+failureを含むplacement queryだけをinvalidateする。別PRの失敗cacheは対象にしない。optimistic annotationはbatchが当該commentの成功、failure、missingを返した時点で終了し、
 outdatedまたはfailureなら仮の行表示を残さない。
 
 ### 6.5 Comment navigationとコピー
