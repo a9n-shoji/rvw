@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { runRvw, successfulJson } from "./rvw-command.mjs";
 
-function fail(message) {
-  throw new Error(message);
+function fail(message, domain) {
+  const error = new Error(message);
+  if (typeof domain === "string") error.domain = domain;
+  throw error;
 }
 
 function parseOptions(values) {
@@ -59,21 +61,6 @@ function write(value) {
 
 function waitFor(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
-// Test-only handshake. A comment-posted ingest waits until a concurrent verify
-// releases it, so tests can overlap authority verification with that commit.
-async function waitForIngestGate(frame) {
-  const gate = process.env.RVW_WATCH_TEST_INGEST_GATE;
-  if (!gate || frame?.type !== "comment-posted") return;
-  const waiting = path.join(gate, "waiting");
-  const release = path.join(gate, "release");
-  writeFileSync(waiting, "waiting");
-  const deadline = Date.now() + 4_000;
-  while (!existsSync(release)) {
-    if (Date.now() >= deadline) fail("Timed out waiting for the test ingest gate");
-    await waitFor(5);
-  }
 }
 
 function openState(statePath, create) {
@@ -465,6 +452,7 @@ async function verifyOwnership(database) {
   if (!successfulJson(result)) {
     fail(
       `rvw watch task verification failed: ${rvwCommandFailure("comment watch-task verify", result)}`,
+      result.json?.error?.code === "WATCH_TASK_SUPERSEDED" ? "authority" : undefined,
     );
   }
   if (
@@ -473,7 +461,7 @@ async function verifyOwnership(database) {
     result.json.databaseId !== authority.databaseId ||
     result.json.status !== "active"
   ) {
-    fail("rvw watch task verification returned a different authority");
+    fail("rvw watch task verification returned a different authority", "authority");
   }
   return authority;
 }
@@ -1275,7 +1263,6 @@ async function main() {
     }
     if (command === "ingest") {
       const frame = await readInput();
-      await waitForIngestGate(frame);
       const result =
         frame.type === "ready"
           ? ingestReady(database, frame)
@@ -1387,6 +1374,8 @@ async function main() {
 try {
   await main();
 } catch (error) {
-  process.stderr.write(`${JSON.stringify({ ok: false, error: String(error) })}\n`);
+  const body = { ok: false, error: String(error) };
+  if (typeof error?.domain === "string") body.domain = error.domain;
+  process.stderr.write(`${JSON.stringify(body)}\n`);
   process.exitCode = 1;
 }

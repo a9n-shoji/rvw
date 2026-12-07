@@ -1,12 +1,5 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -52,23 +45,8 @@ function createFakeRvw(directory: string): { script: string; log: string } {
   writeFileSync(
     script,
     String.raw`import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 const args = process.argv.slice(2);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-function readCursor() {
-  if (!process.env.FAKE_RVW_STATE_PATH) return null;
-  let state;
-  try {
-    state = new DatabaseSync(process.env.FAKE_RVW_STATE_PATH, { readOnly: true });
-    state.exec("PRAGMA busy_timeout = 2000;");
-    return state.prepare("SELECT value FROM meta WHERE key = 'cursor'").get()?.value ?? null;
-  } catch {
-    return null;
-  } finally {
-    state?.close();
-  }
-}
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const parsedInput = input ? JSON.parse(input) : null;
@@ -99,8 +77,7 @@ if (args[0] === "protocol") {
   if (
     args[2] === "verify" &&
     process.env.FAKE_RVW_STATE_PATH &&
-    process.env.FAKE_RVW_SUPERSEDE_AFTER_CURSOR &&
-    !process.env.FAKE_RVW_STALE_VERIFY_GATE
+    process.env.FAKE_RVW_SUPERSEDE_AFTER_CURSOR
   ) {
     const state = new DatabaseSync(process.env.FAKE_RVW_STATE_PATH, { readOnly: true });
     try {
@@ -111,29 +88,23 @@ if (args[0] === "protocol") {
       state.close();
     }
   }
+  const staleBudget = Number(process.env.FAKE_RVW_STALE_AUTHORITY_VERIFIES ?? "");
+  const staleCountPath = process.env.FAKE_RVW_STALE_AUTHORITY_COUNT;
+  let allowStaleAuthority = false;
   if (
     args[2] === "verify" &&
-    process.env.FAKE_RVW_STALE_VERIFY_GATE &&
-    process.env.FAKE_RVW_SUPERSEDE_AFTER_CURSOR
+    supersededAtCursor &&
+    Number.isInteger(staleBudget) &&
+    staleBudget > 0 &&
+    staleCountPath
   ) {
-    const gate = process.env.FAKE_RVW_STALE_VERIFY_GATE;
-    const supersede = process.env.FAKE_RVW_SUPERSEDE_AFTER_CURSOR;
-    const active = {
-      ok: true,
-      databaseId: "0123456789abcdef0123456789abcdef",
-      taskId: args[taskIndex + 1],
-      generation: generationIndex < 0 ? 1 : Number(args[generationIndex + 1]),
-      status: "active"
-    };
-    if (readCursor() === supersede) {
-      json({ ok: false, error: { code: "WATCH_TASK_SUPERSEDED", message: "superseded" } }, 2);
-    } else if (existsSync(path.join(gate, "waiting"))) {
-      writeFileSync(path.join(gate, "release"), "go");
-      const deadline = Date.now() + 4000;
-      while (Date.now() < deadline && readCursor() !== supersede) await sleep(5);
-      json(active);
-    } else json(active);
-  } else if (args[2] === "verify" && supersededAtCursor) {
+    const used = existsSync(staleCountPath) ? Number(readFileSync(staleCountPath, "utf8")) : 0;
+    if (used < staleBudget) {
+      writeFileSync(staleCountPath, String(used + 1));
+      allowStaleAuthority = true;
+    }
+  }
+  if (args[2] === "verify" && supersededAtCursor && !allowStaleAuthority) {
     json({ ok: false, error: { code: "WATCH_TASK_SUPERSEDED", message: "superseded" } }, 2);
   } else if (args[2] === "reserve-write") {
     if (process.env.FAKE_RVW_RESERVE_SUPERSEDED === "1") {
@@ -760,25 +731,41 @@ describe("rvw-watch-comments bundled scripts", () => {
     });
   });
 
-  it("stops with a state verification failure when verify overlaps the superseding ingest", () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-superseded-overlap-"));
-    const gate = path.join(directory, "gate");
-    mkdirSync(gate);
+  it("classifies an authority failure inside auto-ack as a state verification failure", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-authority-domain-"));
     const fake = createFakeRvw(directory);
     const state = path.join(directory, "task.db");
     runState(state, "init");
     activateState(state, fake);
+    runState(state, "ingest", [], {
+      type: "ready",
+      databaseId: "0123456789abcdef0123456789abcdef",
+      cursor: "cursor-0",
+      anchoredAtCurrent: true,
+    });
+    runState(state, "ingest", [], {
+      type: "comment-posted",
+      cursor: "cursor-1",
+      event: {
+        sequence: 1,
+        postId: "human-post",
+        commentRef: "rvw://comment/comment-1",
+        pullRequestUrl: "https://github.com/acme/repo/pull/1",
+        createdAt: "2026-08-20T00:00:00.000Z",
+        deleted: false,
+      },
+    });
 
     const result = spawnSync(process.execPath, [driverScript, state, "--auto-ack"], {
       encoding: "utf8",
-      timeout: 15_000,
       env: {
         ...fakeEnvironment(fake),
         FAKE_RVW_STATE_PATH: state,
         FAKE_RVW_SUPERSEDE_AFTER_CURSOR: "cursor-1",
-        FAKE_RVW_STALE_VERIFY_GATE: gate,
-        RVW_WATCH_TEST_INGEST_GATE: gate,
-        RVW_WATCH_AUTO_ACK_POLL_MS: "10",
+        // The driver verifies at startup and again before listing. Those two succeed
+        // so auto-ack is the process that observes the lost authority.
+        FAKE_RVW_STALE_AUTHORITY_VERIFIES: "2",
+        FAKE_RVW_STALE_AUTHORITY_COUNT: path.join(directory, "stale-verifies"),
       },
     });
 
@@ -787,11 +774,16 @@ describe("rvw-watch-comments bundled scripts", () => {
       .trim()
       .split("\n")
       .findLast((line) => line.startsWith("{"));
-    const failure = JSON.parse(failureLine ?? "") as { error?: unknown; exitCode?: unknown };
+    const failure = JSON.parse(failureLine ?? "") as {
+      error?: unknown;
+      exitCode?: unknown;
+      details?: { json?: { domain?: unknown } };
+    };
     expect(failure).toMatchObject({
       ok: false,
       exitCode: 22,
       error: "watch-state verify failed",
+      details: { json: { domain: "authority" } },
     });
     expect(
       readFakeCalls(fake.log).some((call) => ["get", "reply", "edit"].includes(call.args[1]!)),

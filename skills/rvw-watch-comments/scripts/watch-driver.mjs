@@ -243,6 +243,11 @@ async function dispatchAutoAck(state, pullRequest, authorLabel, lane) {
   if (authorLabel !== null) args.push("--author-label", authorLabel);
   const result = await runNodeScript(autoAckScript, args);
   if (result.code !== 0 || !result.json?.ok) {
+    // Authority loss is a state failure even when auto-ack observes it. DB fencing
+    // already refuses the claim; the exit code must not depend on which process noticed.
+    if (result.json?.domain === "authority") {
+      throw new DriverError("watch-state verify failed", EXIT_INGEST, result);
+    }
     throw new DriverError(`auto-ack failed for ${pullRequest}`, EXIT_AUTO_ACK, result);
   }
   if (result.json.type === "acknowledged") {
@@ -277,10 +282,6 @@ async function dispatchPendingAutoAcks(state, maxInFlight, authorLabel) {
   for (const batch of pending) {
     if (available === 0) break;
     if (batch.lane === "change" && changes >= changeLimit) continue;
-    // The pending event and its cursor commit together. Verify again after that
-    // read, immediately before claim, so a supersede already visible in this list
-    // stops the driver here instead of starting auto-ack.
-    await stateCommand(state, "verify");
     await dispatchAutoAck(state, batch.pullRequest, authorLabel, batch.lane);
     available -= 1;
     if (batch.lane === "change") changes += 1;

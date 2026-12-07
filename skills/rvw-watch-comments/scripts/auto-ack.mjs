@@ -9,9 +9,10 @@ const MAX_AUTHOR_LABEL_CHARACTERS = 100;
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const stateScript = path.join(scriptDirectory, "watch-state.mjs");
 
-function fail(message, details) {
+function fail(message, details, domain) {
   const error = new Error(message);
   error.details = details;
+  if (typeof domain === "string") error.domain = domain;
   throw error;
 }
 
@@ -57,7 +58,17 @@ async function runState(state, command, args = [], input) {
     // Report the original output below.
   }
   if (code !== 0 || !json?.ok) {
-    fail(`watch-state ${command} failed`, { code, stdout: stdoutText, stderr: stderrText });
+    let reported = null;
+    try {
+      reported = JSON.parse(stderrText);
+    } catch {
+      // Keep the raw stderr in the failure details.
+    }
+    fail(
+      `watch-state ${command} failed`,
+      { code, stdout: stdoutText, stderr: stderrText },
+      typeof reported?.domain === "string" ? reported.domain : undefined,
+    );
   }
   return json;
 }
@@ -316,6 +327,7 @@ async function main() {
       `${JSON.stringify({
         ok: false,
         error: error instanceof Error ? error.message : String(error),
+        ...(typeof error?.domain === "string" ? { domain: error.domain } : {}),
         details: error?.details ?? null,
         leaseFailure,
       })}\n`,
