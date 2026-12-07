@@ -710,6 +710,32 @@ describe("explicit runtime stop", () => {
     },
   );
 
+  it.skipIf(!unixSocketsAvailable)(
+    "does not delete a listening socket that resets when its owner is unknown",
+    async () => {
+      const server = net.createServer((socket) => {
+        socket.destroy();
+      });
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(socketPath, () => resolve());
+      });
+      cleanups.push(
+        () =>
+          new Promise<void>((resolve) => {
+            server.close(() => resolve());
+          }),
+      );
+      const before = statSync(socketPath);
+      expect(before.isSocket()).toBe(true);
+      await expect(stopRuntime(databasePath, stopOptions)).rejects.toThrow();
+      const after = statSync(socketPath);
+      expect(after.isSocket()).toBe(true);
+      expect(after.ino).toBe(before.ino);
+      expect(existsSync(`${socketPath}.owner`)).toBe(false);
+    },
+  );
+
   it("does not report success when the owner lock disappears but the socket path remains", async () => {
     writeFileSync(socketPath, "remaining socket");
     writeFileSync(`${socketPath}.owner`, JSON.stringify({ pid: process.pid, token: ownerToken }), {
