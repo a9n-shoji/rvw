@@ -54,3 +54,19 @@ export function findFixedStringMatches(
   }
   return matches;
 }
+
+/** Keep earlier groups first. A full exact read is not truncated; a leftover item is. */
+export function takeSearchResults<T>(
+  groups: readonly (readonly T[])[],
+  limit: number,
+  truncated = false,
+): { results: T[]; truncated: boolean } {
+  const results: T[] = [];
+  for (const group of groups) {
+    for (const item of group) {
+      if (results.length >= limit) return { results, truncated: true };
+      results.push(item);
+    }
+  }
+  return { results, truncated };
+}

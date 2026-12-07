@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findFixedStringMatches } from "../../src/domain/search.js";
+import { findFixedStringMatches, takeSearchResults } from "../../src/domain/search.js";
 
 describe("fixed-string search matching", () => {
   it("finds every non-overlapping occurrence with case-insensitive matching", () => {
@@ -40,6 +40,21 @@ describe("fixed-string search matching", () => {
         wholeWord: true,
       }),
     ).toEqual([]);
+  });
+
+  it("keeps an exact full result and marks only a leftover item truncated", () => {
+    expect(takeSearchResults([["a", "b"]], 2, false)).toEqual({
+      results: ["a", "b"],
+      truncated: false,
+    });
+    expect(takeSearchResults([["a", "b"], ["c"]], 2, false)).toEqual({
+      results: ["a", "b"],
+      truncated: true,
+    });
+    expect(takeSearchResults([["a"]], 2, true)).toEqual({
+      results: ["a"],
+      truncated: true,
+    });
   });
 
   it("treats regular-expression characters as literals", () => {

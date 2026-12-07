@@ -346,6 +346,14 @@ export function parseGitGrepOutput(
   return { results, offset };
 }
 
+export function gitGrepWasTruncated(
+  parsed: { offset: number },
+  stdoutByteLength: number,
+  stdoutTruncated: boolean,
+): boolean {
+  return stdoutTruncated || parsed.offset < stdoutByteLength;
+}
+
 export class GitClient {
   private gitProcess(
     executable: string,
@@ -926,10 +934,11 @@ export class GitClient {
     );
     return {
       results: parsed.results,
-      truncated:
-        processResult.stdoutTruncated ||
-        parsed.results.length >= MAX_SEARCH_RESULTS ||
-        parsed.offset < processResult.stdout.length,
+      truncated: gitGrepWasTruncated(
+        parsed,
+        processResult.stdout.length,
+        processResult.stdoutTruncated,
+      ),
       stdoutBytes: processResult.stdout.length,
     };
   }

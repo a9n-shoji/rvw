@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseGitGrepOutput } from "../../src/infrastructure/git/git-client.js";
+import {
+  gitGrepWasTruncated,
+  parseGitGrepOutput,
+} from "../../src/infrastructure/git/git-client.js";
 
 const options = { matchCase: true, wholeWord: false };
 
@@ -102,6 +105,21 @@ describe("git grep lines", () => {
       },
     ]);
     expect(parsed.offset).toBe(stdout.length);
+  });
+
+  it("does not treat a fully read exact cap as truncated", () => {
+    const stdout = Buffer.concat([
+      record("abc:a.txt", "1", "needle"),
+      record("abc:b.txt", "1", "needle"),
+    ]);
+    const exact = parseGitGrepOutput(stdout, "needle", options, 2);
+    expect(exact.results).toHaveLength(2);
+    expect(gitGrepWasTruncated(exact, stdout.length, false)).toBe(false);
+
+    const capped = parseGitGrepOutput(stdout, "needle", options, 1);
+    expect(capped.results).toHaveLength(1);
+    expect(gitGrepWasTruncated(capped, stdout.length, false)).toBe(true);
+    expect(gitGrepWasTruncated(exact, stdout.length, true)).toBe(true);
   });
 
   it("rejects a line that is not a positive integer", () => {
