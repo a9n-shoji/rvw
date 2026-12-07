@@ -117,7 +117,7 @@ import {
   MAX_CODE_REFERENCES,
   MAX_WALKTHROUGH_TITLE_CHARACTERS,
 } from "../shared/constants.js";
-import { findFixedStringMatches } from "../domain/search.js";
+import { findFixedStringMatches, takeSearchResults } from "../domain/search.js";
 import { asRvwError, RvwError, type SerializedRvwError } from "../shared/errors.js";
 import {
   canonicalGitHubAttachmentUrl,
@@ -1490,19 +1490,17 @@ export class RvwService {
     );
     await this.assertCommitAvailable(pullRequest, oid);
     const prMarkdown = buildPullRequestMarkdown(pullRequest.latestTitle, pullRequest.latestBody);
-    const results: SearchResponse["results"] = [];
+    const markdownResults: SearchResponse["results"] = [];
     for (const [index, line] of prMarkdown.split("\n").entries()) {
       const matches = findFixedStringMatches(line, query, options);
-      if (matches.length > 0) {
-        results.push({
-          document: { kind: "pull-request-markdown", pullRequestId },
-          path: "Pull Request.md",
-          line: index + 1,
-          text: line,
-          matches,
-        });
-      }
-      if (results.length >= MAX_SEARCH_RESULTS) break;
+      if (matches.length === 0) continue;
+      markdownResults.push({
+        document: { kind: "pull-request-markdown", pullRequestId },
+        path: "Pull Request.md",
+        line: index + 1,
+        text: line,
+        matches,
+      });
     }
     const gitResult = await this.git.search(
       pullRequest.localRepositoryPath,
@@ -1511,24 +1509,27 @@ export class RvwService {
       options,
       signal,
     );
-    for (const result of gitResult.results) {
-      if (results.length >= MAX_SEARCH_RESULTS) break;
-      results.push({
-        ...result,
-        document: { kind: "repository-file", pullRequestId, sourceOid: oid, path: result.path },
-      });
-    }
+    const combined = takeSearchResults(
+      [
+        markdownResults,
+        gitResult.results.map((result) => ({
+          ...result,
+          document: {
+            kind: "repository-file" as const,
+            pullRequestId,
+            sourceOid: oid,
+            path: result.path,
+          },
+        })),
+      ],
+      MAX_SEARCH_RESULTS,
+      gitResult.truncated,
+    );
     return {
       pullRequestContentFingerprint: contentFingerprint,
-      results,
-      matchCount: results.reduce((count, result) => count + result.matches.length, 0),
-      truncated:
-        gitResult.truncated ||
-        (results.length >= MAX_SEARCH_RESULTS &&
-          (gitResult.results.length > 0 ||
-            prMarkdown
-              .split("\n")
-              .some((line) => findFixedStringMatches(line, query, options).length > 0))),
+      results: combined.results,
+      matchCount: combined.results.reduce((count, result) => count + result.matches.length, 0),
+      truncated: combined.truncated,
       limits: {
         queryBytes: MAX_SEARCH_QUERY_BYTES,
         resultCount: MAX_SEARCH_RESULTS,
