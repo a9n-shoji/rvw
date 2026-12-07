@@ -1548,6 +1548,71 @@ describe("RvwDatabase", () => {
     database.close();
   });
 
+  it("keeps one pull request when GitHub changes the owner or repository spelling", () => {
+    const filePath = path.join(
+      mkdtempSync(path.join(os.tmpdir(), "rvw-pr-identity-")),
+      "rvw.sqlite",
+    );
+    const database = new RvwDatabase({ filePath, migrationsDirectory: "./migrations" });
+    const repository = { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" };
+    const saved = database.upsertPullRequest(github, repository, "c".repeat(40));
+    const comment = database.createComment({
+      pullRequestId: saved.id,
+      createdHeadOid: github.headOid,
+      target: { kind: "pull-request" },
+      body: "Still on this pull request.",
+    });
+
+    const renamed = database.upsertPullRequest(
+      {
+        ...github,
+        owner: "Acme",
+        repository: "Review-Repo",
+        url: "https://github.com/Acme/Review-Repo/pull/7",
+      },
+      repository,
+      "c".repeat(40),
+    );
+
+    expect(renamed.id).toBe(saved.id);
+    expect(renamed).toMatchObject({ owner: "Acme", repository: "Review-Repo" });
+    expect(database.getComment(comment.id)?.pullRequestId).toBe(saved.id);
+    expect(database.findPullRequestByIdentity("ACME", "review-repo", 7)?.id).toBe(saved.id);
+    expect(database.listPullRequests().filter((item) => item.number === 7)).toHaveLength(1);
+    expect(
+      database.listCommentFeed({
+        status: "all",
+        hideClosedOrMerged: false,
+        repository: "acme/REVIEW-REPO",
+        pullRequestId: "",
+        search: "",
+        limit: 20,
+      }).totalComments,
+    ).toBe(1);
+    database.close();
+
+    const raw = new DatabaseSync(filePath);
+    expect(() => {
+      raw
+        .prepare(
+          `INSERT INTO pull_requests(
+            id, host, owner, repository, number, github_url, local_repository_path, git_common_dir,
+            latest_title, latest_body, latest_base_ref_name, latest_head_ref_name,
+            latest_base_oid, latest_head_oid, github_updated_at, fetched_at, created_at, updated_at,
+            latest_comparison_base_oid
+          )
+          SELECT
+            'second-id', host, 'ACME', 'REVIEW-REPO', number, github_url, local_repository_path,
+            git_common_dir, latest_title, latest_body, latest_base_ref_name, latest_head_ref_name,
+            latest_base_oid, latest_head_oid, github_updated_at, fetched_at, created_at, updated_at,
+            latest_comparison_base_oid
+          FROM pull_requests`,
+        )
+        .run();
+    }).toThrow(/UNIQUE constraint failed/);
+    raw.close();
+  });
+
   it("advances Pull Request revisions only for semantic metadata and content changes", () => {
     const database = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
     const repository = { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" };

@@ -17,6 +17,22 @@ function isConnectionError(error: unknown): boolean {
   return error instanceof ApiError && error.code === "LOCAL_SERVER_UNAVAILABLE";
 }
 
+/** One menu entry per repository. Different saved spellings stay one choice. */
+export function repositoryFilterOptions(
+  pullRequests: readonly { owner: string; repository: string }[],
+): string[] {
+  const options: string[] = [];
+  const seen = new Set<string>();
+  for (const pullRequest of pullRequests) {
+    const label = `${pullRequest.owner}/${pullRequest.repository}`;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    options.push(label);
+  }
+  return options;
+}
+
 export function commentReviewUrl(comment: ReviewComment, extra?: Record<string, string>): string {
   const url = new URL(window.location.href);
   url.hash = "";
@@ -450,6 +466,10 @@ export function CommentFeedScreen({
     setDefaultExpanded(expanded);
     setExpansions({});
   };
+  const repositoryOptions = repositoryFilterOptions(options);
+  const selectedRepository =
+    repositoryOptions.find((repo) => repo.toLowerCase() === filters.repository.toLowerCase()) ??
+    filters.repository;
   return (
     <main className="pull-request-list-screen comment-feed-screen">
       <header className="pull-request-list-header">
@@ -497,13 +517,13 @@ export function CommentFeedScreen({
             リポジトリ
             <select
               aria-label="リポジトリ"
-              value={filters.repository}
+              value={selectedRepository}
               onChange={(event) =>
                 setFilters({ ...filters, repository: event.target.value, pullRequestId: "" })
               }
             >
               <option value="">すべてのリポジトリ</option>
-              {[...new Set(options.map((pr) => `${pr.owner}/${pr.repository}`))].map((repo) => (
+              {repositoryOptions.map((repo) => (
                 <option key={repo}>{repo}</option>
               ))}
             </select>
@@ -519,7 +539,9 @@ export function CommentFeedScreen({
               {options
                 .filter(
                   (pr) =>
-                    !filters.repository || `${pr.owner}/${pr.repository}` === filters.repository,
+                    !filters.repository ||
+                    `${pr.owner}/${pr.repository}`.toLowerCase() ===
+                      filters.repository.toLowerCase(),
                 )
                 .map((pr) => (
                   <option key={pr.id} value={pr.id}>

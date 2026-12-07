@@ -1774,6 +1774,10 @@ CREATE TABLE pull_requests (
   UNIQUE(host, owner, repository, number)
 );
 
+GitHubのownerとrepositoryは大文字小文字を区別しない。`lower(owner)`と`lower(repository)`の
+unique indexが同じPull Requestを一行に保つ。綴りだけが変わった同期は、その行と配下のcommentを
+GitHubが返した最新の綴りへ更新する。
+
 CREATE TABLE comments (
   id TEXT PRIMARY KEY,
   pull_request_id TEXT NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
@@ -2021,6 +2025,7 @@ review commentは取り込まない。PR全体、PR本文、repository file / li
   threadだけを閉じた場合はrootの抜粋、返信数、状態、下書きの有無を残す。後から追加表示するgroupにも全体指定を適用する。
 - 状態（未解決が既定／解決済み／すべて）、repository、PR、Closed / Merged非表示（既定ON）、
   root / reply本文のliteralな部分一致検索で絞る。英字はcase-insensitiveとし、返信だけに一致しても会話全体を表示する。
+  repository条件の`owner/repository`も大文字小文字を区別しない。
   状態未取得のPRは除外しない。該当threadのないgroupは表示しない。
 - groupとその中のthreadは最終post作成日時の降順、同日時は永続IDの降順。解決／再開やpost編集の日時で
   並びを変えない。本文・状態はpollとmutation結果で更新するが、表示中のgroup / thread順とfilter membershipは
