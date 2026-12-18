@@ -34,6 +34,9 @@ pnpm build
 pnpm test:package
 ```
 
+Linuxでは、日本語フォントを埋め込んでいないPDFの描画も検証します。
+日本語フォントがない環境では `pnpm exec playwright install --with-deps chromium` で準備できます。
+
 `test:package` はビルドしてtarballを作り、一時ディレクトリへインストールして、
 checkout外からCLI、migration、画面、同梱Skillを確認します。
 PRのCIではLinux、main更新時とリリース時はmacOS / Linux / Windowsでパッケージの動作を確認します。

@@ -35,7 +35,10 @@ maps retain mappings and rvw source text while omitting duplicate dependency sou
 
 Keep the 16 megapixel image limit. PDF.js 6.5.438 can resolve a render after the worker has
 reported an error or returned a missing image. Pin and patch the display module to reject these
-renders so the viewer can show a page error. Recheck the patch on upgrade against the Japanese,
+renders so the viewer can show a page error. CMaps still need system fonts for unembedded
+Japanese text. Report visible kana or Han glyphs that measure zero ink height, while allowing
+invisible OCR layers. Run Chromium with its Japanese font dependency in CI.
+Recheck the patch on upgrade against the Japanese,
 CCITT, failed decoder and oversized scan tests. Save page-relative positions and zoom by pane
 and document revision, releasing the underlying PDF when the tab is inactive.
 

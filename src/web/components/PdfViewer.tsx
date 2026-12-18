@@ -270,7 +270,7 @@ function PdfPage({
   onMeasure: (index: number, ratio: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "failed" | "oversized">("loading");
+  const [status, setStatus] = useState<"loading" | "ready" | { error: string }>("loading");
   useEffect(() => {
     const target = canvas.current!;
     let disposed = false;
@@ -295,11 +295,16 @@ function PdfPage({
     }
     void render().catch((reason: unknown) => {
       if (disposed) return;
-      setStatus(
-        reason instanceof Error && reason.message.includes("Image exceeded maximum allowed size")
-          ? "oversized"
-          : "failed",
-      );
+      const message = reason instanceof Error ? reason.message : "";
+      if (message.includes("Image exceeded maximum allowed size")) {
+        setStatus({ error: "1,600万画素を超える画像があるため、このページを表示できません。" });
+      } else if (message.includes("Missing CJK fallback glyph")) {
+        setStatus({
+          error: "文字を描画できません。端末に対応するフォントをインストールしてください。",
+        });
+      } else {
+        setStatus({ error: "ページを正しく描画できませんでした。" });
+      }
     });
     return () => {
       disposed = true;
@@ -312,12 +317,9 @@ function PdfPage({
   return (
     <>
       {status === "loading" && <span role="status">描画中…</span>}
-      {status === "failed" && (
-        <span role="alert">{index + 1}ページ目を正しく描画できませんでした。</span>
-      )}
-      {status === "oversized" && (
+      {typeof status === "object" && (
         <span role="alert">
-          {index + 1}ページ目に1,600万画素を超える画像があるため、このページを表示できません。
+          {index + 1}ページ目 {status.error}
         </span>
       )}
       <canvas

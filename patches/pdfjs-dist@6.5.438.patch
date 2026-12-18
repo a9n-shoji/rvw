@@ -1,7 +1,22 @@
 diff --git a/build/pdf.mjs b/build/pdf.mjs
 --- a/build/pdf.mjs
 +++ b/build/pdf.mjs
-@@ -12032,8 +12032,7 @@
+@@ -11390,6 +11390,14 @@
+       }
+       if (this.contentVisible && (glyph.isInFont || font.missingFile)) {
++        // An unembedded CJK font can map correctly but draw no ink on a
++        // system without a matching font. Ignore invisible OCR text layers.
++        if (font.missingFile && (needsFill || needsStroke) && /[\u3041-\u3096\u30a1-\u30fa\u3400-\u9fff]/u.test(character)) {
++          measure ??= ctx.measureText(character);
++          if (measure.actualBoundingBoxAscent === 0 && measure.actualBoundingBoxDescent === 0) {
++            throw new Error("Missing CJK fallback glyph");
++          }
++        }
+         if (simpleFillText && !accent) {
+           ctx.fillText(character, scaledX, scaledY);
+           this.dependencyTracker?.recordCharacterBBox(opIdx, ctx, measure ? {
+             bbox: null
+@@ -12032,8 +12040,7 @@
      }
      const imgData = this.getObject(opIdx, objId);
      if (!imgData) {
@@ -11,7 +26,7 @@ diff --git a/build/pdf.mjs b/build/pdf.mjs
      }
      this.paintInlineImageXObject(opIdx, imgData);
    }
-@@ -12043,8 +12042,7 @@
+@@ -12043,8 +12050,7 @@
      }
      const imgData = this.getObject(opIdx, objId);
      if (!imgData) {
@@ -21,7 +36,7 @@ diff --git a/build/pdf.mjs b/build/pdf.mjs
      }
      const width = imgData.width;
      const height = imgData.height;
-@@ -16962,12 +16960,18 @@
+@@ -16962,12 +16968,18 @@
          if (this._transport.destroyed) {
            return;
          }

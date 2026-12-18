@@ -67,21 +67,23 @@ async function openPdf(page: Page, pdf: Buffer) {
   return page.getByRole("img", { name: "PDF 1ページ目" });
 }
 
+function japanesePdf({ invisible = false } = {}) {
+  return singlePage(
+    "/Font << /F 5 0 R >>",
+    // 日本語 in UCS-2BE. Rendering mode 3 adds invisible OCR over a black rectangle.
+    (invisible ? "0 0 200 100 re f " : "") +
+      `BT ${invisible ? 3 : 0} Tr /F 40 Tf 40 35 Td <65E5672C8A9E> Tj ET`,
+    "<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H /DescendantFonts [6 0 R] >>",
+    "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 5 >> /DW 1000 >>",
+  );
+}
+
 test("paints Japanese glyphs from the bundled UniJIS CMap", async ({ page }) => {
   const requests: string[] = [];
   page.on("response", (r) => {
     if (r.ok()) requests.push(new URL(r.url()).pathname);
   });
-  const canvas = await openPdf(
-    page,
-    singlePage(
-      "/Font << /F 5 0 R >>",
-      // 日本語 in UCS-2BE
-      "BT /F 40 Tf 40 35 Td <65E5672C8A9E> Tj ET",
-      "<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UCS2-H /DescendantFonts [6 0 R] >>",
-      "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 5 >> /DW 1000 >>",
-    ),
-  );
+  const canvas = await openPdf(page, japanesePdf());
   await expect(canvas).toBeVisible();
   expect(requests).toContain("/pdfjs/cmaps/UniJIS-UCS2-H.bcmap");
   // Count ink in each glyph's own region so a blank page cannot pass.
@@ -97,6 +99,36 @@ test("paints Japanese glyphs from the bundled UniJIS CMap", async ({ page }) => 
     });
   });
   for (const count of ink) expect(count).toBeGreaterThan(100);
+  expect(new Set(ink).size).toBeGreaterThan(1);
+});
+
+async function simulateMissingGlyphs(page: Page) {
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- call binds the original canvas context below.
+    const measure = CanvasRenderingContext2D.prototype.measureText;
+    CanvasRenderingContext2D.prototype.measureText = function (text) {
+      return measure.call(this, /^[日本語]$/u.test(text) ? " " : text);
+    };
+  });
+}
+
+test("reports a missing system font when mapped Japanese characters have no ink", async ({
+  page,
+}) => {
+  await simulateMissingGlyphs(page);
+  const canvas = await openPdf(page, japanesePdf());
+  await expect(page.getByRole("alert").filter({ hasText: "フォント" })).toBeVisible();
+  await expect(canvas).toHaveCount(0);
+});
+
+test("keeps visible content when only the invisible OCR layer lacks fonts", async ({ page }) => {
+  await simulateMissingGlyphs(page);
+  const canvas = await openPdf(page, japanesePdf({ invisible: true }));
+  await expect(canvas).toBeVisible();
+  const pixel = await canvas.evaluate((node: HTMLCanvasElement) =>
+    Array.from(node.getContext("2d")!.getImageData(5, 5, 1, 1).data),
+  );
+  expect(pixel).toEqual([0, 0, 0, 255]);
 });
 
 function ccittScan() {
