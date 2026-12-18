@@ -28,6 +28,10 @@ The server checks the extension, file mode, size and PDF signature. The browser 
 pages on a continuous scroll surface. The viewer CSP allows same-origin workers for PDF.js and
 blob URLs for audio and video. Preview frames retain their stricter policy.
 
+Bundling PDF.js and its worker would take the unpacked package past the 28 MiB limit.
+Keep the CLI source map, all its mappings, and rvw source text. Omit the duplicate dependency
+source text from that map. The package smoke test verifies the worker is shipped locally.
+
 ### Trade-offs
 
 The cache contains potentially sensitive report text and no report history. Linked binary uploads

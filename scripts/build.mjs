@@ -1,9 +1,10 @@
 import { navigationPacks } from "../src/shared/navigation-packs.ts";
-import { chmodSync, cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import path from "node:path";
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
+import { z } from "zod";
 import { bundledPackageNotices, renderThirdPartyNotices } from "./third-party-notices.ts";
 
 const repositoryRoot = path.resolve(import.meta.dirname, "..");
@@ -22,6 +23,19 @@ const cliBuild = await esbuild({
   define: { __RVW_CLI_BUNDLE__: "true" },
   banner: { js: "#!/usr/bin/env node" },
 });
+// Retain CLI stack mappings and rvw sources without shipping a second copy of dependency code.
+const cliMapPath = path.join(outputDirectory, "cli.mjs.map");
+const cliMap = z
+  .looseObject({
+    sources: z.array(z.string()),
+    sourcesContent: z.array(z.string().nullable()),
+  })
+  .parse(JSON.parse(readFileSync(cliMapPath, "utf8")));
+cliMap.sources.forEach((source, index) => {
+  if (source.split("/").includes("node_modules")) cliMap.sourcesContent[index] = null;
+});
+writeFileSync(cliMapPath, JSON.stringify(cliMap));
+
 const parserBuild = await esbuild({
   entryPoints: [path.join(repositoryRoot, "src/infrastructure/navigation/parser-worker.ts")],
   outfile: path.join(outputDirectory, "parser-worker.mjs"),

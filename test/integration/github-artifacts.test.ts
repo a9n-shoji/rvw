@@ -251,6 +251,9 @@ describe("GitHub PR artifacts API", () => {
         file,
         `\`${asset}\``,
         `[invalid](${file}?key=ignored)`,
+        `[external](https://example.org/redirect/${asset})`,
+        `<img src="https://example.org/?next=${asset}">`,
+        '<a href="https://github.com.example.org/user-attachments/files/123/test.pdf">external</a>',
         "[invalid](https://github.com/user-attachments/files/123/%2e%2e%2fsecret)",
       ].join("\n\n"),
     );

@@ -314,6 +314,10 @@ try {
     [...packedFiles].some((name) => name.startsWith("dist/web/assets/")),
     "package is missing bundled web assets",
   );
+  assert.ok(
+    [...packedFiles].some((name) => /^dist\/web\/assets\/pdf\.worker\.min-[^/]+\.mjs$/u.test(name)),
+    "package is missing the local PDF.js worker",
+  );
   const allowed = ["CHANGELOG.md", "LICENSE", "README.md", "SECURITY.md", "package.json"];
   for (const file of packedFiles) {
     assert.ok(
@@ -384,6 +388,7 @@ try {
   assert.ok(Number.isInteger(protocol.protocolVersion));
   assert.ok(protocol.capabilities.includes("structure.preview"));
   assert.ok(protocol.capabilities.includes("structure.presentation"));
+  assert.ok(protocol.capabilities.includes("comment.githubArtifact"));
   const preview = parseJson(
     run(bin, ["structure", "preview", "--stdin", "--json"], {
       cwd: workingDirectory,

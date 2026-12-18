@@ -24,7 +24,8 @@ export function artifactSummary(item: GitHubArtifactDetail): GitHubArtifactSumma
 // PR body uploads are virtual documents derived from the last synchronized Markdown.
 // Skip examples inside code spans/blocks, and deduplicate links to the same upload.
 export function pullRequestAttachments(body: string): GitHubArtifactDetail[] {
-  if (!body.includes("https://github.com/user-attachments/")) return [];
+  // Skip Markdown parsing when there are no upload paths. Validate every extracted URL in add().
+  if (!body.includes("/user-attachments/")) return [];
   const attachments = new Map<string, GitHubArtifactDetail>();
   const add = (value: string, label?: string | null) => {
     const url = canonicalArtifactAttachmentUrl(value);
@@ -54,10 +55,7 @@ export function pullRequestAttachments(body: string): GitHubArtifactDetail[] {
     else if (node.type === "link" || node.type === "definition") {
       const first = node.type === "link" ? node.children[0] : null;
       add(node.url, first?.type === "text" && first.value !== node.url ? first.value : null);
-    } else if (
-      node.type === "html" &&
-      node.value.includes("https://github.com/user-attachments/")
-    ) {
+    } else if (node.type === "html") {
       const elements = fromHtml(node.value, { fragment: true }).children;
       for (const element of elements) {
         if (element.type !== "element") continue;
