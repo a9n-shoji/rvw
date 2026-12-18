@@ -14,6 +14,7 @@ import {
   deleteCommentDraft,
   readCommentDraft,
   writeCommentDraft,
+  type CommentDraftState,
 } from "../comment-draft-store.js";
 import {
   cancelCommentQuery,
@@ -98,11 +99,7 @@ export function GitHubArtifactViewer({
     setDraft(undefined);
   };
   const createComment = useMutation({
-    mutationFn: async (input: {
-      body: string;
-      sourceDocumentHash: string;
-      allowChanges: boolean;
-    }) =>
+    mutationFn: async (input: { draft: CommentDraftState; allowChanges: boolean }) =>
       await api<{ comment: ReviewComment }>(
         "/api/comments",
         jsonRequest({
@@ -110,9 +107,9 @@ export function GitHubArtifactViewer({
           target: {
             kind: "github-artifact",
             artifactId: document.id,
-            sourceDocumentHash: input.sourceDocumentHash,
+            sourceDocumentHash: input.draft.sourceDocumentHash,
           },
-          body: input.body,
+          body: input.draft.body,
           allowChanges: input.allowChanges,
           authorLabel: "You",
         }),
@@ -122,8 +119,9 @@ export function GitHubArtifactViewer({
       invalidateCommentQuery(queryClient, pullRequestId);
       void queryClient.invalidateQueries({ queryKey: ["github-artifacts", pullRequestId] });
     },
-    onSuccess: ({ comment }) => {
-      clearDraft();
+    onSuccess: ({ comment }, submitted) => {
+      // Edits and explicit rebases replace the stored draft even while the request is in flight.
+      if (readCommentDraft(pullRequestId, draftKey) === submitted.draft) clearDraft();
       putCommentInCache(queryClient, pullRequestId, comment);
     },
   });
@@ -219,7 +217,7 @@ export function GitHubArtifactViewer({
           )}
           {draft && (
             <InlineCommentComposer
-              key={draft.sourceDocumentHash}
+              key={`${draft.sourceDocumentHash}:${createComment.data?.comment.id ?? ""}`}
               label={commentLabel}
               placement="file"
               body={draft.body}
@@ -234,12 +232,7 @@ export function GitHubArtifactViewer({
               }}
               onCancel={clearDraft}
               onSubmit={(allowChanges) => {
-                if (summary && !stale)
-                  createComment.mutate({
-                    body: draft.body,
-                    sourceDocumentHash: summary.hash,
-                    allowChanges,
-                  });
+                if (summary && !stale) createComment.mutate({ draft, allowChanges });
               }}
             />
           )}

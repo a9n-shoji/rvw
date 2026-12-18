@@ -2049,9 +2049,9 @@ describe("Pull Request archives", () => {
       database.upsertPullRequest({ ...github, title: "Synced" }, repository, github.baseOid)
         .archivedAt,
     ).toBe(archived.archivedAt);
-    expect(database.resetPullRequest(github, repository, github.baseOid).archivedAt).toBe(
-      archived.archivedAt,
-    );
+    expect(
+      database.resetPullRequest(github, repository, github.baseOid, 0).pullRequest.archivedAt,
+    ).toBe(archived.archivedAt);
     expect(
       database.listPullRequestsNeedingStatusRefresh().some((item) => item.id === saved.id),
     ).toBe(true);

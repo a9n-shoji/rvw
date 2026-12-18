@@ -229,7 +229,12 @@ function MarkdownReport({ body, scope }: { body: string; scope?: AttachmentScope
   return (
     <article className="markdown-preview github-artifact-markdown" data-pane-find-text>
       <ReactMarkdown
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSchema], markAttachments]}
+        rehypePlugins={[
+          rehypeRaw,
+          [rehypeSanitize, markdownSchema],
+          // Uploaded Markdown cannot authorize more downloads. Preserve its links as links.
+          ...(scope ? [markAttachments] : []),
+        ]}
         remarkPlugins={[remarkGfm, remarkBreaks]}
         components={components}
       >

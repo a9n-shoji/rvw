@@ -12,6 +12,7 @@ const counts: ResetCounts = {
   walkthroughs: 0,
   walkthroughReferences: 0,
   structures: 0,
+  githubArtifacts: 0,
   gitRefs: 1,
 };
 
@@ -29,7 +30,7 @@ function serviceWith(options: {
     headOid: "b".repeat(40),
   } as GitHubPullRequest;
   const service = new RvwService(
-    { resetPullRequest: options.reset } as never,
+    { resetPullRequest: () => ({ pullRequest: options.reset(), deleted: counts }) } as never,
     {
       assertBaseRepository: () => Promise.resolve("https://github.com/acme/repo.git"),
       ensurePullRequestObjects: () => Promise.resolve(undefined),
@@ -40,16 +41,12 @@ function serviceWith(options: {
     } as never,
     { getPullRequest: () => Promise.resolve(githubPullRequest) } as never,
   );
-  service.getResetPreview = () =>
-    Promise.resolve({
-      pullRequest: {
-        id: "pr-1",
-        url: pullRequestUrl,
-        localRepositoryPath: "/repo",
-      } as PullRequest,
-      counts,
-      confirmationRequired: true,
-    });
+  service.getPullRequest = () =>
+    ({
+      id: "pr-1",
+      url: pullRequestUrl,
+      localRepositoryPath: "/repo",
+    }) as PullRequest;
   (
     service as unknown as {
       repositoryFor: () => Promise<{ worktreePath: string; gitCommonDir: string }>;

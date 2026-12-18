@@ -273,3 +273,148 @@ test("keeps cached reports available after a GitHub failure and retries independ
   await expect(tree.getByRole("button", { name: "Artifacts 1", exact: true })).toBeVisible();
   await expect(tree.getByText(/保存済みのレポート/)).toHaveCount(0);
 });
+
+test("keeps edits made while an artifact comment is being submitted", async ({ page }) => {
+  const tree = await setup(page, [html]);
+  await tree.getByRole("button", { name: html.name }).click();
+  const pane = page.locator(".github-artifact-viewer");
+  const label = "Artifact全体へコメント";
+  await pane.getByRole("button", { name: label }).click();
+  const input = pane.getByRole("textbox", { name: label });
+  await input.fill("Original submission");
+  const permission = pane.locator(".inline-comment-composer").getByRole("checkbox");
+  await permission.check();
+
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/comments", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const posted = page.waitForResponse((response) => response.url().endsWith("/api/comments"));
+  await input.press("Control+Enter");
+  await expect(permission).toBeDisabled();
+  await input.fill("Original submission with a follow-up");
+  release.resolve();
+  const { comment } = (await (await posted).json()) as { comment: { id: string } };
+  try {
+    await expect(pane.getByText("Original submission", { exact: true })).toBeVisible();
+    await expect(input).toHaveValue("Original submission with a follow-up");
+    await expect(permission).not.toBeChecked();
+    await page.getByRole("tab", { name: "Pull Request.md" }).click();
+    await page.getByRole("tab", { name: html.name }).click();
+    await expect(input).toHaveValue("Original submission with a follow-up");
+  } finally {
+    await page.request.delete(`/api/comments/${comment.id}`, { data: {} });
+  }
+});
+
+test("defers only artifact placements while loading and marks the last removed artifact outdated", async ({
+  page,
+}) => {
+  const comment = async (target: object) => {
+    const response = await page.request.post("/api/comments", {
+      data: { pullRequestId, target, body: "Placement test", authorLabel: "Reviewer" },
+    });
+    return ((await response.json()) as { comment: { id: string } }).comment.id;
+  };
+  const artifactId = await comment({
+    kind: "github-artifact",
+    artifactId: html.id,
+    sourceDocumentHash: html.hash,
+  });
+  const otherId = await comment({
+    kind: "document",
+    documentKind: "pull-request-markdown",
+    startLine: null,
+    endLine: null,
+  });
+  const release = Promise.withResolvers<void>();
+  const artifacts = [html];
+  const batches: string[][] = [];
+  try {
+    await page.route(`**${base}`, async (route) => {
+      await release.promise;
+      await route.fulfill({ json: { ok: true, artifacts: artifacts.map(artifactSummary) } });
+    });
+    await page.route("**/comment-placements/resolve", async (route) => {
+      const { commentIds, destinations, expectedPullRequestContentFingerprint } = route
+        .request()
+        .postDataJSON() as {
+        commentIds: string[];
+        destinations: { kind: string }[];
+        expectedPullRequestContentFingerprint?: string;
+      };
+      if (destinations[0]?.kind !== "commit") return route.continue();
+      batches.push(commentIds);
+      await route.fulfill({
+        json: {
+          ok: true,
+          pullRequestContentFingerprint: expectedPullRequestContentFingerprint,
+          comments: commentIds.map((commentId) => ({
+            commentId,
+            placements: [
+              {
+                destination: destinations[0],
+                placement: {
+                  outdated: commentId === artifactId && !artifacts.length,
+                  range: null,
+                  path: null,
+                },
+              },
+            ],
+            failures: [],
+          })),
+          missingCommentIds: [],
+        },
+      });
+    });
+    await page.goto(`/?pullRequestId=${pullRequestId}`);
+    await page.locator(".sidebar-stack--comments .sidebar-stack-toggle").click();
+    const card = page.locator(`.comment-sidebar [data-comment-id="${artifactId}"]`);
+    await expect(card).toBeVisible();
+    await expect.poll(() => batches.some((ids) => ids.includes(otherId))).toBe(true);
+    expect(batches.some((ids) => ids.includes(artifactId))).toBe(false);
+    release.resolve();
+    await expect.poll(() => batches.some((ids) => ids.includes(artifactId))).toBe(true);
+    await expect(card.getByText("Outdated")).toHaveCount(0);
+    artifacts.length = 0;
+    await page.request.post("/api/test/bump-revision", { data: { domains: ["githubArtifacts"] } });
+    await expect(card.getByText("Outdated")).toBeVisible();
+  } finally {
+    release.resolve();
+    for (const id of [artifactId, otherId])
+      await page.request.delete(`/api/comments/${id}`, { data: {} });
+  }
+});
+
+test("preserves attachment links inside uploaded Markdown without fetching nested resources", async ({
+  page,
+}) => {
+  const item = {
+    ...html,
+    id: `file-${"f".repeat(64)}`,
+    number: null,
+    type: "attachment",
+    name: "Notes.md",
+    body: "https://github.com/user-attachments/files/123/Notes.md",
+  };
+  const requested: string[] = [];
+  await page.route(`**${base}/${item.id}`, (route) =>
+    route.fulfill({ json: { ok: true, artifact: item } }),
+  );
+  await page.route(`**${base}/${item.id}/attachment`, async (route) => {
+    requested.push((route.request().postDataJSON() as { url: string }).url);
+    await route.fulfill({
+      headers: { "x-rvw-preview-type": "text/markdown" },
+      body: `[Test plan](${fileUrl})\n\n![Nested screenshot](${imageUrl})`,
+    });
+  });
+  const tree = await setup(page, [item]);
+  await tree.getByRole("button", { name: item.name }).click();
+  const report = page.locator(".github-artifact-markdown");
+  const link = report.getByRole("link", { name: "Test plan" });
+  await expect(link).toHaveAttribute("href", fileUrl);
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(report.getByText(/画像を自動読み込みしません/)).toBeVisible();
+  expect(requested).toEqual([item.body]);
+});

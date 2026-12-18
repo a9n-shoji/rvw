@@ -2094,7 +2094,7 @@ export function PullRequestReviewScreen({
       }
       const counts = preview.counts;
       const confirmed = window.confirm(
-        `ローカルレビュー状態を削除して再構築します。\n\nコメント ${counts.comments ?? 0}\n返信 ${counts.posts ?? 0}\nコメント内コード参照 ${counts.commentReferences ?? 0}\n対象 ${counts.targets ?? 0}\nウォークスルー ${counts.walkthroughs ?? 0}\nウォークスルーコード参照 ${counts.walkthroughReferences ?? 0}\nStructure ${counts.structures ?? 0}\nGit ref ${counts.gitRefs ?? 0}\n\nこの操作は元に戻せません。`,
+        `ローカルレビュー状態を削除して再構築します。\n\nコメント ${counts.comments ?? 0}\n返信 ${counts.posts ?? 0}\nコメント内コード参照 ${counts.commentReferences ?? 0}\n対象 ${counts.targets ?? 0}\nウォークスルー ${counts.walkthroughs ?? 0}\nウォークスルーコード参照 ${counts.walkthroughReferences ?? 0}\nStructure ${counts.structures ?? 0}\nGitHub Artifactsのキャッシュ ${counts.githubArtifacts ?? 0}\nGit ref ${counts.gitRefs ?? 0}\n\nこの操作は元に戻せません。`,
       );
       if (!confirmed) return null;
       return await api<{
@@ -3695,7 +3695,9 @@ export function PullRequestReviewScreen({
                 selectedOid={selectedOid}
                 pullRequestContentFingerprint={pullRequestQuery.data?.pullRequestContentFingerprint}
                 walkthroughRevision={changeSequence.data?.revisions.walkthroughs}
-                artifactFingerprint={artifacts.map((item) => `${item.id}:${item.hash}`).join("|")}
+                artifactFingerprint={artifactsQuery.data?.artifacts
+                  .map((item) => `${item.id}:${item.hash}`)
+                  .join("|")}
                 themePreference={themePreference}
                 onCommentActiveChange={handleCommentActiveChange}
                 onOpenCodeReference={openCommentCodeReferenceFromInteraction}

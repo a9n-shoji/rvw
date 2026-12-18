@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { RvwService } from "../../src/application/rvw-service.js";
 import { formatCommentGetOutput, formatCommentListOutput } from "../../src/cli/comment-protocol.js";
 import { formatCommentWatchCursor } from "../../src/domain/comment-watch-cursor.js";
+import * as githubArtifact from "../../src/domain/github-artifact.js";
 import type {
   GitHubArtifact,
   GitHubPullRequest,
@@ -2569,6 +2570,82 @@ describe("RvwService commit workflow", () => {
         idempotencyKey: "watch-task:comment-1",
       }),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_RESULT_DELETED" });
+  });
+
+  it("reports only cached GitHub artifacts and counts deletions after concurrent refresh", async () => {
+    const { repository, service, fake } = setup("rvw-artifact-reset-");
+    fake.pullRequest.body = "[Plan](https://github.com/user-attachments/files/10/plan.pdf)";
+    const report = {
+      number: 7,
+      name: "Report",
+      type: "generic",
+      body: "Initial results",
+      commitOid: null,
+      creator: "reviewer",
+      updatedAt: null,
+    };
+    fake.artifacts = [report];
+    const { pullRequest } = await service.openPullRequest(undefined, repository);
+    await service.refreshGitHubArtifacts(pullRequest.id);
+    expect(service.listGitHubArtifacts(pullRequest.id)).toHaveLength(2);
+    expect((await service.getResetPreview(pullRequest.id)).counts.githubArtifacts).toBe(1);
+
+    const replaceRefs = service.git.replacePullRequestRefsForReset.bind(service.git);
+    vi.spyOn(service.git, "replacePullRequestRefsForReset").mockImplementationOnce(
+      async (...args) => {
+        const result = await replaceRefs(...args);
+        fake.artifacts.push({ ...report, number: 8 });
+        await service.refreshGitHubArtifacts(pullRequest.id);
+        return result;
+      },
+    );
+    const reset = await service.resetPullRequest(pullRequest.id);
+    expect(reset.deleted.githubArtifacts).toBe(2);
+    expect((await service.getResetPreview(pullRequest.id)).counts.githubArtifacts).toBe(0);
+    expect(service.listGitHubArtifacts(pullRequest.id)).toMatchObject([{ name: "plan.pdf" }]);
+  });
+
+  it("parses PR attachments once per comment placement batch or list page", async () => {
+    const { repository, service, fake, firstHead, base } = setup("rvw-attachment-placement-");
+    fake.pullRequest.body = [
+      "[Plan](https://github.com/user-attachments/files/10/plan.pdf)",
+      "[Results](https://github.com/user-attachments/files/11/results.pdf)",
+    ].join("\n");
+    const { pullRequest } = await service.openPullRequest(undefined, repository);
+    const attachments = service.listGitHubArtifacts(pullRequest.id);
+    const commentIds = [];
+    for (const file of attachments) {
+      const comment = await service.createComment({
+        pullRequestId: pullRequest.id,
+        target: { kind: "github-artifact", artifactId: file.id, sourceDocumentHash: file.hash },
+        body: "Check page 2.",
+      });
+      commentIds.push(comment.id);
+    }
+    expect(commentIds).toHaveLength(2);
+    const parse = vi.spyOn(githubArtifact, "pullRequestAttachments");
+    try {
+      const batch = await service.resolveCommentPlacements(pullRequest.id, commentIds, [
+        { kind: "commit", oid: firstHead },
+        { kind: "commit", oid: base },
+      ]);
+      expect(parse).toHaveBeenCalledOnce();
+      for (const { placements } of batch.comments) {
+        expect(placements.map(({ placement }) => placement.outdated)).toEqual([false, false]);
+      }
+      fake.pullRequest.body = "[Plan](https://github.com/user-attachments/files/10/plan.pdf)";
+      await service.refreshPullRequest(pullRequest.id);
+      parse.mockClear();
+      const list = await service.listCommentReviewContexts(pullRequest.url);
+      expect(parse).toHaveBeenCalledOnce();
+      expect(parse).toHaveBeenCalledWith(fake.pullRequest.body);
+      expect(list.comments.map(({ latestPlacement }) => latestPlacement.outdated).sort()).toEqual([
+        false,
+        true,
+      ]);
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it("keeps GitHub artifact threads after replacement or removal without exposing report bodies in the CLI", async () => {

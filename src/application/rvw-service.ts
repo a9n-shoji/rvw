@@ -750,6 +750,7 @@ interface CommentPlacementRequestContext {
   commitAvailability: Map<string, Promise<void>>;
   changedFiles: Map<string, Promise<ChangedFile[]>>;
   documents: Map<string, Promise<DocumentContent>>;
+  attachmentHashes?: Map<string, string>;
 }
 
 async function mapWithConcurrency<T, R>(
@@ -1992,11 +1993,18 @@ export class RvwService {
     }
     const pullRequest = this.resolveStoredPullRequest(reference);
     const result = this.database.listCommentPage(pullRequest.id, resolved, limit, offset);
+    const context = this.createCommentPlacementRequestContext();
+    const destination = { kind: "commit" as const, oid: pullRequest.latestHeadOid };
     const contexts: CommentListItemContext[] = [];
     for (const item of result.comments) {
       contexts.push({
         ...item,
-        latestPlacement: await this.placeCommentAtCommit(item.comment, pullRequest.latestHeadOid),
+        latestPlacement: await this.placeCommentForDestination(
+          item.comment,
+          pullRequest,
+          destination,
+          context,
+        ),
       });
     }
     const nextOffset = offset + contexts.length;
@@ -3457,12 +3465,19 @@ export class RvwService {
       return this.placeWalkthroughComment(comment);
     }
     if (comment.target.kind === "github-artifact") {
-      const current =
-        destination.kind === "commit"
-          ? this.findGitHubArtifact(comment.pullRequestId, comment.target.artifactId)
-          : undefined;
+      if (destination.kind !== "commit") return { outdated: true, range: null, path: null };
+      const { artifactId, sourceDocumentHash } = comment.target;
+      let currentHash;
+      if (artifactId.startsWith("file-")) {
+        context.attachmentHashes ??= new Map(
+          pullRequestAttachments(pullRequest.latestBody).map(({ id, hash }) => [id, hash]),
+        );
+        currentHash = context.attachmentHashes.get(artifactId);
+      } else {
+        currentHash = this.findGitHubArtifact(pullRequest.id, artifactId)?.hash;
+      }
       return {
-        outdated: current?.hash !== comment.target.sourceDocumentHash,
+        outdated: currentHash !== sourceDocumentHash,
         range: null,
         path: null,
       };
@@ -3621,12 +3636,9 @@ export class RvwService {
     commits: CommitSummary[];
     deleted: ResetCounts;
   }> {
-    const preview = await this.getResetPreview(pullRequestId);
-    const repository = await this.repositoryFor(preview.pullRequest);
-    const github = await this.github.getPullRequest(
-      preview.pullRequest.url,
-      repository.worktreePath,
-    );
+    const previous = this.getPullRequest(pullRequestId);
+    const repository = await this.repositoryFor(previous);
+    const github = await this.github.getPullRequest(previous.url, repository.worktreePath);
     const remoteUrl = await this.git.assertBaseRepository(
       repository.worktreePath,
       github.owner,
@@ -3645,28 +3657,28 @@ export class RvwService {
       github.baseOid,
       github.headOid,
     );
-    await this.git.replacePullRequestRefsForReset(
+    const { removedCount } = await this.git.replacePullRequestRefsForReset(
       repository.worktreePath,
       github.number,
       github.headOid,
     );
-    let pullRequest;
+    let result;
     try {
-      pullRequest = this.database.resetPullRequest(
+      result = this.database.resetPullRequest(
         github,
         {
           localRepositoryPath: repository.worktreePath,
           gitCommonDir: repository.gitCommonDir,
         },
         comparisonBaseOid,
+        removedCount,
       );
     } catch (error) {
       throw resetSqliteUpdateFailure(github.url, error);
     }
     return {
-      pullRequest,
+      ...result,
       commits: await this.git.commits(repository.worktreePath, comparisonBaseOid, github.headOid),
-      deleted: preview.counts,
     };
   }
 }

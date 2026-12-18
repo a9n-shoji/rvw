@@ -496,6 +496,7 @@ export interface ResetCounts {
   walkthroughs: number;
   walkthroughReferences: number;
   structures: number;
+  githubArtifacts: number;
   gitRefs: number;
 }
 

@@ -1669,9 +1669,11 @@ export class RvwDatabase {
     github: GitHubPullRequest,
     repository: { localRepositoryPath: string; gitCommonDir: string },
     comparisonBaseOid: string,
-  ): PullRequest {
-    const id = this.immediateTransaction(() => {
+    gitRefs: number,
+  ): { pullRequest: PullRequest; deleted: ResetCounts } {
+    const { id, deleted } = this.immediateTransaction(() => {
       const write = this.writePullRequest(github, repository, comparisonBaseOid);
+      const deleted = this.getResetCounts(write.id, gitRefs);
       this.deletePullRequestHistory(write.id);
       this.incrementDomainRevisions([
         "pullRequests",
@@ -1681,12 +1683,12 @@ export class RvwDatabase {
         "structures",
         "githubArtifacts",
       ]);
-      return write.id;
+      return { id: write.id, deleted };
     });
     const pullRequest = this.getPullRequest(id);
     if (!pullRequest)
       throw new RvwError("DATABASE_ERROR", "再構築したPull Requestを読み出せません。");
-    return pullRequest;
+    return { pullRequest, deleted };
   }
 
   getResetCounts(pullRequestId: string, gitRefs: number): ResetCounts {
@@ -1726,6 +1728,9 @@ export class RvwDatabase {
     const structures = this.database
       .prepare("SELECT count(*) AS count FROM structures WHERE pull_request_id = ?")
       .get(pullRequestId) as DbRow;
+    const githubArtifacts = this.database
+      .prepare("SELECT count(*) AS count FROM github_artifacts WHERE pull_request_id = ?")
+      .get(pullRequestId) as DbRow;
     return {
       comments: numberValue(comments, "count"),
       posts: numberValue(posts, "count"),
@@ -1734,6 +1739,7 @@ export class RvwDatabase {
       walkthroughs: numberValue(walkthroughs, "count"),
       walkthroughReferences: numberValue(walkthroughReferences, "count"),
       structures: numberValue(structures, "count"),
+      githubArtifacts: numberValue(githubArtifacts, "count"),
       gitRefs,
     };
   }

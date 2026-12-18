@@ -129,7 +129,7 @@ export function CommentSidebar({
   selectedOid: string;
   pullRequestContentFingerprint: string | undefined;
   walkthroughRevision: number | undefined;
-  artifactFingerprint: string;
+  artifactFingerprint: string | undefined;
   themePreference: ThemePreference;
   onCommentActiveChange: (commentId: string, active: boolean) => void;
   onOpenCodeReference: (
@@ -199,9 +199,13 @@ export function CommentSidebar({
   const placementComments = useMemo(
     () =>
       comments
-        .filter((comment) => comment.target.kind !== "pull-request")
+        .filter(
+          ({ target }) =>
+            target.kind !== "pull-request" &&
+            (target.kind !== "github-artifact" || artifactFingerprint !== undefined),
+        )
         .sort((left, right) => left.id.localeCompare(right.id)),
-    [comments],
+    [comments, artifactFingerprint],
   );
   const visibleTargetFingerprint = useMemo(
     () => placementComments.map((comment) => [comment.id, comment.target]),
