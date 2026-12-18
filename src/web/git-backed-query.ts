@@ -45,6 +45,7 @@ export function gitBackedQueryBelongsToPullRequest(
     case "structure-reference-index":
     case "mermaid-reference-peek":
       return queryKey[1] === pullRequestId;
+    case "repository-pdf":
     case "document":
       return repositoryDocumentPullRequestId(queryKey[1]) === pullRequestId;
     case "comment-placements":

@@ -21,6 +21,7 @@ import type {
   CommentPlacement,
   DocumentRef,
   FileStructureReference,
+  GitHubArtifactSummary,
   ReviewComment,
   SearchResult,
   SourceReferenceFileTarget,
@@ -56,6 +57,7 @@ import {
   type WalkthroughReferenceResolutionResponse,
   type WalkthroughsResponse,
 } from "../api.js";
+import { GitHubArtifactTree } from "../components/GitHubArtifactTree.js";
 import { CommentSidebar } from "../components/CommentSidebar.js";
 import { DocumentTabs } from "../components/DocumentTabs.js";
 import { ErrorNotice } from "../components/ErrorNotice.js";
@@ -70,6 +72,7 @@ import { PaneFindWidget } from "../components/PaneFindWidget.js";
 import type { DisplayMode, ViewerNavigationTarget } from "../components/DocumentViewer.js";
 import { SearchPanel } from "../components/SearchPanel.js";
 import { QuickOpenPalette } from "../components/QuickOpenPalette.js";
+import { PdfPositionProvider } from "../pdf-positions.js";
 import { applyThemePreference, storeThemePreference, type ThemePreference } from "../theme.js";
 import {
   CODE_STACK_COMPACT_SHARE,
@@ -140,6 +143,10 @@ interface StructureReadingNavigationTarget {
 const DocumentViewer = lazy(async () => {
   const module = await import("../components/DocumentViewer.js");
   return { default: module.DocumentViewer };
+});
+const GitHubArtifactViewer = lazy(async () => {
+  const module = await import("../components/GitHubArtifactViewer.js");
+  return { default: module.GitHubArtifactViewer };
 });
 const WalkthroughViewer = lazy(async () => {
   const module = await import("../components/WalkthroughViewer.js");
@@ -1667,6 +1674,30 @@ export function PullRequestReviewScreen({
     commentsQuery.isSuccess,
   );
   const unresolvedCommentCount = comments.filter((comment) => !comment.resolvedAt).length;
+  const artifactsQuery = useQuery({
+    queryKey: [
+      "github-artifacts",
+      pullRequestId,
+      pullRequestQuery.data?.pullRequestContentFingerprint,
+    ],
+    queryFn: async ({ signal }) =>
+      await api<{ artifacts: GitHubArtifactSummary[] }>(
+        `/api/pull-requests/${pullRequestId}/artifacts`,
+        { signal },
+      ),
+    enabled: Boolean(pullRequestQuery.data),
+    staleTime: Infinity,
+  });
+  const artifacts = artifactsQuery.data?.artifacts ?? [];
+  const artifactRefresh = useMutation({
+    mutationFn: async () =>
+      await api(`/api/pull-requests/${pullRequestId}/artifacts/refresh`, jsonRequest({})),
+    onSettled: async () =>
+      await cancelAndInvalidateQueries(queryClient, {
+        queryKey: ["github-artifacts", pullRequestId],
+      }),
+  });
+
   const walkthroughsQuery = useQuery({
     queryKey: ["walkthroughs", pullRequestId],
     queryFn: async ({ signal }) =>
@@ -1960,6 +1991,7 @@ export function PullRequestReviewScreen({
     },
     onMutate: () => {
       refreshInFlight.current = true;
+      if (!artifactRefresh.isPending) artifactRefresh.mutate();
       return {
         commitRangeInteractionRevision: commitRangeInteractionRevision.current,
         selectedOid,
@@ -2063,7 +2095,7 @@ export function PullRequestReviewScreen({
       }
       const counts = preview.counts;
       const confirmed = window.confirm(
-        `ローカルレビュー状態を削除して再構築します。\n\nコメント ${counts.comments ?? 0}\n返信 ${counts.posts ?? 0}\nコメント内コード参照 ${counts.commentReferences ?? 0}\n対象 ${counts.targets ?? 0}\nウォークスルー ${counts.walkthroughs ?? 0}\nウォークスルーコード参照 ${counts.walkthroughReferences ?? 0}\nStructure ${counts.structures ?? 0}\nGit ref ${counts.gitRefs ?? 0}\n\nこの操作は元に戻せません。`,
+        `ローカルレビュー状態を削除して再構築します。\n\nコメント ${counts.comments ?? 0}\n返信 ${counts.posts ?? 0}\nコメント内コード参照 ${counts.commentReferences ?? 0}\n対象 ${counts.targets ?? 0}\nウォークスルー ${counts.walkthroughs ?? 0}\nウォークスルーコード参照 ${counts.walkthroughReferences ?? 0}\nStructure ${counts.structures ?? 0}\nGitHub Artifactsのキャッシュ ${counts.githubArtifacts ?? 0}\nGit ref ${counts.gitRefs ?? 0}\n\nこの操作は元に戻せません。`,
       );
       if (!confirmed) return null;
       return await api<{
@@ -2074,6 +2106,7 @@ export function PullRequestReviewScreen({
     onSuccess: async (result) => {
       if (!result) return;
       clearCommentDraftsForPullRequest(result.pullRequest.id);
+      artifactRefresh.mutate();
       documentScrollPositions.current.clear();
       setReviewStateRevision((revision) => revision + 1);
       setDocumentWorkspace(initialDocumentWorkspace());
@@ -2169,6 +2202,14 @@ export function PullRequestReviewScreen({
     if (target.kind === "pull-request") {
       const document: ActiveDocument = { kind: "pull-request-markdown" };
       navigate(document, null, null);
+      return;
+    }
+    if (target.kind === "github-artifact") {
+      navigate(
+        { kind: "github-artifact", id: target.artifactId, title: target.artifactName },
+        null,
+        null,
+      );
       return;
     }
     const startLine = placement ? (placement.range?.startLine ?? null) : target.startLine;
@@ -2927,7 +2968,7 @@ export function PullRequestReviewScreen({
     effectiveOldOid !== selectedOid &&
     Object.values(documentWorkspace.active).some(
       (document) =>
-        document !== null && document.kind !== "walkthrough" && document.kind !== "structure",
+        document?.kind === "repository-file" || document?.kind === "pull-request-markdown",
     ),
   );
   const diffViewAvailable = Boolean(
@@ -3053,7 +3094,35 @@ export function PullRequestReviewScreen({
             });
           }}
         />
-        {paneViewerDocument?.kind === "structure" && paneViewerState.structure ? (
+        {paneViewerDocument?.kind === "github-artifact" ? (
+          <LazyLoadBoundary
+            label="Artifact"
+            key={`${draftWorkspaceRevision}:${paneViewerDocument.id}`}
+          >
+            <Suspense fallback={<div className="viewer-loading">Artifactを準備しています…</div>}>
+              <GitHubArtifactViewer
+                document={paneViewerDocument}
+                paneId={paneId}
+                pullRequest={pullRequest}
+                summary={artifacts.find((item) => item.id === paneViewerDocument.id)}
+                loading={artifactsQuery.isPending}
+                comments={comments}
+                activeCommentId={activeCommentId}
+                navigationRequestId={
+                  viewerNavigationTargets[paneId]?.documentKey ===
+                  documentTabKey(paneViewerDocument)
+                    ? viewerNavigationTargets[paneId]?.requestId
+                    : undefined
+                }
+                onNavigationApplied={(requestId) => markLineNavigationApplied(paneId, requestId)}
+                themePreference={themePreference}
+                onActiveChange={handleCommentActiveChange}
+                onOpenCodeReference={openCommentCodeReferenceFromInteraction}
+                onOpenRepositoryLink={openRepositoryMarkdownLinkFromInteraction}
+              />
+            </Suspense>
+          </LazyLoadBoundary>
+        ) : paneViewerDocument?.kind === "structure" && paneViewerState.structure ? (
           <LazyLoadBoundary label="Structure">
             <Suspense fallback={<div className="viewer-loading">Structureを準備しています…</div>}>
               <StructureViewer
@@ -3481,7 +3550,21 @@ export function PullRequestReviewScreen({
                   }}
                   onOpen={openWalkthrough}
                   onOpenStructure={openStructure}
-                />
+                >
+                  <GitHubArtifactTree
+                    artifacts={artifacts}
+                    activeId={activeDocument?.kind === "github-artifact" ? activeDocument.id : null}
+                    pending={artifactsQuery.isPending || artifactRefresh.isPending}
+                    error={artifactsQuery.error ?? artifactRefresh.error}
+                    onRetry={() => artifactRefresh.mutate()}
+                    onOpen={(artifact, right) =>
+                      openDocument(
+                        { kind: "github-artifact", id: artifact.id, title: artifact.name },
+                        right ? "right" : "left",
+                      )
+                    }
+                  />
+                </ReviewTreeItems>
                 <ErrorNotice error={walkthroughsQuery.error} />
                 <ErrorNotice error={structuresQuery.error} />
                 <input
@@ -3613,6 +3696,9 @@ export function PullRequestReviewScreen({
                 selectedOid={selectedOid}
                 pullRequestContentFingerprint={pullRequestQuery.data?.pullRequestContentFingerprint}
                 walkthroughRevision={changeSequence.data?.revisions.walkthroughs}
+                artifactFingerprint={artifactsQuery.data?.artifacts
+                  .map((item) => `${item.id}:${item.hash}`)
+                  .join("|")}
                 themePreference={themePreference}
                 onCommentActiveChange={handleCommentActiveChange}
                 onOpenCodeReference={openCommentCodeReferenceFromInteraction}
@@ -3672,7 +3758,9 @@ export function PullRequestReviewScreen({
               : undefined
           }
         >
-          {renderDocumentPane("left")}
+          <PdfPositionProvider key={`${pullRequestId}:left:${reviewStateRevision}`}>
+            {renderDocumentPane("left")}
+          </PdfPositionProvider>
           {rightPaneVisible && (
             <div
               className={`horizontal-resize-handle pane-resize-handle${resizingSurface === "panes" ? " active" : ""}`}
@@ -3707,7 +3795,11 @@ export function PullRequestReviewScreen({
               }}
             />
           )}
-          {rightPaneVisible && renderDocumentPane("right")}
+          {rightPaneVisible && (
+            <PdfPositionProvider key={`${pullRequestId}:right:${reviewStateRevision}`}>
+              {renderDocumentPane("right")}
+            </PdfPositionProvider>
+          )}
         </section>
       </div>
     </main>

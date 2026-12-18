@@ -153,3 +153,27 @@ export function detectImageContentType(bytes: Uint8Array): ImageContentType | nu
 export function imageContentTypeHeader(contentType: ImageContentType): string {
   return contentType === "image/svg+xml" ? `${contentType}; charset=utf-8` : contentType;
 }
+
+/** Only immutable GitHub upload paths may be sent to authenticated gh. */
+export function canonicalArtifactAttachmentUrl(value: string | undefined): string | null {
+  if (!value || value.length > 2048) return null;
+  const asset = canonicalGitHubAttachmentUrl(value);
+  if (asset === value) return asset;
+  const match = /^https:\/\/github\.com\/user-attachments\/files\/[1-9]\d*\/([^/?#\\\s]+)$/u.exec(
+    value,
+  );
+  if (!match?.[1]) return null;
+  try {
+    const filename = decodeURIComponent(match[1]);
+    if (
+      filename === "." ||
+      filename === ".." ||
+      /[/\\%]/u.test(filename) ||
+      Array.from(filename).some((character) => character.charCodeAt(0) < 32)
+    )
+      return null;
+    return new URL(value).href;
+  } catch {
+    return null;
+  }
+}

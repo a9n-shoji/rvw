@@ -1014,6 +1014,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           "comment.reply",
           "comment.edit",
           "comment.codeReferences",
+          "comment.githubArtifact",
           "comment.resolve",
           "comment.reopen",
           "pullRequest.sync",
@@ -1282,7 +1283,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
         writeOutput(
           options,
           result,
-          `削除対象: コメント${preview.counts.comments}、返信${preview.counts.posts}、コメント内コード参照${preview.counts.commentReferences}、対象${preview.counts.targets}、Walkthrough${preview.counts.walkthroughs}、Walkthroughコード参照${preview.counts.walkthroughReferences}、Structure${preview.counts.structures}、Git ref${preview.counts.gitRefs}\n続行するには --yes を指定してください。`,
+          `削除対象: コメント${preview.counts.comments}、返信${preview.counts.posts}、コメント内コード参照${preview.counts.commentReferences}、対象${preview.counts.targets}、Walkthrough${preview.counts.walkthroughs}、Walkthroughコード参照${preview.counts.walkthroughReferences}、Structure${preview.counts.structures}、GitHub Artifactsのキャッシュ${preview.counts.githubArtifacts}件、Git ref${preview.counts.gitRefs}\n続行するには --yes を指定してください。`,
         );
         process.exitCode = 2;
         return;
@@ -1295,7 +1296,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
       writeOutput(
         options,
         { ok: true, ...result },
-        `${result.pullRequest.latestHeadOid.slice(0, 12)}を最新headとして再構築しました。`,
+        `${result.pullRequest.latestHeadOid.slice(0, 12)}を最新headとして再構築しました。GitHub Artifactsのキャッシュを${result.deleted.githubArtifacts}件削除しました。`,
       );
     });
 

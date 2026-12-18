@@ -4,6 +4,7 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { servePdfAssets } from "../../src/server/pdf-assets.ts";
 import { securityHeaders } from "../../src/server/security-headers.ts";
 import {
   createContractStructures,
@@ -70,6 +71,7 @@ const revisions = {
   comments: 0,
   walkthroughs: 0,
   structures: 0,
+  githubArtifacts: 0,
 };
 function bump(...domains) {
   changeSequence += 1;
@@ -437,6 +439,7 @@ function hashDocument(text) {
 }
 
 function enrichCommentTarget(target) {
+  if (target.kind === "github-artifact") return { ...target, artifactName: "Build report" };
   if (target.kind !== "document" || target.documentKind !== "pull-request-markdown") {
     return target;
   }
@@ -1233,6 +1236,9 @@ app.get("/api/pull-requests/:id/comments", (context) =>
     ),
   }),
 );
+
+app.get("/api/pull-requests/:id/artifacts", (context) => context.json({ ok: true, artifacts: [] }));
+app.post("/api/pull-requests/:id/artifacts/refresh", (context) => context.json({ ok: true }));
 
 app.get("/api/pull-requests/:id/walkthroughs", (context) =>
   context.json({
@@ -2229,6 +2235,7 @@ app.delete("/api/comments/:id", (context) => {
 });
 
 const staticRoot = path.resolve("dist/web");
+app.get("/pdfjs/*", servePdfAssets(staticRoot));
 app.use("*", serveStatic({ root: staticRoot }));
 const index = readFileSync(path.join(staticRoot, "index.html"), "utf8");
 app.get("*", (context) => context.html(index));

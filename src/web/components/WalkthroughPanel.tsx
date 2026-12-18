@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { StructureSummary, WalkthroughSummary } from "../../domain/models.js";
 import { FileEntryIcon } from "./FileIcon.js";
 
@@ -33,9 +33,11 @@ export function ReviewTreeItems({
   onOpenPullRequest,
   onOpen,
   onOpenStructure,
+  children,
 }: {
   walkthroughs: WalkthroughSummary[];
   structures: StructureSummary[];
+  children?: ReactNode;
   pullRequestActive: boolean;
   activeWalkthroughId: string | null;
   activeStructureId: string | null;
@@ -180,6 +182,7 @@ export function ReviewTreeItems({
           ))}
         </div>
       )}
+      {children}
     </nav>
   );
 }

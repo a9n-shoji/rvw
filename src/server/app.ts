@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
@@ -33,6 +33,7 @@ import {
   structureDeleteSchema,
   themePreferenceSchema,
 } from "./schemas.js";
+import { servePdfAssets } from "./pdf-assets.js";
 import { securityHeaders } from "./security-headers.js";
 
 export interface ServerSecurityContext {
@@ -145,6 +146,30 @@ function documentRefFromQuery(pullRequestId: string, query: Record<string, strin
     };
   }
   throw new RvwError("INVALID_INPUT", "文書参照queryが不正です。");
+}
+
+function checkAttachmentOrigin(context: Context, security: ServerSecurityContext): void {
+  const fetchSite = context.req.header("sec-fetch-site");
+  const origin = context.req.header("origin");
+  if (
+    (fetchSite !== undefined && fetchSite !== "same-origin" && fetchSite !== "none") ||
+    (origin !== undefined && origin !== security.expectedOrigin)
+  ) {
+    throw new RvwError("INVALID_ORIGIN", "cross-origin attachment requestは許可されていません。", {
+      status: 403,
+    });
+  }
+}
+
+function previewBytes(context: Context, content: Buffer, contentType: string): Response {
+  // Only the viewer interprets these bytes. Never serve previews as navigable documents.
+  context.header("content-type", "application/octet-stream");
+  context.header("x-rvw-preview-type", contentType);
+  context.header("content-disposition", "attachment");
+  context.header("content-security-policy", "default-src 'none'; sandbox");
+  context.header("cache-control", "private, no-store");
+  context.header("cross-origin-resource-policy", "same-origin");
+  return context.body(new Uint8Array(content));
 }
 
 export function createApp(service: RvwService, options: CreateAppOptions): Hono {
@@ -356,21 +381,46 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
       : context.body(Uint8Array.from(asset.content));
   });
 
+  app.get("/api/pull-requests/:id/repository-pdf", async (context) => {
+    checkAttachmentOrigin(context, options.security);
+    const content = await service.getRepositoryPdf(
+      context.req.param("id"),
+      oidQuery(context.req.query("sourceOid"), "sourceOid"),
+      requiredQuery(context.req.query("path"), "path"),
+    );
+    return previewBytes(context, content, "application/pdf");
+  });
+
+  app.get("/api/pull-requests/:id/artifacts", (context) =>
+    context.json({ ok: true, artifacts: service.listGitHubArtifacts(context.req.param("id")) }),
+  );
+
+  app.post("/api/pull-requests/:id/artifacts/refresh", async (context) => {
+    await service.refreshGitHubArtifacts(context.req.param("id"));
+    return context.json({ ok: true });
+  });
+
+  app.get("/api/pull-requests/:id/artifacts/:artifactId", (context) =>
+    context.json({
+      ok: true,
+      artifact: service.getGitHubArtifact(context.req.param("id"), context.req.param("artifactId")),
+    }),
+  );
+
+  app.post("/api/pull-requests/:id/artifacts/:artifactId/attachment", async (context) => {
+    checkAttachmentOrigin(context, options.security);
+    const input = z.strictObject({ url: z.string().max(2048) }).parse(await context.req.json());
+    const { content, contentType } = await service.getArtifactAttachment(
+      context.req.param("id"),
+      context.req.param("artifactId"),
+      input.url,
+      context.req.raw.signal,
+    );
+    return previewBytes(context, content, contentType);
+  });
+
   app.get("/api/pull-requests/:id/github-attachment", async (context) => {
-    const fetchSite = context.req.header("sec-fetch-site");
-    const origin = context.req.header("origin");
-    if (
-      (fetchSite !== undefined && fetchSite !== "same-origin" && fetchSite !== "none") ||
-      (origin !== undefined && origin !== options.security.expectedOrigin)
-    ) {
-      throw new RvwError(
-        "INVALID_ORIGIN",
-        "cross-origin attachment requestは許可されていません。",
-        {
-          status: 403,
-        },
-      );
-    }
+    checkAttachmentOrigin(context, options.security);
     const absoluteUrl = requiredQuery(context.req.query("url"), "url");
     const attachment = await service.getGitHubAttachment(context.req.param("id"), absoluteUrl);
     setImageResponseHeaders((name, value) => context.header(name, value), attachment.contentType);
@@ -718,6 +768,7 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
   });
 
   if (options.staticDirectory && existsSync(options.staticDirectory)) {
+    app.get("/pdfjs/*", servePdfAssets(options.staticDirectory));
     app.use("*", serveStatic({ root: options.staticDirectory }));
     const indexPath = path.join(options.staticDirectory, "index.html");
     if (existsSync(indexPath)) {

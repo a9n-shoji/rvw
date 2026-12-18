@@ -1498,7 +1498,7 @@ code {
 .document-pane:has(.markdown-view-toolbar) .pane-find-layer {
   top: 86px;
 }
-.document-pane:has(.walkthrough-viewer) .pane-find-layer {
+.document-pane:has(.walkthrough-viewer, .github-artifact-viewer) .pane-find-layer {
   top: 118px;
 }
 .pane-find-widget {
@@ -2328,7 +2328,8 @@ diffs-container > [slot="header-metadata"] {
 }
 .repository-image-pane > header {
   display: flex;
-  min-height: 39px;
+  /* Reserve the same space on the side without the 32px file action. */
+  min-height: 43px;
   align-items: center;
   gap: 9px;
   padding: 5px 10px 5px 12px;
@@ -2609,7 +2610,8 @@ diffs-container > [slot="header-metadata"] {
   padding-left: 22px;
 }
 
-.walkthrough-viewer {
+.walkthrough-viewer,
+.github-artifact-viewer {
   min-height: calc(100% - 40px);
   background: var(--panel);
 }
@@ -2729,7 +2731,8 @@ diffs-container > [slot="header-metadata"] {
   color: var(--accent-contrast);
   font: 700 9px var(--mono);
 }
-.walkthrough-viewer > .error-notice {
+.walkthrough-viewer > .error-notice,
+.github-artifact-viewer > .error-notice {
   margin: 10px 16px 0;
 }
 .walkthrough-comment-area {
@@ -4564,6 +4567,7 @@ diffs-container > [slot="header-metadata"] {
 }
 
 .review-tree-structure-list .review-tree-item,
+.review-tree-artifact-list .review-tree-item,
 .review-tree-walkthrough-list .review-tree-item {
   padding-left: 28px;
 }
@@ -6527,4 +6531,46 @@ path.structure-edge-label-leader.selected,
 
 .inline-comment-actions .comment-change-permission {
   margin-right: auto;
+}
+
+.review-tree-artifact-list {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.review-tree-artifact-icon {
+  color: var(--accent);
+}
+.artifact-type {
+  margin-left: auto;
+  font: 10px var(--mono);
+  color: var(--muted);
+}
+.artifact-fetch-error {
+  padding: 6px 10px 8px 28px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.artifact-fetch-error button {
+  margin-left: 6px;
+  padding: 2px 6px;
+}
+.github-artifact-viewer .walkthrough-viewer-icon {
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+.github-artifact-viewer .walkthrough-kicker {
+  letter-spacing: normal;
+  text-transform: none;
+  font-size: 11px;
+}
+.github-artifact-viewer .walkthrough-kicker a {
+  color: var(--accent);
+}
+.github-artifact-viewer .artifact-old-commit {
+  color: var(--warning-text);
 }

@@ -9,7 +9,10 @@ import {
   MAX_CODE_REFERENCES,
   MAX_PULL_REQUEST_LIST_LIMIT,
 } from "../shared/constants.js";
-import { codeReferenceInputSchema } from "../application/agent-command-schemas.js";
+import {
+  codeReferenceInputSchema,
+  githubArtifactCommentTargetSchema,
+} from "../application/agent-command-schemas.js";
 import { themePreferences } from "../shared/preferences.js";
 import { canonicalInteger } from "../shared/canonical-integer.js";
 
@@ -17,6 +20,7 @@ const nullableLine = z.number().int().positive().nullable();
 
 export const commentTargetSchema = z.union([
   z.object({ kind: z.literal("pull-request") }),
+  githubArtifactCommentTargetSchema,
   z.object({
     kind: z.literal("walkthrough"),
     walkthroughId: z.uuid(),

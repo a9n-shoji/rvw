@@ -1,13 +1,22 @@
 import { z } from "zod";
-import type { GitHubPullRequest } from "../../domain/models.js";
+import type {
+  GitHubArtifact,
+  GitHubPullRequest,
+  PullRequestIdentity,
+} from "../../domain/models.js";
 import {
+  DEFAULT_PROCESS_STDOUT_BYTES,
+  DEFAULT_PROCESS_TIMEOUT_MS,
   GITHUB_ATTACHMENT_TIMEOUT_MS,
   GIT_OBJECT_ID_PATTERN,
   MAX_GITHUB_ATTACHMENT_BYTES,
   MAX_GITHUB_ATTACHMENT_STDERR_BYTES,
 } from "../../shared/constants.js";
 import { isAbortedStartupError, RvwError } from "../../shared/errors.js";
-import { canonicalGitHubAttachmentUrl } from "../../shared/image-assets.js";
+import {
+  canonicalArtifactAttachmentUrl,
+  canonicalGitHubAttachmentUrl,
+} from "../../shared/image-assets.js";
 import { runProcess, type RunProcessOptions } from "../process/run-process.js";
 
 export interface GitHubPort {
@@ -19,6 +28,11 @@ export interface GitHubPort {
     startup?: AbortSignal,
   ): Promise<GitHubPullRequest>;
   getAttachment(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }>;
+  listPullRequestArtifacts?(pr: PullRequestIdentity): Promise<GitHubArtifact[]>;
+  getArtifactAttachment?(
+    absoluteUrl: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: Buffer; byteLength: number }>;
 }
 
 export interface GitHubPullRequestStatus {
@@ -31,6 +45,27 @@ export type GitHubPullRequestStatusResult =
   { status: "fulfilled"; value: GitHubPullRequestStatus } | { status: "rejected"; error: unknown };
 
 type ProcessRunner = typeof runProcess;
+
+const MAX_ARTIFACT_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+
+const artifactSchema = z.object({
+  number: z.int().positive(),
+  name: z.string().min(1),
+  type: z.string().min(1).default("generic"),
+  body: z.string(),
+  commit_oid: z
+    .string()
+    .regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu)
+    .nullish(),
+  creator: z.object({ login: z.string().min(1) }).nullish(),
+  updated_at: z.iso.datetime({ offset: true }).nullish(),
+});
+
+const artifactPagesSchema = z
+  .array(z.array(artifactSchema))
+  .min(1)
+  .transform((pages) => pages.flat())
+  .refine((items) => new Set(items.map((item) => item.number)).size === items.length);
 
 const ghPullRequestSchema = z.object({
   id: z.string().min(1),
@@ -372,27 +407,129 @@ export class GitHubClient implements GitHubPort {
     };
   }
 
-  async getAttachment(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }> {
-    const canonicalUrl = canonicalGitHubAttachmentUrl(absoluteUrl);
+  async listPullRequestArtifacts(pr: PullRequestIdentity): Promise<GitHubArtifact[]> {
+    const { owner, repository, number } = pr;
+    if (
+      !/^[a-z0-9_-]+$/iu.test(owner) ||
+      !/^(?!\.{1,2}$)[a-z0-9_.-]+$/iu.test(repository) ||
+      !Number.isSafeInteger(number) ||
+      number < 1
+    ) {
+      throw new RvwError("INVALID_INPUT", "GitHub Pull Requestの識別情報が不正です。");
+    }
+    let stdout: Buffer;
+    try {
+      ({ stdout } = await this.run(
+        "gh",
+        [
+          "api",
+          "--hostname",
+          "github.com",
+          "--paginate",
+          "--slurp",
+          "-H",
+          "Accept: application/vnd.github+json",
+          "-H",
+          "X-GitHub-Api-Version: 2026-03-10",
+          `repos/${owner}/${repository}/pulls/${number}/artifacts?commit_oid=all&per_page=100`,
+        ],
+        {
+          timeoutMs: DEFAULT_PROCESS_TIMEOUT_MS,
+          maxStdoutBytes: DEFAULT_PROCESS_STDOUT_BYTES,
+          maxStderrBytes: MAX_GITHUB_ATTACHMENT_STDERR_BYTES,
+        },
+      ));
+    } catch (error) {
+      if (error instanceof RvwError && error.code === "GH_NOT_FOUND") {
+        throw new RvwError(error.code, error.message);
+      }
+      if (error instanceof RvwError && error.code === "PROCESS_TIMEOUT") {
+        throw new RvwError(error.code, "GitHub Artifactsの取得がタイムアウトしました。", {
+          status: 504,
+        });
+      }
+      if (error instanceof RvwError && error.code === "PROCESS_OUTPUT_LIMIT") {
+        throw new RvwError("GITHUB_ERROR", "GitHub Artifactsの応答がサイズ上限を超えました。", {
+          status: 502,
+        });
+      }
+      throw new RvwError(
+        "GITHUB_ERROR",
+        "GitHub Artifactsを取得できませんでした。gh認証、PRの閲覧権限とFeature previewの設定を確認してください。",
+        { status: 502 },
+      );
+    }
+    try {
+      const artifacts = artifactPagesSchema.parse(
+        JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(stdout)),
+      );
+      return artifacts.map((item) => ({
+        number: item.number,
+        name: item.name,
+        type: item.type === "embedded_html" || item.type === "generic" ? item.type : "unknown",
+        body: item.body,
+        commitOid: item.commit_oid ?? null,
+        creator: item.creator?.login ?? null,
+        updatedAt: item.updated_at ?? null,
+      }));
+    } catch {
+      throw new RvwError("GITHUB_ERROR", "GitHub Artifactsの応答が不正です。", { status: 502 });
+    }
+  }
+
+  getAttachment(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }> {
+    return this.fetchAttachment(
+      canonicalGitHubAttachmentUrl(absoluteUrl),
+      MAX_GITHUB_ATTACHMENT_BYTES,
+    );
+  }
+
+  getArtifactAttachment(
+    absoluteUrl: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: Buffer; byteLength: number }> {
+    return this.fetchAttachment(
+      canonicalArtifactAttachmentUrl(absoluteUrl),
+      MAX_ARTIFACT_ATTACHMENT_BYTES,
+      signal,
+    );
+  }
+
+  private async fetchAttachment(
+    canonicalUrl: string | null,
+    maxBytes: number,
+    signal?: AbortSignal,
+  ): Promise<{ content: Buffer; byteLength: number }> {
     if (!canonicalUrl) {
       throw new RvwError("INVALID_INPUT", "GitHub user attachment URLが不正です。");
     }
     try {
+      signal?.throwIfAborted();
       const result = await this.run("gh", ["api", canonicalUrl], {
+        ...(signal ? { signal } : {}),
         timeoutMs: GITHUB_ATTACHMENT_TIMEOUT_MS,
-        maxStdoutBytes: MAX_GITHUB_ATTACHMENT_BYTES,
+        maxStdoutBytes: maxBytes,
         maxStderrBytes: MAX_GITHUB_ATTACHMENT_STDERR_BYTES,
       });
       return { content: result.stdout, byteLength: result.stdout.byteLength };
     } catch (error) {
+      if (signal?.aborted) {
+        throw new RvwError("PROCESS_FAILED", "添付ファイルの取得が中断されました。", {
+          status: 499,
+        });
+      }
       if (
         error instanceof RvwError &&
         error.code === "PROCESS_OUTPUT_LIMIT" &&
         (error.details as { stream?: unknown } | undefined)?.stream === "stdout"
       ) {
-        throw new RvwError("FILE_TOO_LARGE", "GitHub attachmentは10 MiB以下にしてください。", {
-          status: 413,
-        });
+        throw new RvwError(
+          "FILE_TOO_LARGE",
+          `GitHub attachmentは${maxBytes / (1024 * 1024)} MiB以下にしてください。`,
+          {
+            status: 413,
+          },
+        );
       }
       if (error instanceof RvwError && error.code === "GH_NOT_FOUND") {
         // The process error's details include the gh argument list, and that list contains the attachment URL.
@@ -405,7 +542,7 @@ export class GitHubClient implements GitHubPort {
       }
       throw new RvwError(
         "GITHUB_ERROR",
-        "GitHub attachmentを取得できませんでした。gh認証と画像の閲覧権限を確認してください。",
+        "GitHub attachmentを取得できませんでした。gh認証と添付ファイルの閲覧権限を確認してください。",
         { status: 502 },
       );
     }

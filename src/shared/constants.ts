@@ -1,12 +1,14 @@
 export const APP_VERSION = "0.17.0";
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 export const DEFAULT_VIEWER_PORT = 43_117;
 
 export const GIT_OBJECT_ID_PATTERN = /^[0-9a-f]{40,64}$/i;
+export const GITHUB_ARTIFACT_ID_PATTERN = /^(?:pr-[1-9]\d{0,15}|file-[a-f0-9]{64})$/;
 export const CONTENT_FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
 
 export const MAX_TEXT_DOCUMENT_BYTES = 1024 * 1024;
 export const MAX_MARKDOWN_ASSET_BYTES = 5 * 1024 * 1024;
+export const MAX_REPOSITORY_PDF_BYTES = 10 * 1024 * 1024;
 export const MAX_GITHUB_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_GITHUB_ATTACHMENT_STDERR_BYTES = 64 * 1024;
 export const GITHUB_ATTACHMENT_TIMEOUT_MS = 30_000;

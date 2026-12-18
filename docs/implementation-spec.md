@@ -27,6 +27,7 @@ repositoryの状態と、その状態を説明するPull Request全体である�
 ```text
 Pull Request
 ├─ 最新のPull Request.md
+├─ GitHubのPR Artifactsと本文中の添付
 ├─ PR commit一覧
 ├─ 選択範囲のlatest側commitのrepository全体
 ├─ 選択した連続commit範囲のdiff
@@ -48,6 +49,7 @@ runtimeにはならない。説明上の原則は`docs/product-principles.md`に
 rvwが担うもの:
 
 - GitHub PRの取得と最新メタデータcache
+- GitHub PR Artifactsの読み取り、PR本文中の添付ファイルのプレビュー、各文書全体へのローカルコメント
 - PR commitのfetch、保持、一覧表示、選択
 - 任意の連続commit範囲とPR全体diff
 - 最新PRタイトル・本文を表す`Pull Request.md`
@@ -93,6 +95,7 @@ Pull Request.md
 Code
 Walkthrough
 Structure
+GitHub Artifact
 Comment
 Unresolved / Resolved
 ```
@@ -144,6 +147,32 @@ Viewerは全detailの同時表示を要件にしない。
 - 過去本文が必要な場合はGitHubのedit historyへ委ねる。
 - document identityは`pullRequestId`だが、rendererとcomment placementのcacheは本文revisionを区別する。
   title/bodyだけが変わった同期でも本文、inline comment位置、Outdated表示を同時に更新する。
+
+### 3.3 GitHub PR Artifacts
+
+viewerはPRを開いた時と「GitHubと同期」で、PR本体の同期と独立に認証済みの
+`gh api --hostname github.com --paginate --slurp` から
+`repos/{owner}/{repo}/pulls/{number}/artifacts?commit_oid=all&per_page=100` を読み取る。
+[GitHub REST API](https://docs.github.com/en/rest/pulls/artifacts)の全ページを検証し、
+成功した時だけPR単位で最新レポートをSQLiteへ一括反映する。取得上限は30秒、応答全体で16 MiBとする。
+取得失敗時は前回の成功分を残し、Artifactsにエラーと再取得操作を表示する。PR一覧やheartbeatはGitHubへ問い合わせない。
+
+Artifactsには各レポートの最新の内容と、最後に同期したPR本文から抽出したGitHub添付を表示する。
+項目がなく取得エラーもなければフォルダーを表示しない。通常クリックは左、Cmd / Ctrl + クリックは右の
+一時tabに開き、履歴とペイン移動に対応する。commit範囲の選択はレポートの内容に影響しない。
+関連commitが最新HEADと異なる場合は明示する。
+
+- `embedded_html` はサニタイズ後にsandbox属性が空のiframeで静的に表示する。CSPでスクリプト、
+  外部通信、フォームを禁止し、埋め込まれたスタイルと画像データに限定する。HTMLソースへ切り替えられる。
+- `generic` は安全なGFMで表示する。未知の形式はテキストとして扱う。
+- MarkdownとPR本文の添付は `https://github.com/user-attachments/assets/<uuid>` と
+  `https://github.com/user-attachments/files/<number>/<filename>` を対象とする。
+  serverは対象PR、文書、URLの所属を再検証する。既存のPR本文画像取得とは独立に、
+  same-originのJSON POSTで受け付け、認証済みのghで30秒、最大100 MiBまで読み取る。
+  動画以外は10 MiBまでとし、DBに保存しない。ブラウザーにはダウンロード専用のバイナリと
+  検出したプレビュー形式を別々に返す。PDFは同梱のPDF.js workerでページ単位に描画し、
+  画像、動画、音声、HTML、UTF-8テキストに対応する。未対応形式と取得失敗は明示する。
+  添付されたMarkdownの中にある追加の添付リンクは通常のリンクとして残し、自動取得しない。
 
 ## 4. Git / GitHubの意味論
 
@@ -359,7 +388,7 @@ empty fileは従来どおり明示的に扱う。
   placeholderへ戻す。SVG asset responseは同一originへの直接navigationも含め、scriptと外部subresourceを
   禁止するContent Security Policyとsandboxを付ける。
 - sidebarのtop-level stackはExplorerとCommentsの二つにする。Explorerには`Pull Request.md`、
-  collapsibleなWalkthrough folder、file名filter、unchanged file表示checkbox、repository treeをこの順に置く。
+  折り畳み可能なWalkthrough、Structure、Artifacts、file名filter、unchanged file表示checkbox、repository treeをこの順に置く。
   本文検索はExplorer headerのactionでSearch viewへ切り替える。ExplorerとSearchは別々のscroll領域へ
   mountしたまま片方だけを表示し、directory、Walkthrough、検索結果の展開状態とscroll位置を保持する。
 - tab列は文書navigationだけに使い、review scopeを置かない。review scopeとstacked / splitは
@@ -492,6 +521,15 @@ current fileの解析済み候補を先に確保し、残りも最終順位に�
 - 画像viewerはtext document/diff APIを呼ばず、表示前のsame-origin HEADで404、413、415を区別した後に
   browser image GETを行う。file-level commentだけを許可し、変更後が存在すればnew side、削除だけはold sideへ
   exact source targetを保存する。既存commentはtargetと一致するold/new側へ表示する。
+- repositoryの `.pdf` は大文字小文字を区別せず、対象PRで検証したexact commitの通常ファイルだけを取得する。
+  上限は10 MiB、先頭の `%PDF-` を確認し、ダウンロード専用のバイナリとして返す。
+  画像と同様に全文・変更前後の表示とファイル全体のコメントに対応する。GitHub添付と共通のPDF.js viewerで
+  ページを縦に連ね、表示位置の近くを描画する。ページ移動と拡大縮小にも対応する。
+  同じペインでのタブ切り替え時は、文書の版ごとにページ内の相対位置・横位置・倍率をメモリに保持する。
+  CMap、代替フォント、画像デコーダーはローカルから読む。1枚1,600万画素を超える画像や
+  画像のデコード失敗を検出したときは、該当ページを隠してエラーを表示する。
+  日本語フォントが埋め込まれておらず、代替フォントで可視のかな・漢字の描画領域の高さが0になる場合は
+  フォントの導入を案内する。不可視のOCRテキストは判定から除く。
 - extensionless repository画像、zoom/pan、pixel diff、画像座標commentはPhase 1の対象外とする。
 
 #### Private PR release前manual smoke
@@ -1051,10 +1089,17 @@ listとcurrent valueを更新し、stable IDでsession空間をreconcileする�
 5. exact commitのコード行範囲
 6. diffのold/newいずれかのexact document
 7. stable IDを持つWalkthrough全体またはMarkdown source行範囲
+8. GitHub PR Artifact全体、またはPR本文の添付ファイル全体
 
 ```typescript
 type CommentTarget =
   | { kind: "pull-request" }
+  | {
+      kind: "github-artifact";
+      artifactId: string;
+      artifactName: string;
+      sourceDocumentHash: string;
+    }
   | {
       kind: "walkthrough";
       walkthroughId: string;
@@ -1084,6 +1129,13 @@ type CommentTarget =
 
 `comments.created_head_oid`は作成時のlatest PR headを記録する。repository targetの正本は
 target自身の`source_oid`である。
+
+GitHub Artifactの識別子はPR内のレポート番号 `pr-<number>` または添付URLのSHA-256 `file-<hash>` とする。
+本文・形式・関連commitのhash（本文添付ではURLのhash）を作成時のtransaction内で照合する。
+名称はserverが保存し、対象の削除やhash不一致時はスレッドを保持してOutdatedとする。
+添付コメントの配置判定ではPR本文の解析結果を同じリクエスト内で共有する。
+コメント送信後は送信した下書きだけを破棄し、送信中の編集は保持する。
+過去のレポートを複製せず、GitHubへのコメント送信は行わない。
 
 Walkthrough targetの正本はstable Walkthrough IDであり、文書全体またはMarkdown sourceのinclusive line
 rangeを持つ。render treeのsource positionは選択をsource rangeへ変換する入力にだけ使い、DOM path、layout、
@@ -1199,8 +1251,9 @@ documentやWalkthroughのcacheも含む。失敗のないcacheは再実行しな
 同じ一requestへ含め、repository paneにはrepository-file commentだけ、`Pull Request.md` paneには
 pull-request-markdown commentだけを渡してpaneごとに最大1回とする。展開中sidebarは未解決／解決済みfilterと
 独立した全non-PR comment集合に対して最大1回とし、sidebarを閉じている間は呼ばない。sidebarのplacement identityは
-PR Markdown targetがある場合だけtitle/bodyから導出したcontent fingerprint、Walkthrough targetがある場合だけWalkthrough revisionを
-含み、無関係なdomain更新ではbatchを再実行しない。document placementのquery identityがcomment追加／削除で変わる間は
+PR Markdown targetがある場合だけtitle/bodyから導出したcontent fingerprint、Walkthrough targetがある場合だけWalkthrough revision、GitHub Artifact targetがある場合だけその一覧のIDとhashを
+含み、無関係なdomain更新ではbatchを再実行しない。Artifact一覧の初回取得中はその対象だけを保留し、
+取得結果が0件の場合も配置判定する。document placementのquery identityがcomment追加／削除で変わる間は
 同じcontent fingerprintの直前placement responseだけを保持し、current commentsに存在するIDだけをjoinする。
 これにより既存annotationを再計算中も表示し、削除済みcommentは旧responseに残っていても表示しない。
 `Pull Request.md`のdocument本文、search、placementは同じcontent fingerprintをquery identityとrequestのexpected tokenへ
@@ -1264,7 +1317,7 @@ rvw comment resolve <COMMENT_URI> --json
 rvw comment reopen <COMMENT_URI> --json
 ```
 
-current protocol versionは7とし、最初のpublic compatibility contractはversion 1である。公開前に
+current protocol versionは8とし、最初のpublic compatibility contractはversion 1である。公開前に
 使用した内部version番号は互換性保証の対象外とする。public release後は番号を再利用せず、breaking
 changeのたびに単調増加させる。capabilityは次を含む。
 
@@ -1279,6 +1332,7 @@ comment.read
 comment.reply
 comment.edit
 comment.codeReferences
+comment.githubArtifact
 comment.resolve
 comment.reopen
 pullRequest.sync
@@ -1338,8 +1392,8 @@ stdinのrepository line comment例:
 ```
 
 `pullRequest`は登録済みPRの完全URLまたは全登録PRで一意な番号とする。targetは通常のPR全体、最新
-`Pull Request.md`全体／行範囲、exact commitのrepository file全体／行範囲、Walkthrough全体／行範囲を
-受け付ける。行を省略した入力は`null`へ正規化し、line pair、commit、path、文書availability、
+`Pull Request.md`全体／行範囲、exact commitのrepository file全体／行範囲、Walkthrough全体／行範囲、
+GitHub Artifact全体（artifactIdとsourceDocumentHashを指定）を受け付ける。行を省略した入力は`null`へ正規化し、line pair、commit、path、文書availability、
 Walkthrough所属、本文byte上限はviewer作成と同じapplication serviceで検証する。
 任意の`references`は同じpostの`relatedCommitOid`を必須とし、Walkthroughと共通のschemaでcommit、
 UTF-8 document、path、line range、Markdown linkとの完全一致を検証する。参照はpost単位でありthreadへ
@@ -1687,7 +1741,7 @@ runtimeを持てる。通常の`rvw`と`rvw open`はこのsocketの内部`viewer
 `runtime.stop`操作で現在のdatabaseのruntimeだけを停止する。これらの内部操作は公開Agent capabilityにしない。
 内部socketは旧browser管理runtimeとの混在を拒否する。一覧targetでは`list: true`を送り、
 responseの`pullRequestId`は`null`にする。PR targetでは従来どおりreferenceを解決する。
-`viewer.open`はviewer leaseやstartup reservationを作らない。現在は投稿ごとの変更許可に合わせて公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->7<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->9<!-- /rvw-value -->を要求する。
+`viewer.open`はviewer leaseやstartup reservationを作らない。現在はGitHub Artifactを含むコメント対象に合わせて公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->8<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->10<!-- /rvw-value -->を要求する。
 成功したpingの`protocolVersion`が内部socket protocolと違う場合も、そのruntimeは使わず再起動を案内する。
 Agent CLIはDBを直接開く前に
 socketへ同じapplication service操作を依頼する。`RVW_AGENT_SOCKET_PATH`未指定時はrequest送信前の接続失敗
@@ -1719,10 +1773,11 @@ CREATE TABLE app_meta (
 );
 
 -- change_sequence、revision_pull_requests、revision_pull_request_content、revision_comments、revision_walkthroughs、
--- revision_structures、global theme_preference、comment_watch_database_idを保持する。
+-- revision_structures、revision_github_artifacts、global theme_preference、comment_watch_database_idを保持する。
 
 `GET /api/meta/change-sequence`はglobal `changeSequence`を互換用に維持し、加えて
-`revisions: { pullRequests, pullRequestContent, comments, walkthroughs, structures }`を返す。migration時は各revisionを
+`revisions: { pullRequests, pullRequestContent, comments, walkthroughs, structures, githubArtifacts }`を返す。
+新規の `githubArtifacts` は0から開始する。既存domainのmigration時は各revisionを
 既存のglobal sequenceから初期化し、旧DBの初回pollを安全側に倒す。`pullRequests`は取得時刻を除く意味的なPR metadata、
 `pullRequestContent`はtitle/bodyだけを所有する。同一GitHub responseの再同期や同じstatus/locationのwriteではどちらも
 進めない。statusだけの変更は`pullRequests`だけを進め、PR Markdownと全文searchをinvalidateしない。
@@ -1730,7 +1785,7 @@ location変更もPR Markdownはinvalidateしないが、repository availability�
 各logical write transactionはglobalを一度、実際に変更したdomainだけを一度進める。Walkthrough削除で紐づくcommentが
 存在する場合とresetだけが複数domainを進める。冪等key付きcomment replyの再送や既にresolvedのcommentへの同じresolveは
 実変更に数えず、`comments` revisionを進めない。viewerはdomain revisionを比較し、PR metadata、PR virtual
-document/search、comments、Walkthrough、Structure/indexをそれぞれ独立に更新する。global sequence変化だけを
+document/search、comments、Walkthrough、Structure/index、GitHub Artifact一覧をそれぞれ独立に更新する。global sequence変化だけを
 理由に全queryをinvalidateしない。PR metadata、comments、Walkthrough、Structureのmutable queryは初回domain revision
 snapshot取得後にだけenableする。stable keyのmutable queryでrevision変更を検出した場合は、data未取得の初回fetchも含めて
 対象fetchをcancelしてからinvalidateし、旧requestの成功が新revisionの再取得を消さないようにする。
@@ -1796,6 +1851,8 @@ CREATE TABLE comment_targets (
   source_document_hash TEXT,
   quoted_text TEXT,
   walkthrough_id TEXT REFERENCES walkthroughs(id),
+  artifact_id TEXT,
+  artifact_name TEXT,
   start_line INTEGER,
   end_line INTEGER
 );
@@ -1838,6 +1895,20 @@ CREATE TABLE comment_post_events (
   comment_ref TEXT NOT NULL,
   pull_request_url TEXT NOT NULL,
   created_at TEXT NOT NULL
+);
+
+CREATE TABLE github_artifacts (
+  pull_request_id TEXT NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  body TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  commit_oid TEXT,
+  creator TEXT,
+  updated_at TEXT,
+  PRIMARY KEY (pull_request_id, id)
 );
 
 CREATE TABLE walkthroughs (
@@ -1925,6 +1996,11 @@ GET /api/pull-requests/:id/changed-files?oldOid=<oid>&newOid=<oid>
 GET /api/pull-requests/:id/document?kind=...&sourceOid=...&path=...
 GET|HEAD /api/pull-requests/:id/markdown-asset?sourceOid=...&path=...
 GET /api/pull-requests/:id/github-attachment?url=...
+GET /api/pull-requests/:id/repository-pdf?sourceOid=...&path=...
+GET /api/pull-requests/:id/artifacts
+POST /api/pull-requests/:id/artifacts/refresh
+GET /api/pull-requests/:id/artifacts/:artifactId
+POST /api/pull-requests/:id/artifacts/:artifactId/attachment
 GET /api/pull-requests/:id/diff?oldOid=...&newOid=...&oldPath=...&newPath=...
 GET /api/pull-requests/:id/search?oid=<oid>&q=<query>&matchCase=<bool>&wholeWord=<bool>
 GET /api/pull-requests/:id/walkthroughs
@@ -2059,7 +2135,7 @@ Viewerの最優先目的は、選択commitが作るrepositoryの状態を利用�
 
 最上部のtop barにPR情報と、repository全体へ作用するcommit範囲、表示、diff styleを並べる。
 `Hide Whitespace`、同期、reset actionは右端の`...` menuへ格納し、通常時の縦幅を増やさない。
-各paneのtab列はPR、repository file、Walkthrough、Structureの文書navigationだけに使う。
+各paneのtab列はPR、repository file、Walkthrough、Structure、GitHub Artifactの文書navigationだけに使う。
 
 ```text
 top bar
@@ -2116,10 +2192,12 @@ stable-ID位置とviewportをreconcileする。source actionとpane移動後にS
 
 ## 11. Reset
 
-`rvw pr reset <PR> --yes`は対象PRのlocal comments、posts、targets、Walkthrough、code reference、Structure、
+`rvw pr reset <PR> --yes`は対象PRのlocal comments、posts、targets、Walkthrough、code reference、Structure、GitHub Artifact cache、
 `refs/rvw/pr/<n>/...`
 を削除し、現在のGitHub状態を同期してcurrent head refを作り直す。削除件数を事前表示し、
 CLIは`--yes`必須とする。不可逆であり、明示的な利用者authorizationなしにAgentが実行しない。
+事前確認と削除結果の`githubArtifacts`はキャッシュしたレポートの件数とし、PR本文の添付は含めない。
+削除結果は実際に削除する時点の件数を返す。
 ref更新後のSQLite失敗はJSONの`details.database`にその失敗を残し、その後のcommit読取失敗をSQLite失敗としては返さない。
 
 ## 12. Server / security
@@ -2130,7 +2208,8 @@ ref更新後のSQLite失敗はJSONの`details.database`にその失敗を残し�
   別の`--port`または`--port 0`を案内する明示errorを返す
 - expected Hostを検証
 - ViewerはCSP `frame-ancestors 'none'`と`X-Frame-Options: DENY`で埋め込みを拒否する。
-  scriptと通信はsame-originのみ、inline script・eval・worker・object・form送信・base変更を禁止する。
+  script・通信・PDF.js用workerはsame-originのみ、動画と音声はblob URLのみ許可する。
+  inline script・eval・object・form送信・base変更を禁止する。
   React/Mermaidのinline style、画像data/blob URL、同梱fontのdata URL、same-origin HTML preview frameは許可する。
   SVG assetは既存の専用sandbox CSPを維持する
 - HTTP API bodyはJSON解析前に8 MiBへ制限し、超過は413の構造化errorを返す。
@@ -2488,7 +2567,7 @@ Artifact kind、URI、database row、migration、CLI capability、HTTP API、Vie
 契約を利用するためのgenericなruntime sub-Skill invocation frameworkも作らない。composerはcanonical Skill名を各hostの
 native Skill mechanismへ渡してproducerの完全なcontractをloadし、`$name`や`/name`を共通runtime protocolとして
 hardcodeしない。producerがcurrent sessionでunavailable / disabledならArtifact操作前にfail closedする。composer自体は
-protocol capabilityを追加せず、protocol version 6の既存Walkthrough / Structure capabilityだけを使う。既存URIがuserまたは
+protocol capabilityを追加せず、protocol version 6から存在するWalkthrough / Structure capabilityだけを使う。既存URIがuserまたは
 callerから明示された場合はmatching producerで
 current値を読んでsame-subject updateを優先し、無条件の改訂版をpublishしない。URI未指定時は
 `walkthrough list`を必要な全pageまで辿り、titleだけで判断せず候補を`walkthrough get`で読む。既存

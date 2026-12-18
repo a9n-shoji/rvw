@@ -17,6 +17,7 @@ import {
   NAVIGATION_BATCH_FILES,
   NAVIGATION_BATCH_BYTES,
   MAX_MARKDOWN_ASSET_BYTES,
+  MAX_REPOSITORY_PDF_BYTES,
   MAX_SEARCH_RESULTS,
   MAX_SEARCH_STDOUT_BYTES,
   MAX_TEXT_DOCUMENT_BYTES,
@@ -829,6 +830,54 @@ export class GitClient {
     if (offset !== result.stdout.length)
       throw new RvwError("PROCESS_FAILED", "Git blob batchに余分な出力があります。");
     return documents;
+  }
+
+  async readRepositoryPdf(cwd: string, sourceOid: string, filePath: string): Promise<Buffer> {
+    assertGitPath(filePath);
+    if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/iu.test(sourceOid)) {
+      throw new RvwError("INVALID_INPUT", "PDFの取得には完全なcommit OIDが必要です。");
+    }
+    // Only local, unmodified Git objects. Never fetch from a promisor remote or run LFS filters.
+    const env = {
+      ...process.env,
+      GIT_NO_LAZY_FETCH: "1",
+      GIT_ALLOW_PROTOCOL: "",
+      GIT_NO_REPLACE_OBJECTS: "1",
+    };
+    const commit = await this.gitProcess(
+      "git",
+      ["rev-parse", "--quiet", "--verify", `${sourceOid}^{commit}`],
+      { cwd, env, allowExitCodes: [1, 128] },
+    );
+    if (commit.exitCode !== 0 || !gitOidEquals(commit.stdout.toString("utf8").trim(), sourceOid)) {
+      throw new RvwError("COMMIT_NOT_FOUND", "PDFの取得元commitが見つかりません。", {
+        status: 404,
+      });
+    }
+    const result = await this.gitProcess(
+      "git",
+      ["--literal-pathspecs", "ls-tree", "-z", "--long", sourceOid, "--", filePath],
+      { cwd, env },
+    );
+    // parseLsTree accepts blob and gitlink entries only. An exact path can also be a directory.
+    const entry =
+      result.stdout.toString("ascii", 0, 6) === "040000"
+        ? undefined
+        : parseLsTree(result.stdout).find((candidate) => candidate.path === filePath);
+    if (!entry || entry.kind !== "file" || entry.size === null) {
+      throw new RvwError("DOCUMENT_NOT_FOUND", "指定したcommitに通常のPDFファイルがありません。", {
+        status: 404,
+      });
+    }
+    if (entry.size > MAX_REPOSITORY_PDF_BYTES) {
+      throw new RvwError("FILE_TOO_LARGE", "PDFは10 MiB以下にしてください。", { status: 413 });
+    }
+    const { stdout } = await this.gitProcess("git", ["cat-file", "blob", entry.oid], {
+      cwd,
+      env,
+      maxStdoutBytes: MAX_REPOSITORY_PDF_BYTES,
+    });
+    return stdout;
   }
 
   async readRepositoryAsset(

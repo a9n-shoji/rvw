@@ -11,6 +11,26 @@ export interface PullRequestIdentity {
 
 export type GitHubPullRequestState = "OPEN" | "CLOSED" | "MERGED";
 
+export interface GitHubArtifact {
+  number: number;
+  name: string;
+  type: string;
+  body: string;
+  commitOid: string | null;
+  creator: string | null;
+  updatedAt: string | null;
+}
+
+export interface GitHubArtifactSummary extends Omit<GitHubArtifact, "number" | "body"> {
+  id: string;
+  number: number | null;
+  hash: string;
+}
+
+export interface GitHubArtifactDetail extends GitHubArtifactSummary {
+  body: string;
+}
+
 export interface GitHubPullRequest extends PullRequestIdentity {
   authorLogin: string | null;
   headRepositoryOwner: string | null;
@@ -361,6 +381,12 @@ export interface HtmlCommentAnchor {
 export type CommentTarget =
   | { kind: "pull-request" }
   | {
+      kind: "github-artifact";
+      artifactId: string;
+      artifactName: string;
+      sourceDocumentHash: string;
+    }
+  | {
       kind: "walkthrough";
       walkthroughId: string;
       walkthroughTitle: string;
@@ -470,6 +496,7 @@ export interface ResetCounts {
   walkthroughs: number;
   walkthroughReferences: number;
   structures: number;
+  githubArtifacts: number;
   gitRefs: number;
 }
 

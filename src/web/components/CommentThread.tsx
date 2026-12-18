@@ -53,7 +53,7 @@ const pendingInlineScrollByComment = new Set<string>();
 const referenceNoticeDurationMs = 2400;
 
 function rangeLabel(comment: ReviewComment, placement: CommentPlacement | null): string | null {
-  if (comment.target.kind === "pull-request" || comment.target.startLine === null) return null;
+  if (!("startLine" in comment.target) || comment.target.startLine === null) return null;
   const range = placement && !placement.outdated ? placement.range : null;
   const start = range?.startLine ?? comment.target.startLine;
   const end = range?.endLine ?? comment.target.endLine ?? start;
@@ -66,6 +66,8 @@ function targetLabel(
   side: DiffSide,
 ): string {
   if (comment.target.kind === "pull-request") return "Pull Request全体";
+  if (comment.target.kind === "github-artifact")
+    return `${comment.target.artifactName} · Artifact全体`;
   if (comment.target.kind === "walkthrough") {
     return [
       comment.target.walkthroughTitle,
@@ -89,6 +91,7 @@ function inlineTargetLabel(
   side: DiffSide,
 ): string {
   if (comment.target.kind === "pull-request") return "Pull Request全体";
+  if (comment.target.kind === "github-artifact") return "Artifact全体";
   if (comment.target.kind === "walkthrough") {
     return rangeLabel(comment, placement) ?? "ウォークスルー全体";
   }
@@ -745,9 +748,11 @@ export function CommentThread({
         <div className="comment-thread-content">
           {placementOutdated && (
             <p className="comment-outdated-note">
-              {comment.target.kind === "walkthrough"
-                ? "現在のウォークスルーでは位置を特定できません。作成時の選択範囲を確認してください。"
-                : "現在の文書では位置を特定できません。コメント対象を開くと、コメント時点の文書を確認できます。"}
+              {comment.target.kind === "github-artifact"
+                ? "コメント作成後にArtifactが更新または削除されました。"
+                : comment.target.kind === "walkthrough"
+                  ? "現在のウォークスルーでは位置を特定できません。作成時の選択範囲を確認してください。"
+                  : "現在の文書では位置を特定できません。コメント対象を開くと、コメント時点の文書を確認できます。"}
             </p>
           )}
           {((comment.target.kind === "document" &&

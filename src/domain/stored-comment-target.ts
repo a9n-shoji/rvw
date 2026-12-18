@@ -4,6 +4,7 @@ const storedCommentTargetKinds = {
   pull_request: true,
   document: true,
   walkthrough: true,
+  github_artifact: true,
 } as const;
 
 const storedDocumentKinds = {

@@ -47,6 +47,10 @@ rvw open https://github.com/owner/repository/pull/123
 
 再び `rvw` を実行すると同じサーバーを使います。停止するには `rvw stop` を実行してください。
 
+**旧版から更新する場合**は、更新前のCLIで `rvw stop` を実行してください。Artifactコメントの追加により
+[CLIプロトコルが8に変わります](https://github.com/a9n-shoji/rvw/blob/main/docs/compatibility.md)。
+更新後は `rvw skill status` で利用中のSkillを確認し、同梱版に更新してください。
+
 ---
 
 ## 基本的なレビューフロー
@@ -75,6 +79,12 @@ PR全体の流れを把握するために、Agentが生成した解説（Walkthr
 
 - 図中の **`</>`** アイコンを `Cmd/Ctrl + クリック` すると、呼び出し元や条件分岐の実装を右ペインに開きます。
 - **1-hop / 2-hop** で着目したノードの周辺関係に絞り込み、**Fit** で全体表示に戻せます。
+
+### 4. GitHubのレポートやPDFをコードと並べて読む
+
+エクスプローラーの **Artifacts** から、PRに添付されたHTML・MarkdownレポートやPDF、画像などを開けます。
+リポジトリ内のPDFはファイル一覧から開けます。どちらも縦スクロールでページを読み進め、文書全体にコメントを残せます。
+[対応形式と表示の制限](https://github.com/a9n-shoji/rvw/blob/main/docs/usage.md#githubのpr-artifactsを読む)も参照してください。
 
 ---
 
@@ -135,7 +145,7 @@ rvw-watch-comments Skillを使って、rvwの新しいコメントと返信を�
 
 - **完全ローカル管理**: コメント、返信、生成された Walkthrough / Structure はローカルに保存されます。**GitHub上のPRには一切投稿・送信されません**。Approve や Merge 等は通常通り GitHub 上で行ってください。
 - **参照の検証**: rvw は指定コミット・ファイル・行が存在することのみを検証します。Agentが生成した解説自体の妥当性は保証しません。
-- **接続要件**: 初回取得・同期時のみ GitHub への接続が必要です。取得済みのPRはオフラインでも表示可能です。
+- **接続要件**: 取得済みのPRとレポートはオフラインでも読めます。同期とGitHub添付ファイルの表示には接続が必要です。
 - **未対応環境**: GitHub Enterpriseには非対応です。github.comのPRはOpen / Draft / Closed / Mergedのいずれも登録できます。
 - **変更操作の非保持**: rvw 単独でコード編集、テスト実行、Git コミット等を行う機能はありません。
 

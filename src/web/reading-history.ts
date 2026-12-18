@@ -1,3 +1,4 @@
+import { GITHUB_ARTIFACT_ID_PATTERN } from "../shared/constants.js";
 import type {
   SourceAnchor,
   SourceReferenceFileTarget,
@@ -55,11 +56,10 @@ export function sameReadingDocument(left: ActiveDocument, right: ActiveDocument)
   if (left.kind === "pull-request-markdown" || right.kind === "pull-request-markdown") {
     return left.kind === right.kind;
   }
-  if (left.kind === "walkthrough" || right.kind === "walkthrough") {
-    return left.kind === "walkthrough" && right.kind === "walkthrough" && left.id === right.id;
-  }
-  if (left.kind === "structure" || right.kind === "structure") {
-    return left.kind === "structure" && right.kind === "structure" && left.id === right.id;
+  if (left.kind !== "repository-file" || right.kind !== "repository-file") {
+    return (
+      left.kind !== "repository-file" && right.kind !== "repository-file" && left.id === right.id
+    );
   }
   return (
     left.path === right.path &&
@@ -218,6 +218,13 @@ function parseReferenceContext(value: unknown): ReferenceDocumentContext | null 
 function parseDocument(value: unknown): ActiveDocument | null {
   if (!isRecord(value) || typeof value.kind !== "string") return null;
   if (value.kind === "pull-request-markdown") return { kind: "pull-request-markdown" };
+  if (value.kind === "github-artifact") {
+    return typeof value.id === "string" &&
+      GITHUB_ARTIFACT_ID_PATTERN.test(value.id) &&
+      typeof value.title === "string"
+      ? { kind: "github-artifact", id: value.id, title: value.title }
+      : null;
+  }
   if (value.kind === "walkthrough") {
     return typeof value.id === "string" &&
       typeof value.title === "string" &&

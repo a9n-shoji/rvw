@@ -32,6 +32,8 @@ import type {
   CommentTarget,
   DeletedStructure,
   DeletedWalkthrough,
+  GitHubArtifactDetail,
+  GitHubArtifactSummary,
   GitHubPullRequest,
   GitHubPullRequestState,
   PullRequest,
@@ -51,6 +53,7 @@ import type {
   WalkthroughReference,
   WalkthroughSummary,
 } from "../../domain/models.js";
+import { artifactSummary, pullRequestAttachments } from "../../domain/github-artifact.js";
 import { formatCommentUri } from "../../domain/comment-uri.js";
 import { formatStructureUri } from "../../domain/structure-uri.js";
 import {
@@ -640,6 +643,7 @@ export interface DomainRevisions {
   comments: number;
   walkthroughs: number;
   structures: number;
+  githubArtifacts: number;
 }
 
 export interface RevisionSnapshot {
@@ -655,7 +659,23 @@ const domainRevisionMetaKeys: Record<DomainRevision, string> = {
   comments: "revision_comments",
   walkthroughs: "revision_walkthroughs",
   structures: "revision_structures",
+  githubArtifacts: "revision_github_artifacts",
 };
+
+const artifactColumns = "id, number, name, type, hash, commit_oid, creator, updated_at";
+
+function mapGitHubArtifactSummary(row: DbRow): GitHubArtifactSummary {
+  return {
+    id: stringValue(row, "id"),
+    number: numberValue(row, "number"),
+    name: stringValue(row, "name"),
+    type: stringValue(row, "type"),
+    hash: stringValue(row, "hash"),
+    commitOid: nullableString(row, "commit_oid"),
+    creator: nullableString(row, "creator"),
+    updatedAt: nullableString(row, "updated_at"),
+  };
+}
 
 export class RvwDatabase {
   readonly filePath: string;
@@ -881,7 +901,8 @@ export class RvwDatabase {
            'revision_pull_request_content',
            'revision_comments',
            'revision_walkthroughs',
-           'revision_structures'
+           'revision_structures',
+           'revision_github_artifacts'
          )`,
       )
       .all() as DbRow[];
@@ -899,6 +920,7 @@ export class RvwDatabase {
         comments: value(domainRevisionMetaKeys.comments),
         walkthroughs: value(domainRevisionMetaKeys.walkthroughs),
         structures: value(domainRevisionMetaKeys.structures),
+        githubArtifacts: value(domainRevisionMetaKeys.githubArtifacts),
       },
     };
   }
@@ -1231,6 +1253,83 @@ export class RvwDatabase {
     const row = this.database.prepare("SELECT * FROM pull_requests WHERE id = ?").get(id) as
       DbRow | undefined;
     return row ? mapPullRequest(row) : null;
+  }
+
+  listGitHubArtifacts(pullRequestId: string): GitHubArtifactSummary[] {
+    return this.database
+      .prepare(
+        `SELECT ${artifactColumns} FROM github_artifacts WHERE pull_request_id = ? ORDER BY number DESC`,
+      )
+      .all(pullRequestId)
+      .map(mapGitHubArtifactSummary);
+  }
+
+  findGitHubArtifact(pullRequestId: string, id: string): GitHubArtifactSummary | undefined {
+    if (id.startsWith("file-")) {
+      const file = this.getGitHubArtifact(pullRequestId, id);
+      return file && artifactSummary(file);
+    }
+    const row = this.database
+      .prepare(
+        `SELECT ${artifactColumns} FROM github_artifacts WHERE pull_request_id = ? AND id = ?`,
+      )
+      .get(pullRequestId, id);
+    return row && mapGitHubArtifactSummary(row);
+  }
+
+  getGitHubArtifact(pullRequestId: string, id: string): GitHubArtifactDetail | undefined {
+    if (id.startsWith("file-")) {
+      const pr = this.getPullRequest(pullRequestId);
+      return pr ? pullRequestAttachments(pr.latestBody).find((file) => file.id === id) : undefined;
+    }
+    const row = this.database
+      .prepare("SELECT * FROM github_artifacts WHERE pull_request_id = ? AND id = ?")
+      .get(pullRequestId, id);
+    return row && { ...mapGitHubArtifactSummary(row), body: stringValue(row, "body") };
+  }
+
+  replaceGitHubArtifacts(
+    pullRequestId: string,
+    previous: GitHubArtifactSummary[],
+    artifacts: GitHubArtifactDetail[],
+  ): void {
+    const next = artifacts.map(artifactSummary).sort((a, b) => b.number! - a.number!);
+    const fingerprint = (list: GitHubArtifactSummary[]) =>
+      JSON.stringify(
+        list.map(({ id, hash, name, creator, updatedAt }) => [id, hash, name, creator, updatedAt]),
+      );
+    this.immediateTransaction(() => {
+      const current = fingerprint(this.listGitHubArtifacts(pullRequestId));
+      if (current === fingerprint(next)) return;
+      if (current !== fingerprint(previous)) {
+        throw new RvwError(
+          "STALE_CONTENT",
+          "別の同期でArtifactsが更新されました。再取得してください。",
+          { status: 409 },
+        );
+      }
+      this.database
+        .prepare("DELETE FROM github_artifacts WHERE pull_request_id = ?")
+        .run(pullRequestId);
+      const insert = this.database.prepare(
+        `INSERT INTO github_artifacts(pull_request_id, ${artifactColumns}, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const item of artifacts) {
+        insert.run(
+          pullRequestId,
+          item.id,
+          item.number,
+          item.name,
+          item.type,
+          item.hash,
+          item.commitOid,
+          item.creator,
+          item.updatedAt,
+          item.body,
+        );
+      }
+      this.incrementDomainRevisions(["githubArtifacts"]);
+    });
   }
 
   listPullRequests(): PullRequest[] {
@@ -1570,9 +1669,11 @@ export class RvwDatabase {
     github: GitHubPullRequest,
     repository: { localRepositoryPath: string; gitCommonDir: string },
     comparisonBaseOid: string,
-  ): PullRequest {
-    const id = this.immediateTransaction(() => {
+    gitRefs: number,
+  ): { pullRequest: PullRequest; deleted: ResetCounts } {
+    const { id, deleted } = this.immediateTransaction(() => {
       const write = this.writePullRequest(github, repository, comparisonBaseOid);
+      const deleted = this.getResetCounts(write.id, gitRefs);
       this.deletePullRequestHistory(write.id);
       this.incrementDomainRevisions([
         "pullRequests",
@@ -1580,13 +1681,14 @@ export class RvwDatabase {
         "comments",
         "walkthroughs",
         "structures",
+        "githubArtifacts",
       ]);
-      return write.id;
+      return { id: write.id, deleted };
     });
     const pullRequest = this.getPullRequest(id);
     if (!pullRequest)
       throw new RvwError("DATABASE_ERROR", "再構築したPull Requestを読み出せません。");
-    return pullRequest;
+    return { pullRequest, deleted };
   }
 
   getResetCounts(pullRequestId: string, gitRefs: number): ResetCounts {
@@ -1626,6 +1728,9 @@ export class RvwDatabase {
     const structures = this.database
       .prepare("SELECT count(*) AS count FROM structures WHERE pull_request_id = ?")
       .get(pullRequestId) as DbRow;
+    const githubArtifacts = this.database
+      .prepare("SELECT count(*) AS count FROM github_artifacts WHERE pull_request_id = ?")
+      .get(pullRequestId) as DbRow;
     return {
       comments: numberValue(comments, "count"),
       posts: numberValue(posts, "count"),
@@ -1634,11 +1739,15 @@ export class RvwDatabase {
       walkthroughs: numberValue(walkthroughs, "count"),
       walkthroughReferences: numberValue(walkthroughReferences, "count"),
       structures: numberValue(structures, "count"),
+      githubArtifacts: numberValue(githubArtifacts, "count"),
       gitRefs,
     };
   }
 
   deletePullRequestHistory(pullRequestId: string): void {
+    this.database
+      .prepare("DELETE FROM github_artifacts WHERE pull_request_id = ?")
+      .run(pullRequestId);
     this.database.prepare("DELETE FROM comments WHERE pull_request_id = ?").run(pullRequestId);
     this.database.prepare("DELETE FROM walkthroughs WHERE pull_request_id = ?").run(pullRequestId);
     this.database
@@ -2223,6 +2332,15 @@ export class RvwDatabase {
     const pullRequest = this.getPullRequest(input.pullRequestId);
     if (!pullRequest) throw new RvwError("PR_NOT_FOUND", "Pull Requestが見つかりません。");
     this.immediateTransaction(() => {
+      if (input.target.kind === "github-artifact") {
+        const artifact = this.findGitHubArtifact(input.pullRequestId, input.target.artifactId);
+        if (artifact?.hash !== input.target.sourceDocumentHash) {
+          throw new RvwError("STALE_CONTENT", "GitHub Artifactが更新または削除されています。", {
+            status: 409,
+            suggestions: ["最新のGitHub Artifactを確認してください。"],
+          });
+        }
+      }
       this.database
         .prepare(
           "INSERT INTO comments(id, pull_request_id, created_head_oid, resolved_at, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)",
@@ -2264,6 +2382,16 @@ export class RvwDatabase {
       this.database
         .prepare("INSERT INTO comment_targets(comment_id, target_kind) VALUES (?, ?)")
         .run(commentId, "pull_request");
+      return;
+    }
+    if (target.kind === "github-artifact") {
+      this.database
+        .prepare(
+          `INSERT INTO comment_targets(
+            comment_id, target_kind, artifact_id, artifact_name, source_document_hash
+          ) VALUES (?, 'github_artifact', ?, ?, ?)`,
+        )
+        .run(commentId, target.artifactId, target.artifactName, target.sourceDocumentHash);
       return;
     }
     if (target.kind === "walkthrough") {
@@ -2318,6 +2446,14 @@ export class RvwDatabase {
     switch (targetKind) {
       case "pull_request":
         target = { kind: "pull-request" };
+        break;
+      case "github_artifact":
+        target = {
+          kind: "github-artifact",
+          artifactId: stringValue(row, "artifact_id"),
+          artifactName: stringValue(row, "artifact_name"),
+          sourceDocumentHash: stringValue(row, "source_document_hash"),
+        };
         break;
       case "walkthrough":
         target = {

@@ -18,6 +18,9 @@ export function domainRevisionQueryFilters(
   if (previous.comments !== next.comments) {
     filters.push({ queryKey: ["comments", pullRequestId] });
   }
+  if (previous.githubArtifacts !== next.githubArtifacts) {
+    filters.push({ queryKey: ["github-artifacts", pullRequestId] });
+  }
   if (previous.walkthroughs !== next.walkthroughs) {
     filters.push(
       { queryKey: ["walkthroughs", pullRequestId] },

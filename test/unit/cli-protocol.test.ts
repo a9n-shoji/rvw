@@ -201,7 +201,7 @@ describe("CLI protocol discovery", () => {
     await program.parseAsync(["node", "rvw", "protocol", "--json"]);
 
     expect(readStdout()).toEqual({
-      protocolVersion: 7,
+      protocolVersion: 8,
       appVersion: "0.17.0",
       capabilities: [
         "agent.transport",
@@ -214,6 +214,7 @@ describe("CLI protocol discovery", () => {
         "comment.reply",
         "comment.edit",
         "comment.codeReferences",
+        "comment.githubArtifact",
         "comment.resolve",
         "comment.reopen",
         "pullRequest.sync",
@@ -700,6 +701,40 @@ describe("CLI protocol discovery", () => {
     });
     expect(readStdout()).toEqual({ ok: true, post: edited });
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("shows the GitHub artifact cache count before and after PR reset", async () => {
+    const counts = {
+      comments: 0,
+      posts: 0,
+      commentReferences: 0,
+      targets: 0,
+      walkthroughs: 0,
+      walkthroughReferences: 0,
+      structures: 0,
+      githubArtifacts: 3,
+      gitRefs: 1,
+    };
+    const resetPullRequest = vi.fn().mockResolvedValue({
+      pullRequest,
+      commits: [],
+      deleted: { ...counts, githubArtifacts: 4 },
+    });
+    const { runtime } = mockRuntime({
+      resolveStoredPullRequest: () => pullRequest,
+      getResetPreview: () => ({ pullRequest, counts, confirmationRequired: true }),
+      resetPullRequest,
+    });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const args = ["node", "rvw", "pr", "reset", pullRequest.url];
+    await createProgram(() => runtime).parseAsync(args);
+    expect(resetPullRequest).not.toHaveBeenCalled();
+    expect(stdout).toHaveBeenCalledWith(expect.stringContaining("GitHub Artifactsのキャッシュ3件"));
+    await createProgram(() => runtime).parseAsync([...args, "--yes"]);
+    expect(resetPullRequest).toHaveBeenCalledWith(pullRequest.id);
+    expect(stdout).toHaveBeenCalledWith(
+      expect.stringContaining("GitHub Artifactsのキャッシュを4件削除しました"),
+    );
   });
 
   it("lists unresolved comments by default with latest placement", async () => {

@@ -1,4 +1,5 @@
 import { navigationPacks } from "../src/shared/navigation-packs.ts";
+import { readPdfAssets } from "../src/server/pdf-assets.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -284,6 +285,7 @@ try {
     ]),
     "dist/cli-THIRD_PARTY_NOTICES.txt",
     "dist/web/index.html",
+    "dist/web/pdfjs-data.br",
     "dist/web/THIRD_PARTY_NOTICES.txt",
     "skills/rvw/SKILL.md",
     "skills/rvw/agents/openai.yaml",
@@ -313,6 +315,10 @@ try {
   assert.ok(
     [...packedFiles].some((name) => name.startsWith("dist/web/assets/")),
     "package is missing bundled web assets",
+  );
+  assert.ok(
+    [...packedFiles].some((name) => /^dist\/web\/assets\/pdf\.worker\.min-[^/]+\.mjs$/u.test(name)),
+    "package is missing the local PDF.js worker",
   );
   const allowed = ["CHANGELOG.md", "LICENSE", "README.md", "SECURITY.md", "package.json"];
   for (const file of packedFiles) {
@@ -354,6 +360,22 @@ try {
     "installed package unexpectedly contains a runtime dependency tree",
   );
   const installedCli = path.join(installedPackageRoot, "dist", "cli.mjs");
+  const pdfAssets = readPdfAssets(path.join(installedPackageRoot, "dist", "web"));
+  for (const name of [
+    "cmaps/UniJIS-UCS2-H.bcmap",
+    "cmaps/Adobe-Japan1-UCS2.bcmap",
+    "standard_fonts/FoxitSymbol.pfb",
+    "standard_fonts/LiberationSans-Regular.ttf",
+    "wasm/jbig2_nowasm_fallback.js",
+    "wasm/openjpeg_nowasm_fallback.js",
+  ]) {
+    const asset = pdfAssets.get(name);
+    assert.ok(asset, `installed package is missing PDF.js asset ${name}`);
+    assert.deepEqual(
+      Buffer.from(asset),
+      readFileSync(path.join(repositoryRoot, "node_modules/pdfjs-dist", name)),
+    );
+  }
   assert.ok(existsSync(installedCli));
   if (process.platform !== "win32") {
     assert.notEqual(statSync(installedCli).mode & 0o111, 0, "installed CLI is not executable");
@@ -384,6 +406,7 @@ try {
   assert.ok(Number.isInteger(protocol.protocolVersion));
   assert.ok(protocol.capabilities.includes("structure.preview"));
   assert.ok(protocol.capabilities.includes("structure.presentation"));
+  assert.ok(protocol.capabilities.includes("comment.githubArtifact"));
   const preview = parseJson(
     run(bin, ["structure", "preview", "--stdin", "--json"], {
       cwd: workingDirectory,

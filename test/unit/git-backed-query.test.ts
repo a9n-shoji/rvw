@@ -13,6 +13,15 @@ describe("git-backed query invalidation", () => {
     ["structure-reference-index", pullRequestId, "b".repeat(40), "fingerprint"],
     ["mermaid-reference-peek", pullRequestId, "b".repeat(40), "reference-id"],
     [
+      "repository-pdf",
+      {
+        kind: "repository-file",
+        pullRequestId,
+        sourceOid: "b".repeat(40),
+        path: "docs/plan.pdf",
+      },
+    ],
+    [
       "document",
       {
         kind: "repository-file",
