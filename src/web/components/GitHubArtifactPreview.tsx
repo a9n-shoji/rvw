@@ -107,8 +107,13 @@ function Attachment({
   const [enabled, setEnabled] = useState(auto);
   const query = useQuery({
     queryKey: ["github-artifact-attachment", scope, url],
-    queryFn: async () => {
-      const blob = await fetchArtifactAttachment(scope.pullRequestId, scope.artifactId, url);
+    queryFn: async ({ signal }) => {
+      const blob = await fetchArtifactAttachment(
+        scope.pullRequestId,
+        scope.artifactId,
+        url,
+        signal,
+      );
       if (blob.type.startsWith("text/")) return { type: blob.type, text: await blob.text() };
       return { type: blob.type, blob };
     },

@@ -2,6 +2,7 @@ import { createContext, useState, type ReactNode } from "react";
 
 interface PdfPosition {
   index: number;
+  ratio: number;
   fraction: number;
   left: number;
   zoom: number;

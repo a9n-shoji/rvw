@@ -5,13 +5,14 @@ import { RvwService } from "../../src/application/rvw-service.js";
 import type { GitHubArtifact, GitHubArtifactSummary } from "../../src/domain/models.js";
 import { RvwDatabase } from "../../src/infrastructure/db/database.js";
 import { GitClient } from "../../src/infrastructure/git/git-client.js";
-import type { GitHubPort } from "../../src/infrastructure/github/github-client.js";
+import { GitHubClient, type GitHubPort } from "../../src/infrastructure/github/github-client.js";
 import { createApp } from "../../src/server/app.js";
 import {
   MAX_GITHUB_ATTACHMENT_BYTES,
   MAX_REPOSITORY_PDF_BYTES,
 } from "../../src/shared/constants.js";
 import { RvwError } from "../../src/shared/errors.js";
+import { fetchArtifactAttachment } from "../../src/web/api.js";
 import { createGitRepository, git } from "../fixtures/git-repository.js";
 
 const host = "127.0.0.1:4321";
@@ -89,7 +90,7 @@ function setup(body = "", repositoryPath = "/repo") {
     for (const item of result.artifacts) expect(item).not.toHaveProperty("body");
     return result.artifacts;
   };
-  return { db, pr, github, get, post, list, pdf };
+  return { app, db, pr, github, get, post, list, pdf };
 }
 
 describe("repository PDF preview", () => {
@@ -267,7 +268,10 @@ describe("GitHub PR artifacts API", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("x-rvw-preview-type")).toBe("application/pdf");
     expect(Buffer.from(await response.arrayBuffer())).toEqual(content);
-    expect(github.getArtifactAttachment).toHaveBeenCalledExactlyOnceWith(file);
+    expect(github.getArtifactAttachment).toHaveBeenCalledExactlyOnceWith(
+      file,
+      expect.any(AbortSignal),
+    );
     expect(github.listPullRequestArtifacts).not.toHaveBeenCalled();
 
     const oversized = Buffer.alloc(MAX_GITHUB_ATTACHMENT_BYTES + 1);
@@ -277,6 +281,37 @@ describe("GitHub PR artifacts API", () => {
       byteLength: oversized.byteLength,
     });
     expect((await post(`${path}/attachment`, { url: file })).status).toBe(413);
+  });
+
+  it("cancels the running gh download when the viewer aborts an attachment request", async () => {
+    const { app, pr, github, post } = setup();
+    await post("/refresh");
+    const started = Promise.withResolvers<AbortSignal | undefined>();
+    const client = new GitHubClient((_command, _args, options) => {
+      const signal = options?.signal;
+      started.resolve(signal);
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("gh aborted")), { once: true });
+      });
+    });
+    github.getArtifactAttachment.mockImplementation(client.getArtifactAttachment.bind(client));
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      headers.set("host", host);
+      headers.set("origin", origin);
+      return app.request(origin + url, { ...init, headers });
+    });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const controller = new AbortController();
+    const download = fetchArtifactAttachment(pr.id, "pr-7", asset, controller.signal);
+    const signal = await started.promise;
+    expect(signal?.aborted).toBe(false);
+    controller.abort();
+    expect(signal?.aborted).toBe(true);
+    await expect(download).rejects.toThrow("添付ファイルの取得が中断されました。");
   });
 
   it("checks same-origin and exact membership in the requested artifact before fetching", async () => {

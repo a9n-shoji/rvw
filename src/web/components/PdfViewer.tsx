@@ -110,11 +110,17 @@ function PdfPages({ pdf, positionKey }: { pdf: PDFDocumentProxy; positionKey: st
   const positions = useContext(PdfPositions);
   const [initial] = useState(() => positions?.get(positionKey));
   const [zoom, setZoom] = useState(initial?.zoom ?? 100);
-  const [ratios, setRatios] = useState(() => new Map<number, number>());
+  // Seed the saved page's height before the browser can clamp its scroll offset
+  // against the shorter estimate used for pages that haven't been opened yet.
+  const [ratios, setRatios] = useState(
+    () => new Map<number, number>(initial ? [[initial.index, initial.ratio]] : []),
+  );
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [scrollTop, setScrollTop] = useState(0);
   const [requestedPage, setRequestedPage] = useState<number | null>(null);
   const width = (size.width * zoom) / 100;
+  // Render at 2x in steps, avoiding a new bitmap for every pixel of a pane resize.
+  const rasterWidth = Math.min(2048, Math.ceil((2 * width) / 128) * 128);
   const layout = useMemo(() => pageLayout(pdf.numPages, width, ratios), [pdf, width, ratios]);
   const previous = useRef(layout);
   const remember = useCallback(
@@ -123,6 +129,7 @@ function PdfPages({ pdf, positionKey }: { pdf: PDFDocumentProxy; positionKey: st
       const index = layout.indexAt(viewport.scrollTop);
       positions.set(positionKey, {
         index,
+        ratio: layout.height(index) / width,
         fraction: (viewport.scrollTop - layout.top(index)) / layout.height(index),
         left: viewport.scrollLeft,
         zoom,
@@ -250,7 +257,13 @@ function PdfPages({ pdf, positionKey }: { pdf: PDFDocumentProxy; positionKey: st
                   key={index}
                   style={{ top: layout.top(index), height: layout.height(index) }}
                 >
-                  <PdfPage pdf={pdf} index={index} onMeasure={measurePage} />
+                  <PdfPage
+                    key={rasterWidth}
+                    pdf={pdf}
+                    index={index}
+                    rasterWidth={rasterWidth}
+                    onMeasure={measurePage}
+                  />
                 </span>
               );
             })}
@@ -263,10 +276,12 @@ function PdfPages({ pdf, positionKey }: { pdf: PDFDocumentProxy; positionKey: st
 function PdfPage({
   pdf,
   index,
+  rasterWidth,
   onMeasure,
 }: {
   pdf: PDFDocumentProxy;
   index: number;
+  rasterWidth: number;
   onMeasure: (index: number, ratio: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -283,7 +298,6 @@ function PdfPage({
       const ratio = size.height / size.width;
       if (!Number.isFinite(ratio) || ratio <= 0) throw new Error("Invalid PDF page size");
       onMeasure(index, ratio);
-      const rasterWidth = Math.min(2048, 2 * target.parentElement!.clientWidth);
       const viewport = page.getViewport({
         scale: Math.min(rasterWidth / size.width, 3072 / size.height),
       });
@@ -312,7 +326,7 @@ function PdfPage({
       page?.cleanup();
       target.width = target.height = 0;
     };
-  }, [pdf, index, onMeasure]);
+  }, [pdf, index, rasterWidth, onMeasure]);
 
   return (
     <>

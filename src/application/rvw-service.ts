@@ -1495,7 +1495,12 @@ export class RvwService {
     return artifact;
   }
 
-  async getArtifactAttachment(pullRequestId: string, id: string, value: string) {
+  async getArtifactAttachment(
+    pullRequestId: string,
+    id: string,
+    value: string,
+    signal: AbortSignal,
+  ) {
     const url = canonicalArtifactAttachmentUrl(value);
     const artifact = this.getGitHubArtifact(pullRequestId, id);
     if (
@@ -1513,7 +1518,7 @@ export class RvwService {
     if (!this.github.getArtifactAttachment) {
       throw new RvwError("GITHUB_ERROR", "添付ファイルを取得できません。");
     }
-    const { content } = await this.github.getArtifactAttachment(url);
+    const { content } = await this.github.getArtifactAttachment(url, signal);
     return { content, contentType: artifactAttachmentType(content, url) };
   }
 

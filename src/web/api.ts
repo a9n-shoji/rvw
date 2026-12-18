@@ -261,10 +261,11 @@ export async function fetchArtifactAttachment(
   pullRequestId: string,
   artifactId: string,
   url: string,
+  signal: AbortSignal,
 ): Promise<Blob> {
   const response = await fetch(
     `/api/pull-requests/${pullRequestId}/artifacts/${encodeURIComponent(artifactId)}/attachment`,
-    jsonRequest({ url }),
+    { ...jsonRequest({ url }), signal },
   );
   return previewBlob(response, "添付ファイルを取得できませんでした。");
 }

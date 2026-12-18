@@ -40,7 +40,7 @@ function scan(width: number, height: number, encoding: string, data: Buffer) {
   );
 }
 
-async function openPdf(page: Page, pdf: Buffer) {
+async function openPdf(page: Page, pdf: Buffer, narrowPane = false) {
   const file = {
     id: `file-${"a".repeat(64)}`,
     name: "sample.pdf",
@@ -62,10 +62,44 @@ async function openPdf(page: Page, pdf: Buffer) {
     route.fulfill({ headers: { "x-rvw-preview-type": "application/pdf" }, body: pdf }),
   );
   await page.goto(`/?pullRequestId=${pr}`);
+  if (narrowPane) {
+    await page.addStyleTag({
+      content: ".github-artifact-pdf-sheet { width: 320px; max-height: 520px; }",
+    });
+  }
   await page.getByRole("button", { name: "Artifacts 1", exact: true }).click();
   await page.getByRole("button", { name: file.name, exact: true }).click();
   return page.getByRole("img", { name: "PDF 1ページ目" });
 }
+
+test("restores the reading position in a tall single-page PDF in a narrow pane", async ({
+  page,
+}) => {
+  await page.setContent("<p>Receipt</p>");
+  const pdf = await page.pdf({ width: "200px", height: "600px" });
+  const canvas = await openPdf(page, pdf, true);
+  await expect(canvas).toBeVisible();
+  const sheet = page.getByRole("region", { name: "PDFのページ" });
+  const offset = () => sheet.evaluate((node) => node.scrollTop);
+  await sheet.evaluate((node) => node.scrollTo(0, 320));
+  await expect.poll(offset).toBe(320);
+  await page.getByRole("tab", { name: "Pull Request.md" }).click();
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole("tab", { name: "sample.pdf" }).click();
+  await expect(canvas).toBeVisible();
+  await expect.poll(offset).toBe(320);
+});
+
+test("increases PDF raster resolution when zooming in from a narrow pane", async ({ page }) => {
+  const canvas = await openPdf(page, japanesePdf(), true);
+  const pixels = () => canvas.evaluate((node: HTMLCanvasElement) => node.width);
+  await expect(canvas).toBeVisible();
+  const original = await pixels();
+  const enlarge = page.getByRole("button", { name: "拡大", exact: true });
+  await enlarge.click();
+  await enlarge.click();
+  await expect.poll(pixels).toBeGreaterThan(original);
+});
 
 function japanesePdf({ invisible = false } = {}) {
   return singlePage(

@@ -414,6 +414,7 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
       context.req.param("id"),
       context.req.param("artifactId"),
       input.url,
+      context.req.raw.signal,
     );
     return previewBytes(context, content, contentType);
   });

@@ -29,7 +29,10 @@ export interface GitHubPort {
   ): Promise<GitHubPullRequest>;
   getAttachment(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }>;
   listPullRequestArtifacts?(pr: PullRequestIdentity): Promise<GitHubArtifact[]>;
-  getArtifactAttachment?(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }>;
+  getArtifactAttachment?(
+    absoluteUrl: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: Buffer; byteLength: number }>;
 }
 
 export interface GitHubPullRequestStatus {
@@ -481,28 +484,40 @@ export class GitHubClient implements GitHubPort {
     );
   }
 
-  getArtifactAttachment(absoluteUrl: string): Promise<{ content: Buffer; byteLength: number }> {
+  getArtifactAttachment(
+    absoluteUrl: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: Buffer; byteLength: number }> {
     return this.fetchAttachment(
       canonicalArtifactAttachmentUrl(absoluteUrl),
       MAX_ARTIFACT_ATTACHMENT_BYTES,
+      signal,
     );
   }
 
   private async fetchAttachment(
     canonicalUrl: string | null,
     maxBytes: number,
+    signal?: AbortSignal,
   ): Promise<{ content: Buffer; byteLength: number }> {
     if (!canonicalUrl) {
       throw new RvwError("INVALID_INPUT", "GitHub user attachment URLが不正です。");
     }
     try {
+      signal?.throwIfAborted();
       const result = await this.run("gh", ["api", canonicalUrl], {
+        ...(signal ? { signal } : {}),
         timeoutMs: GITHUB_ATTACHMENT_TIMEOUT_MS,
         maxStdoutBytes: maxBytes,
         maxStderrBytes: MAX_GITHUB_ATTACHMENT_STDERR_BYTES,
       });
       return { content: result.stdout, byteLength: result.stdout.byteLength };
     } catch (error) {
+      if (signal?.aborted) {
+        throw new RvwError("PROCESS_FAILED", "添付ファイルの取得が中断されました。", {
+          status: 499,
+        });
+      }
       if (
         error instanceof RvwError &&
         error.code === "PROCESS_OUTPUT_LIMIT" &&
