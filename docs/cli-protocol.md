@@ -1,4 +1,4 @@
-# CLI protocol v7
+# CLI protocol v8
 
 この文書はAgentと自動化の実装者向けです。初めて使う方は[利用ガイド](usage.md)で、PRの登録とSkillの準備を先に行ってください。
 
@@ -18,7 +18,10 @@ change existing command schemas. Version 5 makes nullable Structure `presentatio
 output field and advertises `structure.presentation`; legacy saved graph JSON without the field reads as
 `null`. Version 6 removes `presentation.regions` from public input and output. Old CLI payloads containing
 that field fail strict validation; forward migration of saved data is separate from input compatibility.
-All five bundled Skills require version 6.
+Version 7 adds per-post `allowChanges` and events for permission changes. Version 8 adds
+`github-artifact` to the closed union of targets returned by `comment get` and `comment list`.
+An older consumer can encounter this variant while reading a PR even if it never creates artifact
+comments. Upgrade consumers and all five bundled Skills together. They require version 8.
 
 This protocol carries human review decisions from rvw's repository reading surface to an external
 Agent, lets an explicitly authorized Agent record review findings, and lets that Agent publish a
@@ -218,8 +221,8 @@ Markdown source-range targets remain Walkthrough-only. The target is one of:
 }
 ```
 
-With the additive `comment.githubArtifact` capability, a whole GitHub PR artifact or PR body
-upload can also be the target.
+Protocol 8 advertises `comment.githubArtifact` for comments on a whole GitHub PR artifact or
+PR body upload.
 
 ```json
 {
@@ -656,7 +659,7 @@ shares the topology geometry. These fields diagnose graph shape without treating
 reading order as a wrong Edge direction.
 
 Consumers branch on `code`, never on the display-oriented `message`, and ignore unknown warning
-codes. Future warning codes may be added to protocol v7 without changing the protocol version;
+codes. Future warning codes may be added to protocol v8 without changing the protocol version;
 consumers that require a particular feedback operation still require the `structure.preview`
 capability. Preview always returns a `warnings` array. Publish and update use the same warning object
 and code semantics but may omit the field when no warnings exist.
@@ -827,8 +830,10 @@ explicit socket makes the transport unavailable. Both expose `socketPath`, `sock
 `selectedTransport`, `selectedDatabasePath`, `fallbackReason`, and any OS-level `connectionDetails`.
 The non-JSON output shows the same diagnostic fields. The same socket also carries private
 `viewer.open` and `runtime.stop` lifecycle requests for `rvw` / `rvw open` and `rvw stop`.
-They are not advertised Agent capabilities. Internal socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->9<!-- /rvw-value --> rejects older, browser-owned
-runtimes; the public Agent protocol is <!-- rvw-value:PROTOCOL_VERSION -->7<!-- /rvw-value -->.
+They are private operations. Internal socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->10<!-- /rvw-value --> pairs with public Agent
+protocol <!-- rvw-value:PROTOCOL_VERSION -->8<!-- /rvw-value -->. A version mismatch returns `STALE_PROTOCOL` before dispatch,
+so a socket-v9 client cannot receive an unfamiliar comment target. Stop a running viewer with the
+matching CLI's `rvw stop` before upgrading, then start the new runtime with `rvw open`.
 An atomic owner lock is acquired before Runtime, SQLite, or HTTP initialization. Exactly one runtime may
 serve a database path, while different database paths may have independent owners. A concurrent loser
 delegates its requested target to the owner and exits; if the owner is stopping, it retries ownership
@@ -914,8 +919,8 @@ Structure roles, and Artifact briefs are session-local instructions to
 the single-Artifact producers, and its recommended entry and resulting URIs are returned as ordinary
 Agent output. It adds no Review Set, persistent group, Artifact kind, URI, database or API state, Viewer
 UI, protocol capability, or generic runtime sub-Skill invocation framework. Review composition itself adds
-no command schema or capability. The integrated protocol is version 7 for per-post change permissions;
-Structure presentation retains the protocol-6 shape without Regions.
+no command schema or capability. The bundled Skills require protocol 8. Structure presentation
+retains the protocol-6 shape without Regions.
 
 The brief's subject, review question, purpose or behavior boundary, scope, inclusions, exclusions, and
 emphasis control what a producer investigates. `mustEstablish`, suggested origins, relationships,
@@ -987,7 +992,7 @@ current `walkthrough` object. This gives the Agent the explanation body and exac
 discussed without relying on rendered browser positions. If the Walkthrough is updated, the same
 comment URI subsequently returns the updated current object.
 
-`rvw protocol --json` returns `protocolVersion: 7`, the application version, and these capabilities:
+`rvw protocol --json` returns `protocolVersion: 8`, the application version, and these capabilities:
 
 ```text
 agent.transport
@@ -1019,6 +1024,7 @@ walkthrough.publish
 walkthrough.update
 walkthrough.delete
 walkthrough.htmlPreview
+walkthrough.staticAssets
 ```
 
 Consumers must reject an unsupported protocol version or missing required capability rather than

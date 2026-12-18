@@ -33,7 +33,7 @@ SQLiteとGit refはrvwが管理します。downgrade互換や、手作業で変�
 ## Protocol 6: Structure Regionsの撤去
 
 protocol 5の`presentation.regions`を公開入出力から削除します。旧CLI入力は空配列でもstrict validationで拒否し、
-同梱の全5 Skillはprotocol 6を要求します。`presentation: null`、start-only、backboneあり、単一Nodeの図は有効です。
+当時の全5 Skillはprotocol 6を要求していました。`presentation: null`、start-only、backboneあり、単一Nodeの図は有効です。
 既存DBはforward migration 023で`structures.graph_json`内の当該fieldだけを除去し、専用のretired Region ID tableを
 削除します。URI、sourceOid、Node／Edge／anchor、残るpresentation、コメントとWalkthroughは保持します。
 Node／Edgeのtombstoneとpublish冪等性台帳も保持します。台帳はhashとStructure IDのみを持ち、旧responseは保存していません。
@@ -51,8 +51,19 @@ Node／Edgeのtombstoneとpublish冪等性台帳も保持します。台帳はha
 ## Protocol 7: 投稿ごとの変更許可
 
 comment post出力へ`allowChanges`を追加し、watch eventは投稿だけでなくpermission変更も通知する。
-`comment.changePermission` capabilityを追加し、全5 Skillはprotocol 7を要求する。旧Skillがtask-wideの
+`comment.changePermission` capabilityを追加し、当時の全5 Skillはprotocol 7を要求した。旧Skillがtask-wideの
 編集許可を投稿単位の許可として扱わないよう、旧protocolとの混在を拒否する。
 内部socketは9へ進め、旧runtimeは停止・再起動する。既存postの変更許可はmigration 027でfalseにする。
 watch cursorのsequenceは保持する。旧watch task stateは回収・予約解放に使えるが、新規claimは拒否する。
 新規watch taskはmode指定を受け付けず、投稿ごとの許可だけを使う。
+
+## Protocol 8 での GitHub Artifact コメント
+
+`comment get` と `comment list` が返す `comment.target.kind` に `github-artifact` が加わります。
+既存のコメントを読むだけでもこの値を受け取るため、従来の対象だけを許可するクライアントは更新が必要です。
+全5 Skill は公開 protocol 8 を要求します。対象の詳細は [CLI protocol](cli-protocol.md) を参照してください。
+
+内部 socket protocol は10です。旧クライアントと新しい runtime、またはその逆の組み合わせでは、
+処理を始める前に `STALE_PROTOCOL` を返します。更新前の CLI で `rvw stop` を実行し、CLI と
+Skill を更新してから `rvw open` で起動してください。migration 029 と 030 は既存のコメント、
+HTML の位置情報、投稿ごとの変更許可を保持します。

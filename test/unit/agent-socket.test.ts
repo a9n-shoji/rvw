@@ -352,6 +352,48 @@ describe("Agent socket", () => {
     expect(listWalkthroughsByReference).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    {
+      operation: "comment.get",
+      input: { uri: "rvw://comment/10000000-0000-4000-8000-000000000001" },
+    },
+    {
+      operation: "comment.list",
+      input: { reference: "https://github.com/acme/review-repo/pull/7" },
+    },
+  ])("rejects socket v9 before $operation can return a GitHub artifact target", async (request) => {
+    const target = {
+      kind: "github-artifact",
+      artifactId: "pr-7",
+      artifactName: "Build report",
+      sourceDocumentHash: "a".repeat(64),
+    };
+    const item = { comment: { target } };
+    const result = request.operation === "comment.get" ? item : { comments: [item] };
+    const read = vi.fn().mockResolvedValue(result);
+    const service = {
+      getCommentReviewContext: read,
+      listCommentReviewContexts: read,
+    } as unknown as RvwService;
+    await expect(
+      dispatchAgentSocketRequest(service, { ...request, protocolVersion: 9 }),
+    ).rejects.toMatchObject({
+      code: "STALE_PROTOCOL",
+      details: {
+        expectedProtocolVersion: AGENT_SOCKET_PROTOCOL_VERSION,
+        receivedProtocolVersion: 9,
+      },
+    });
+    expect(read).not.toHaveBeenCalled();
+    await expect(
+      dispatchAgentSocketRequest(service, {
+        ...request,
+        protocolVersion: AGENT_SOCKET_PROTOCOL_VERSION,
+      }),
+    ).resolves.toEqual(result);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   it("rejects a successful ping from a different socket protocol", async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-agent-ping-protocol-"));
     const socketPath = path.join(directory, "agent.sock");

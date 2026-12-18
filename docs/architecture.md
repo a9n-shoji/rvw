@@ -172,7 +172,7 @@ part of the rvw protocol.
 
 Review composition is an authoring strategy outside the domain model. Its candidate understanding units,
 file-map/normal-Structure role, Artifact briefs, recommended entry, and URI summary are not persisted as a Review Set, Artifact kind,
-group, or review plan. The composer uses the existing protocol-v6 Walkthrough and Structure operations;
+group, or review plan. The composer uses the existing Walkthrough and Structure operations;
 it adds no database, URI, API, Viewer UI, protocol capability, or generic runtime sub-Skill invocation
 framework. Codex and Claude Code receive the same five Skill directories under their respective local
 Skill roots. Platform selection is a packaging concern only and does not fork the Agent protocol or
@@ -196,8 +196,9 @@ owner lock's release after cleanup; timeout is an error. A fresh UUID in each ow
 alongside file identity in the stop request, acknowledgement, and completion poll, preventing a
 replacement runtime from being targeted even if an inode is reused. Accepted application work drains
 even after its HTTP or socket client disconnects. `RVW_DATABASE_PATH` scopes
-both startup and stop. Private socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->9<!-- /rvw-value --> prevents reuse of older browser-owned runtimes; the
-public Agent protocol remains <!-- rvw-value:PROTOCOL_VERSION -->7<!-- /rvw-value -->, and stop is not an advertised Agent capability. Explicit stop,
+both startup and stop. Private socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->10<!-- /rvw-value --> rejects mismatched clients before dispatch
+so only compatible clients receive GitHub artifact comment targets. The public Agent protocol
+is <!-- rvw-value:PROTOCOL_VERSION -->8<!-- /rvw-value -->. Stop remains a private operation. Explicit stop,
 SIGINT/SIGTERM, and process exit end the runtime; there is no browser-tab idle timeout.
 
 `--foreground` explicitly owns a terminal-attached runtime and conflicts with an existing owner.

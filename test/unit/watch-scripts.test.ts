@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { PROTOCOL_VERSION } from "../../src/shared/constants.js";
 
 const scripts = path.resolve("skills/rvw-watch-comments/scripts");
 const stateScript = path.join(scripts, "watch-state.mjs");
@@ -59,9 +60,9 @@ const json = (value, code = 0) => {
   process.exitCode = code;
 };
 if (args[0] === "protocol") {
-  json({ protocolVersion: 7, appVersion: "9.9.9", capabilities: [
+  json({ protocolVersion: Number(process.env.FAKE_RVW_PROTOCOL_VERSION), appVersion: "9.9.9", capabilities: [
     "agent.transport", "comment.watch", "comment.watchOwnership",
-        "comment.changePermission", "comment.read", "comment.reply",
+    "comment.changePermission", "comment.githubArtifact", "comment.read", "comment.reply",
     "comment.edit", "comment.codeReferences", "pullRequest.sync"
   ] });
 } else if (args[0] === "agent" && args[1] === "status") {
@@ -195,6 +196,7 @@ function fakeEnvironment(fake: { script: string; log: string }) {
     RVW_BIN: process.execPath,
     RVW_BIN_ARGS_JSON: JSON.stringify([fake.script]),
     FAKE_RVW_LOG: fake.log,
+    FAKE_RVW_PROTOCOL_VERSION: String(PROTOCOL_VERSION),
   };
 }
 
@@ -280,10 +282,16 @@ describe("rvw-watch-comments bundled scripts", () => {
     });
 
     expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout)).toMatchObject({
+    const preflight = JSON.parse(result.stdout) as { rvw: { requiredCapabilities: string[] } };
+    expect(preflight.rvw.requiredCapabilities).toContain("comment.githubArtifact");
+    expect(preflight).toMatchObject({
       ok: true,
       node: { ok: true },
-      rvw: { appVersion: "9.9.9", protocolVersion: 7, missingCapabilities: [] },
+      rvw: {
+        appVersion: "9.9.9",
+        protocolVersion: PROTOCOL_VERSION,
+        missingCapabilities: [],
+      },
       checks: { agentStatus: true, agentPingConnected: true },
     });
     const calls = readFakeCalls(fake.log).map((call) => call.args);
@@ -295,6 +303,28 @@ describe("rvw-watch-comments bundled scripts", () => {
       ]),
     );
   });
+
+  it.each([PROTOCOL_VERSION - 1, PROTOCOL_VERSION + 1])(
+    "rejects CLI protocol %i even with every required watch capability",
+    (version) => {
+      const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-preflight-version-"));
+      const fake = createFakeRvw(directory);
+      const result = spawnSync(process.execPath, [preflightScript], {
+        encoding: "utf8",
+        env: { ...fakeEnvironment(fake), FAKE_RVW_PROTOCOL_VERSION: String(version) },
+      });
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: false,
+        rvw: {
+          protocolVersion: version,
+          requiredProtocolVersion: PROTOCOL_VERSION,
+          missingCapabilities: [],
+        },
+        checks: { protocol: false, capabilities: true },
+      });
+    },
+  );
 
   it("claims, reads, replies, and records an acknowledgement in one call", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-auto-ack-"));
