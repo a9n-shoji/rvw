@@ -1,0 +1,43 @@
+diff --git a/build/pdf.mjs b/build/pdf.mjs
+--- a/build/pdf.mjs
++++ b/build/pdf.mjs
+@@ -12032,8 +12032,7 @@
+     }
+     const imgData = this.getObject(opIdx, objId);
+     if (!imgData) {
+-      warn("Dependent image isn't ready yet");
+-      return;
++      throw new Error("Could not decode a PDF image");
+     }
+     this.paintInlineImageXObject(opIdx, imgData);
+   }
+@@ -12043,8 +12042,7 @@
+     }
+     const imgData = this.getObject(opIdx, objId);
+     if (!imgData) {
+-      warn("Dependent image isn't ready yet");
+-      return;
++      throw new Error("Could not decode a PDF image");
+     }
+     const width = imgData.width;
+     const height = imgData.height;
+@@ -16962,12 +16960,18 @@
+         if (this._transport.destroyed) {
+           return;
+         }
+         if (intentState.operatorList) {
+           intentState.operatorList.lastChunk = true;
++          // The display-ready promise can already be fulfilled when the worker
++          // fails. Do not let an incomplete operator list finish as a valid page.
+           for (const internalRenderTask of intentState.renderTasks) {
+-            internalRenderTask.operatorListChanged();
++            if (intentState.displayReadyCapability) {
++              internalRenderTask.cancel(reason);
++            } else {
++              internalRenderTask.operatorListChanged();
++            }
+           }
+           this.#tryCleanup();
+         }
+         if (intentState.displayReadyCapability) {
+           intentState.displayReadyCapability.reject(reason);

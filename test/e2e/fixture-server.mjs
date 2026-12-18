@@ -4,6 +4,7 @@ import path from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { servePdfAssets } from "../../src/server/pdf-assets.ts";
 import { securityHeaders } from "../../src/server/security-headers.ts";
 import {
   createContractStructures,
@@ -2234,6 +2235,7 @@ app.delete("/api/comments/:id", (context) => {
 });
 
 const staticRoot = path.resolve("dist/web");
+app.get("/pdfjs/*", servePdfAssets(staticRoot));
 app.use("*", serveStatic({ root: staticRoot }));
 const index = readFileSync(path.join(staticRoot, "index.html"), "utf8");
 app.get("*", (context) => context.html(index));

@@ -1,3 +1,4 @@
+import { bundlePdfAssets } from "./pdf-assets.ts";
 import { navigationPacks } from "../src/shared/navigation-packs.ts";
 import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules } from "node:module";
@@ -23,19 +24,6 @@ const cliBuild = await esbuild({
   define: { __RVW_CLI_BUNDLE__: "true" },
   banner: { js: "#!/usr/bin/env node" },
 });
-// Retain CLI stack mappings and rvw sources without shipping a second copy of dependency code.
-const cliMapPath = path.join(outputDirectory, "cli.mjs.map");
-const cliMap = z
-  .looseObject({
-    sources: z.array(z.string()),
-    sourcesContent: z.array(z.string().nullable()),
-  })
-  .parse(JSON.parse(readFileSync(cliMapPath, "utf8")));
-cliMap.sources.forEach((source, index) => {
-  if (source.split("/").includes("node_modules")) cliMap.sourcesContent[index] = null;
-});
-writeFileSync(cliMapPath, JSON.stringify(cliMap));
-
 const parserBuild = await esbuild({
   entryPoints: [path.join(repositoryRoot, "src/infrastructure/navigation/parser-worker.ts")],
   outfile: path.join(outputDirectory, "parser-worker.mjs"),
@@ -47,6 +35,20 @@ const parserBuild = await esbuild({
   sourcemap: true,
   define: { __RVW_CLI_BUNDLE__: "true" },
 });
+// Retain stack mappings and rvw sources without shipping another copy of dependency code.
+for (const file of ["cli.mjs.map", "parser-worker.mjs.map"]) {
+  const mapPath = path.join(outputDirectory, file);
+  const map = z
+    .looseObject({
+      sources: z.array(z.string()),
+      sourcesContent: z.array(z.string().nullable()),
+    })
+    .parse(JSON.parse(readFileSync(mapPath, "utf8")));
+  map.sources.forEach((source, index) => {
+    if (source.split("/").includes("node_modules")) map.sourcesContent[index] = null;
+  });
+  writeFileSync(mapPath, JSON.stringify(map));
+}
 const nodeBuiltins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
 const unexpectedExternals = [
   ...Object.values(cliBuild.metafile.outputs),
@@ -104,3 +106,4 @@ await viteBuild({
   configFile: path.join(repositoryRoot, "vite.config.ts"),
   root: repositoryRoot,
 });
+bundlePdfAssets(repositoryRoot, path.join(outputDirectory, "web"));

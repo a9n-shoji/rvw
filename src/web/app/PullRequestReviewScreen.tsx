@@ -72,6 +72,7 @@ import { PaneFindWidget } from "../components/PaneFindWidget.js";
 import type { DisplayMode, ViewerNavigationTarget } from "../components/DocumentViewer.js";
 import { SearchPanel } from "../components/SearchPanel.js";
 import { QuickOpenPalette } from "../components/QuickOpenPalette.js";
+import { PdfPositionProvider } from "../pdf-positions.js";
 import { applyThemePreference, storeThemePreference, type ThemePreference } from "../theme.js";
 import {
   CODE_STACK_COMPACT_SHARE,
@@ -3757,7 +3758,9 @@ export function PullRequestReviewScreen({
               : undefined
           }
         >
-          {renderDocumentPane("left")}
+          <PdfPositionProvider key={`${pullRequestId}:left:${reviewStateRevision}`}>
+            {renderDocumentPane("left")}
+          </PdfPositionProvider>
           {rightPaneVisible && (
             <div
               className={`horizontal-resize-handle pane-resize-handle${resizingSurface === "panes" ? " active" : ""}`}
@@ -3792,7 +3795,11 @@ export function PullRequestReviewScreen({
               }}
             />
           )}
-          {rightPaneVisible && renderDocumentPane("right")}
+          {rightPaneVisible && (
+            <PdfPositionProvider key={`${pullRequestId}:right:${reviewStateRevision}`}>
+              {renderDocumentPane("right")}
+            </PdfPositionProvider>
+          )}
         </section>
       </div>
     </main>

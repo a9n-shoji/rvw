@@ -33,6 +33,7 @@ import {
   structureDeleteSchema,
   themePreferenceSchema,
 } from "./schemas.js";
+import { servePdfAssets } from "./pdf-assets.js";
 import { securityHeaders } from "./security-headers.js";
 
 export interface ServerSecurityContext {
@@ -766,6 +767,7 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
   });
 
   if (options.staticDirectory && existsSync(options.staticDirectory)) {
+    app.get("/pdfjs/*", servePdfAssets(options.staticDirectory));
     app.use("*", serveStatic({ root: options.staticDirectory }));
     const indexPath = path.join(options.staticDirectory, "index.html");
     if (existsSync(indexPath)) {

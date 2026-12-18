@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   getDocument,
   GlobalWorkerOptions,
@@ -9,11 +17,12 @@ import {
   type RenderTask,
 } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { PdfPositions } from "../pdf-positions.js";
 import "../styles/github-artifact-preview.css";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
-export default function PdfViewer({ blob }: { blob: Blob }) {
+export default function PdfViewer({ blob, positionKey }: { blob: Blob; positionKey: string }) {
   const [result, setResult] = useState<
     { blob: Blob; pdf: PDFDocumentProxy } | { blob: Blob; error: string } | null
   >(null);
@@ -24,7 +33,20 @@ export default function PdfViewer({ blob }: { blob: Blob }) {
     async function load() {
       const data = await blob.arrayBuffer();
       if (disposed) return;
-      task = getDocument({ data, maxImageSize: 16_000_000 });
+      const base = new URL("/pdfjs/", window.location.origin).href;
+      task = getDocument({
+        data,
+        cMapUrl: base + "cmaps/",
+        cMapPacked: true,
+        standardFontDataUrl: base + "standard_fonts/",
+        wasmUrl: base + "wasm/",
+        useWorkerFetch: true,
+        useSystemFonts: true,
+        // Load the packaged JS image decoders without allowing dynamic code in the viewer CSP.
+        useWasm: false,
+        maxImageSize: 16_000_000,
+        stopAtErrors: true,
+      });
       const pdf = await task.promise;
       if (!pdf.numPages) throw new Error("Empty PDF");
       if (!disposed) setResult({ blob, pdf });
@@ -47,7 +69,7 @@ export default function PdfViewer({ blob }: { blob: Blob }) {
 
   if (result?.blob !== blob) return <span role="status">PDFを読み込んでいます…</span>;
   if ("error" in result) return <span role="alert">{result.error}</span>;
-  return <PdfPages pdf={result.pdf} />;
+  return <PdfPages key={positionKey} pdf={result.pdf} positionKey={positionKey} />;
 }
 
 const gap = 12;
@@ -83,9 +105,11 @@ function pageLayout(count: number, width: number, ratios: Map<number, number>) {
   };
 }
 
-function PdfPages({ pdf }: { pdf: PDFDocumentProxy }) {
+function PdfPages({ pdf, positionKey }: { pdf: PDFDocumentProxy; positionKey: string }) {
   const sheet = useRef<HTMLSpanElement>(null);
-  const [zoom, setZoom] = useState(100);
+  const positions = useContext(PdfPositions);
+  const [initial] = useState(() => positions?.get(positionKey));
+  const [zoom, setZoom] = useState(initial?.zoom ?? 100);
   const [ratios, setRatios] = useState(() => new Map<number, number>());
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -93,6 +117,19 @@ function PdfPages({ pdf }: { pdf: PDFDocumentProxy }) {
   const width = (size.width * zoom) / 100;
   const layout = useMemo(() => pageLayout(pdf.numPages, width, ratios), [pdf, width, ratios]);
   const previous = useRef(layout);
+  const remember = useCallback(
+    (viewport: HTMLSpanElement) => {
+      if (!positions || !width) return;
+      const index = layout.indexAt(viewport.scrollTop);
+      positions.set(positionKey, {
+        index,
+        fraction: (viewport.scrollTop - layout.top(index)) / layout.height(index),
+        left: viewport.scrollLeft,
+        zoom,
+      });
+    },
+    [layout, positionKey, positions, width, zoom],
+  );
 
   useLayoutEffect(() => {
     const viewport = sheet.current!;
@@ -108,7 +145,12 @@ function PdfPages({ pdf }: { pdf: PDFDocumentProxy }) {
   useLayoutEffect(() => {
     const viewport = sheet.current!;
     const old = previous.current;
-    if (old !== layout && old.height(0) > 0) {
+    if (initial && old.height(0) === 0 && layout.height(0) > 0) {
+      const index = Math.min(initial.index, pdf.numPages - 1);
+      viewport.scrollTop = layout.top(index) + initial.fraction * layout.height(index);
+      viewport.scrollLeft = initial.left;
+      setScrollTop(viewport.scrollTop);
+    } else if (old !== layout && old.height(0) > 0) {
       const index = old.indexAt(scrollTop);
       const fraction = (scrollTop - old.top(index)) / old.height(index);
       viewport.scrollTop =
@@ -118,7 +160,8 @@ function PdfPages({ pdf }: { pdf: PDFDocumentProxy }) {
       setScrollTop(viewport.scrollTop);
     }
     previous.current = layout;
-  }, [layout, scrollTop, requestedPage]);
+    remember(viewport);
+  }, [initial, layout, pdf.numPages, remember, scrollTop, requestedPage]);
 
   const measurePage = useCallback((index: number, ratio: number) => {
     setRatios((current) =>
@@ -188,6 +231,7 @@ function PdfPages({ pdf }: { pdf: PDFDocumentProxy }) {
         tabIndex={0}
         ref={sheet}
         onScroll={(event) => {
+          remember(event.currentTarget);
           const top = event.currentTarget.scrollTop;
           if (top !== scrollTop) {
             setRequestedPage(null);
@@ -226,7 +270,7 @@ function PdfPage({
   onMeasure: (index: number, ratio: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  const [status, setStatus] = useState<"loading" | "ready" | "failed" | "oversized">("loading");
   useEffect(() => {
     const target = canvas.current!;
     let disposed = false;
@@ -249,8 +293,13 @@ function PdfPage({
       await renderTask.promise;
       if (!disposed) setStatus("ready");
     }
-    void render().catch(() => {
-      if (!disposed) setStatus("failed");
+    void render().catch((reason: unknown) => {
+      if (disposed) return;
+      setStatus(
+        reason instanceof Error && reason.message.includes("Image exceeded maximum allowed size")
+          ? "oversized"
+          : "failed",
+      );
     });
     return () => {
       disposed = true;
@@ -263,7 +312,14 @@ function PdfPage({
   return (
     <>
       {status === "loading" && <span role="status">描画中…</span>}
-      {status === "failed" && <span role="alert">このページを描画できませんでした。</span>}
+      {status === "failed" && (
+        <span role="alert">{index + 1}ページ目を正しく描画できませんでした。</span>
+      )}
+      {status === "oversized" && (
+        <span role="alert">
+          {index + 1}ページ目に1,600万画素を超える画像があるため、このページを表示できません。
+        </span>
+      )}
       <canvas
         ref={canvas}
         hidden={status !== "ready"}

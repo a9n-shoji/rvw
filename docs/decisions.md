@@ -28,9 +28,20 @@ The server checks the extension, file mode, size and PDF signature. The browser 
 pages on a continuous scroll surface. The viewer CSP allows same-origin workers for PDF.js and
 blob URLs for audio and video. Preview frames retain their stricter policy.
 
-Bundling PDF.js and its worker would take the unpacked package past the 28 MiB limit.
-Keep the CLI source map, all its mappings, and rvw source text. Omit the duplicate dependency
-source text from that map. The package smoke test verifies the worker is shipped locally.
+Keep the PDF.js CMaps, font fallbacks and JavaScript image decoders in one Brotli archive.
+The server expands the archive on first access and serves entries by exact name. This preserves
+the existing CSP and the 6 MiB compressed and 28 MiB unpacked package limits. Both Node source
+maps retain mappings and rvw source text while omitting duplicate dependency source text.
+
+Keep the 16 megapixel image limit. PDF.js 6.5.438 can resolve a render after the worker has
+reported an error or returned a missing image. Pin and patch the display module to reject these
+renders so the viewer can show a page error. Recheck the patch on upgrade against the Japanese,
+CCITT, failed decoder and oversized scan tests. Save page-relative positions and zoom by pane
+and document revision, releasing the underlying PDF when the tab is inactive.
+
+The new target changes the closed union in existing comment responses. Advance the public CLI
+protocol to 8 and the private socket protocol to 10. Reject incompatible peers before dispatch
+so an older CLI cannot attempt to decode a mixed list of comments.
 
 ### Trade-offs
 

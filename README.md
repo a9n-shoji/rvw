@@ -47,6 +47,10 @@ rvw open https://github.com/owner/repository/pull/123
 
 再び `rvw` を実行すると同じサーバーを使います。停止するには `rvw stop` を実行してください。
 
+**旧版から更新する場合**は、更新前のCLIで `rvw stop` を実行してください。Artifactコメントの追加により
+[CLIプロトコルが8に変わります](https://github.com/a9n-shoji/rvw/blob/main/docs/compatibility.md)。
+更新後は `rvw skill status` で利用中のSkillを確認し、同梱版に更新してください。
+
 ---
 
 ## 基本的なレビューフロー

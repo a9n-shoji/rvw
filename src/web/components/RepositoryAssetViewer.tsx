@@ -45,7 +45,7 @@ function RepositoryPdf({ source }: { source: RepositoryFile }) {
   if (!query.data) return loading;
   return (
     <Suspense fallback={loading}>
-      <PdfViewer blob={query.data} />
+      <PdfViewer blob={query.data} positionKey={JSON.stringify([source.sourceOid, source.path])} />
     </Suspense>
   );
 }

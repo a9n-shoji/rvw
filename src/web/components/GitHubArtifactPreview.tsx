@@ -143,7 +143,7 @@ function Attachment({
   if (blob && type === "application/pdf") {
     return (
       <Suspense fallback={<span role="status">PDFを読み込んでいます…</span>}>
-        <PdfViewer blob={blob} />
+        <PdfViewer blob={blob} positionKey={JSON.stringify([scope.artifactId, scope.hash, url])} />
       </Suspense>
     );
   }

@@ -127,6 +127,16 @@ test("scrolls continuously through a PDF upload and keeps the page controls in s
   await page.getByRole("button", { name: "拡大", exact: true }).click();
   await expect(page.getByText("125%")).toBeVisible();
   await expect(second).toBeInViewport();
+  await sheet.evaluate((node) => node.scrollBy(55, 120));
+  const readPosition = () => sheet.evaluate((node) => [node.scrollLeft, node.scrollTop]);
+  const position = await readPosition();
+  await page.getByRole("tab", { name: "Pull Request.md" }).click();
+  await expect(sheet).toHaveCount(0);
+  await page.getByRole("tab", { name: item.name }).click();
+  await expect(second).toBeInViewport();
+  await expect(page.getByText("2 / 2")).toBeVisible();
+  await expect(page.getByText("125%")).toBeVisible();
+  await expect.poll(readPosition).toEqual(position);
 });
 
 test("compares Git PDFs at the exact commits and opens the full document for review", async ({
@@ -185,6 +195,11 @@ test("compares Git PDFs at the exact commits and opens the full document for rev
   await page.mouse.wheel(0, 5000);
   await expect(full.getByRole("img", { name: "PDF 2ページ目" })).toBeInViewport();
   await expect(full.getByText("2 / 2")).toBeVisible();
+  await page.getByRole("tab", { name: "Pull Request.md" }).click();
+  await expect(full.getByText("2 / 2")).toHaveCount(0);
+  await page.getByRole("tab", { name: "plan.PDF" }).click();
+  await expect(full.getByText("2 / 2")).toBeVisible();
+  await expect(full.getByRole("img", { name: "PDF 2ページ目" })).toBeInViewport();
 });
 
 test("retains a local artifact thread when the report changes or disappears", async ({ page }) => {

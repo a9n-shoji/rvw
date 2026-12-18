@@ -172,6 +172,7 @@ Artifactsには各レポートの最新の内容と、最後に同期したPR本
   動画以外は10 MiBまでとし、DBに保存しない。ブラウザーにはダウンロード専用のバイナリと
   検出したプレビュー形式を別々に返す。PDFは同梱のPDF.js workerでページ単位に描画し、
   画像、動画、音声、HTML、UTF-8テキストに対応する。未対応形式と取得失敗は明示する。
+  添付されたMarkdownの中にある追加の添付リンクは通常のリンクとして残し、自動取得しない。
 
 ## 4. Git / GitHubの意味論
 
@@ -524,6 +525,9 @@ current fileの解析済み候補を先に確保し、残りも最終順位に�
   上限は10 MiB、先頭の `%PDF-` を確認し、ダウンロード専用のバイナリとして返す。
   画像と同様に全文・変更前後の表示とファイル全体のコメントに対応する。GitHub添付と共通のPDF.js viewerで
   ページを縦に連ね、表示位置の近くを描画する。ページ移動と拡大縮小にも対応する。
+  同じペインでのタブ切り替え時は、文書の版ごとにページ内の相対位置・横位置・倍率をメモリに保持する。
+  CMap、代替フォント、画像デコーダーはローカルから読む。1枚1,600万画素を超える画像や
+  画像のデコード失敗を検出したときは、該当ページを隠してエラーを表示する。
 - extensionless repository画像、zoom/pan、pixel diff、画像座標commentはPhase 1の対象外とする。
 
 #### Private PR release前manual smoke
@@ -1127,6 +1131,8 @@ target自身の`source_oid`である。
 GitHub Artifactの識別子はPR内のレポート番号 `pr-<number>` または添付URLのSHA-256 `file-<hash>` とする。
 本文・形式・関連commitのhash（本文添付ではURLのhash）を作成時のtransaction内で照合する。
 名称はserverが保存し、対象の削除やhash不一致時はスレッドを保持してOutdatedとする。
+添付コメントの配置判定ではPR本文の解析結果を同じリクエスト内で共有する。
+コメント送信後は送信した下書きだけを破棄し、送信中の編集は保持する。
 過去のレポートを複製せず、GitHubへのコメント送信は行わない。
 
 Walkthrough targetの正本はstable Walkthrough IDであり、文書全体またはMarkdown sourceのinclusive line
@@ -1244,7 +1250,8 @@ documentやWalkthroughのcacheも含む。失敗のないcacheは再実行しな
 pull-request-markdown commentだけを渡してpaneごとに最大1回とする。展開中sidebarは未解決／解決済みfilterと
 独立した全non-PR comment集合に対して最大1回とし、sidebarを閉じている間は呼ばない。sidebarのplacement identityは
 PR Markdown targetがある場合だけtitle/bodyから導出したcontent fingerprint、Walkthrough targetがある場合だけWalkthrough revision、GitHub Artifact targetがある場合だけその一覧のIDとhashを
-含み、無関係なdomain更新ではbatchを再実行しない。document placementのquery identityがcomment追加／削除で変わる間は
+含み、無関係なdomain更新ではbatchを再実行しない。Artifact一覧の初回取得中はその対象だけを保留し、
+取得結果が0件の場合も配置判定する。document placementのquery identityがcomment追加／削除で変わる間は
 同じcontent fingerprintの直前placement responseだけを保持し、current commentsに存在するIDだけをjoinする。
 これにより既存annotationを再計算中も表示し、削除済みcommentは旧responseに残っていても表示しない。
 `Pull Request.md`のdocument本文、search、placementは同じcontent fingerprintをquery identityとrequestのexpected tokenへ
@@ -1308,7 +1315,7 @@ rvw comment resolve <COMMENT_URI> --json
 rvw comment reopen <COMMENT_URI> --json
 ```
 
-current protocol versionは7とし、最初のpublic compatibility contractはversion 1である。公開前に
+current protocol versionは8とし、最初のpublic compatibility contractはversion 1である。公開前に
 使用した内部version番号は互換性保証の対象外とする。public release後は番号を再利用せず、breaking
 changeのたびに単調増加させる。capabilityは次を含む。
 
@@ -1732,7 +1739,7 @@ runtimeを持てる。通常の`rvw`と`rvw open`はこのsocketの内部`viewer
 `runtime.stop`操作で現在のdatabaseのruntimeだけを停止する。これらの内部操作は公開Agent capabilityにしない。
 内部socketは旧browser管理runtimeとの混在を拒否する。一覧targetでは`list: true`を送り、
 responseの`pullRequestId`は`null`にする。PR targetでは従来どおりreferenceを解決する。
-`viewer.open`はviewer leaseやstartup reservationを作らない。現在は投稿ごとの変更許可に合わせて公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->7<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->9<!-- /rvw-value -->を要求する。
+`viewer.open`はviewer leaseやstartup reservationを作らない。現在はGitHub Artifactを含むコメント対象に合わせて公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->8<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->10<!-- /rvw-value -->を要求する。
 成功したpingの`protocolVersion`が内部socket protocolと違う場合も、そのruntimeは使わず再起動を案内する。
 Agent CLIはDBを直接開く前に
 socketへ同じapplication service操作を依頼する。`RVW_AGENT_SOCKET_PATH`未指定時はrequest送信前の接続失敗
@@ -2187,6 +2194,8 @@ stable-ID位置とviewportをreconcileする。source actionとpane移動後にS
 `refs/rvw/pr/<n>/...`
 を削除し、現在のGitHub状態を同期してcurrent head refを作り直す。削除件数を事前表示し、
 CLIは`--yes`必須とする。不可逆であり、明示的な利用者authorizationなしにAgentが実行しない。
+事前確認と削除結果の`githubArtifacts`はキャッシュしたレポートの件数とし、PR本文の添付は含めない。
+削除結果は実際に削除する時点の件数を返す。
 ref更新後のSQLite失敗はJSONの`details.database`にその失敗を残し、その後のcommit読取失敗をSQLite失敗としては返さない。
 
 ## 12. Server / security
@@ -2556,7 +2565,7 @@ Artifact kind、URI、database row、migration、CLI capability、HTTP API、Vie
 契約を利用するためのgenericなruntime sub-Skill invocation frameworkも作らない。composerはcanonical Skill名を各hostの
 native Skill mechanismへ渡してproducerの完全なcontractをloadし、`$name`や`/name`を共通runtime protocolとして
 hardcodeしない。producerがcurrent sessionでunavailable / disabledならArtifact操作前にfail closedする。composer自体は
-protocol capabilityを追加せず、protocol version 6の既存Walkthrough / Structure capabilityだけを使う。既存URIがuserまたは
+protocol capabilityを追加せず、protocol version 6から存在するWalkthrough / Structure capabilityだけを使う。既存URIがuserまたは
 callerから明示された場合はmatching producerで
 current値を読んでsame-subject updateを優先し、無条件の改訂版をpublishしない。URI未指定時は
 `walkthrough list`を必要な全pageまで辿り、titleだけで判断せず候補を`walkthrough get`で読む。既存
