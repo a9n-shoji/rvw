@@ -2328,7 +2328,8 @@ diffs-container > [slot="header-metadata"] {
 }
 .repository-image-pane > header {
   display: flex;
-  min-height: 39px;
+  /* Reserve the same space on the side without the 32px file action. */
+  min-height: 43px;
   align-items: center;
   gap: 9px;
   padding: 5px 10px 5px 12px;

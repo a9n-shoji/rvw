@@ -134,7 +134,10 @@ test("compares Git PDFs at the exact commits and opens the full document for rev
 }) => {
   const path = "assets/plan.PDF";
   const root = `/api/pull-requests/${pullRequestId}`;
-  const { comparisonBaseOid, headOid } = (await (await page.request.get(root)).json()) as {
+  // The first fixture refresh advances the head. Use the same snapshot even in an isolated run.
+  const view = await page.request.post(`${root}/refresh`, { data: {} });
+  expect(view.ok()).toBe(true);
+  const { comparisonBaseOid, headOid } = (await view.json()) as {
     comparisonBaseOid: string;
     headOid: string;
   };
