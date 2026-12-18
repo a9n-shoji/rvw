@@ -49,7 +49,6 @@ import type {
   ReviewComment,
   SourceReferenceFileTarget,
 } from "../../domain/models.js";
-import { isSupportedImagePath } from "../../shared/image-assets.js";
 import {
   commentReplyDraftScope,
   commentDraftContextKey,
@@ -109,7 +108,7 @@ import { MarkdownImage } from "./MarkdownImage.js";
 import { PreviewMarkdownTable } from "./MarkdownTable.js";
 import { MermaidDiagram } from "./MermaidDiagram.js";
 import { MermaidSurface } from "./MermaidSurface.js";
-import { RepositoryImageViewer } from "./RepositoryImageViewer.js";
+import { isRepositoryAssetPath, RepositoryAssetViewer } from "./RepositoryAssetViewer.js";
 
 type ViewerAnnotation =
   | { kind: "comment"; comment: ReviewComment; placement: CommentPlacement }
@@ -153,8 +152,7 @@ const markdownViewByDocument = new Map<string, "source" | "preview">();
 
 function markdownViewKey(document: ActiveDocument): string {
   if (document.kind === "pull-request-markdown") return "pull-request-markdown";
-  if (document.kind === "walkthrough") return `walkthrough:${document.id}`;
-  if (document.kind === "structure") return `structure:${document.id}`;
+  if (document.kind !== "repository-file") return `${document.kind}:${document.id}`;
   return `repository-file:${document.path}`;
 }
 
@@ -1070,7 +1068,10 @@ export function DocumentViewer({
   onReresolveSourceReference: (context: ReferenceDocumentContext) => Promise<string | null>;
   onOpenStructureReference: (reference: FileStructureReference, openInRightPane: boolean) => void;
 }) {
-  if (activeDocument.kind === "walkthrough" || activeDocument.kind === "structure") {
+  if (
+    activeDocument.kind !== "repository-file" &&
+    activeDocument.kind !== "pull-request-markdown"
+  ) {
     throw new Error("この文書は専用Viewerで表示してください。");
   }
   const codeNavigation = useCodeNavigation(onOpenDefinition);
@@ -1262,12 +1263,13 @@ export function DocumentViewer({
         ? activeDocument.path
         : activeDocument.newPath
       : null;
-  const repositoryImageViewerActive =
+  const repositoryAssetViewerActive =
     activeDocument.kind === "repository-file" &&
     (effectiveDisplayMode === "full"
-      ? isSupportedImagePath(activeDocument.path)
+      ? isRepositoryAssetPath(activeDocument.path)
       : Boolean(
-          (oldPath && isSupportedImagePath(oldPath)) || (newPath && isSupportedImagePath(newPath)),
+          (oldPath && isRepositoryAssetPath(oldPath)) ||
+          (newPath && isRepositoryAssetPath(newPath)),
         ));
   const fullDocumentContentFingerprint =
     fullRef.kind === "pull-request-markdown" ? pullRequestContentFingerprint : null;
@@ -1288,7 +1290,7 @@ export function DocumentViewer({
     },
     enabled:
       effectiveDisplayMode === "full" &&
-      !repositoryImageViewerActive &&
+      !repositoryAssetViewerActive &&
       !fullViewUnavailableMessage &&
       fullDocumentContentFingerprint !== undefined,
     staleTime: Number.POSITIVE_INFINITY,
@@ -1311,7 +1313,7 @@ export function DocumentViewer({
       ).diff,
     enabled:
       effectiveDisplayMode !== "full" &&
-      !repositoryImageViewerActive &&
+      !repositoryAssetViewerActive &&
       activeDocument.kind === "repository-file" &&
       Boolean(oldOid) &&
       oldOid !== selectedOid,
@@ -1346,8 +1348,8 @@ export function DocumentViewer({
     [diffFiles, hideWhitespace],
   );
   const renderedDiffCacheKey = renderedDiff?.cacheKey ?? null;
-  const repositoryImageRefs = useMemo(() => {
-    if (!repositoryImageViewerActive || activeDocument.kind !== "repository-file") return null;
+  const repositoryAssetRefs = useMemo(() => {
+    if (!repositoryAssetViewerActive || activeDocument.kind !== "repository-file") return null;
     if (effectiveDisplayMode === "full") {
       return {
         old: null,
@@ -1381,17 +1383,17 @@ export function DocumentViewer({
     oldOid,
     oldPath,
     pullRequestId,
-    repositoryImageViewerActive,
+    repositoryAssetViewerActive,
     selectedOid,
   ]);
   const renderedRefs = useMemo(() => {
-    if (repositoryImageRefs) return repositoryImageRefs;
+    if (repositoryAssetRefs) return repositoryAssetRefs;
     if (effectiveDisplayMode === "full") return { old: null, new: fullRef };
     return {
       old: diffQuery.data?.old?.ref ?? null,
       new: diffQuery.data?.new?.ref ?? null,
     };
-  }, [effectiveDisplayMode, fullRef, diffQuery.data, repositoryImageRefs]);
+  }, [effectiveDisplayMode, fullRef, diffQuery.data, repositoryAssetRefs]);
   const handleFullTokenClick = useCallback(
     (token: TokenEventBase, event: MouseEvent) =>
       codeNavigation.onTokenClick(fullRef, token, event),
@@ -1496,7 +1498,7 @@ export function DocumentViewer({
       comment: ReviewComment;
       placement: CommentPlacement;
     }> = [];
-    const imageComments: {
+    const assetComments: {
       old: Array<{ comment: ReviewComment; placement: CommentPlacement }>;
       new: Array<{ comment: ReviewComment; placement: CommentPlacement }>;
     } = { old: [], new: [] };
@@ -1514,33 +1516,33 @@ export function DocumentViewer({
             destination.kind === "document" &&
             JSON.stringify(destination.ref) === JSON.stringify(ref),
         )?.placement ?? null;
-    if (repositoryImageRefs) {
+    if (repositoryAssetRefs) {
       for (const comment of comments) {
         const exactOldTarget =
           comment.target.kind === "document" &&
           comment.target.documentKind === "repository-file" &&
-          repositoryImageRefs.old?.kind === "repository-file" &&
-          comment.target.sourceOid === repositoryImageRefs.old.sourceOid &&
-          comment.target.path === repositoryImageRefs.old.path;
+          repositoryAssetRefs.old?.kind === "repository-file" &&
+          comment.target.sourceOid === repositoryAssetRefs.old.sourceOid &&
+          comment.target.path === repositoryAssetRefs.old.path;
         const candidates = exactOldTarget
           ? ([
-              { side: "old" as const, ref: repositoryImageRefs.old },
-              { side: "new" as const, ref: repositoryImageRefs.new },
+              { side: "old" as const, ref: repositoryAssetRefs.old },
+              { side: "new" as const, ref: repositoryAssetRefs.new },
             ] as const)
           : ([
-              { side: "new" as const, ref: repositoryImageRefs.new },
-              { side: "old" as const, ref: repositoryImageRefs.old },
+              { side: "new" as const, ref: repositoryAssetRefs.new },
+              { side: "old" as const, ref: repositoryAssetRefs.old },
             ] as const);
         for (const candidate of candidates) {
           if (!candidate.ref) continue;
           const placement = placementFor(comment.id, candidate.ref);
           if (placement && !placement.outdated && placement.path === candidate.ref.path) {
-            imageComments[candidate.side].push({ comment, placement });
+            assetComments[candidate.side].push({ comment, placement });
             break;
           }
         }
       }
-      return { fileAnnotations, diffAnnotations, markdownComments, imageComments };
+      return { fileAnnotations, diffAnnotations, markdownComments, assetComments };
     }
     for (const comment of comments) {
       let added = false;
@@ -1581,13 +1583,13 @@ export function DocumentViewer({
         }
       }
     }
-    return { fileAnnotations, diffAnnotations, markdownComments, imageComments };
+    return { fileAnnotations, diffAnnotations, markdownComments, assetComments };
   }, [
     comments,
     currentAnnotationResponse,
     effectiveDisplayMode,
     renderedRefs,
-    repositoryImageRefs,
+    repositoryAssetRefs,
   ]);
 
   const createMutation = useMutation({
@@ -1666,7 +1668,7 @@ export function DocumentViewer({
   }, [navigationTarget]);
   useLayoutEffect(() => {
     if (
-      !repositoryImageRefs ||
+      !repositoryAssetRefs ||
       !navigationTarget ||
       navigationTarget.line === null ||
       appliedNavigationRequest.current === navigationTarget.requestId
@@ -1684,7 +1686,7 @@ export function DocumentViewer({
       navigationAppliedRef.current(requestId);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [navigationTarget, repositoryImageRefs]);
+  }, [navigationTarget, repositoryAssetRefs]);
 
   const selectedLineRef =
     effectiveDisplayMode === "full"
@@ -1871,10 +1873,10 @@ export function DocumentViewer({
     }
     return placed;
   }, [annotationData.markdownComments, optimisticComment]);
-  const repositoryImageComments = useMemo(() => {
+  const repositoryAssetComments = useMemo(() => {
     const placed = {
-      old: [...annotationData.imageComments.old],
-      new: [...annotationData.imageComments.new],
+      old: [...annotationData.assetComments.old],
+      new: [...annotationData.assetComments.new],
     };
     if (
       optimisticComment &&
@@ -1893,7 +1895,7 @@ export function DocumentViewer({
       });
     }
     return placed;
-  }, [annotationData.imageComments, optimisticComment]);
+  }, [annotationData.assetComments, optimisticComment]);
   const markdownCommentAnnotations = useMemo<MarkdownCommentAnnotation[]>(
     () =>
       markdownComments.map(({ comment, placement }) => ({
@@ -2173,7 +2175,7 @@ export function DocumentViewer({
       </div>
     );
   }
-  const loading = repositoryImageRefs
+  const loading = repositoryAssetRefs
     ? false
     : effectiveDisplayMode === "full"
       ? fullQuery.isLoading
@@ -2185,7 +2187,7 @@ export function DocumentViewer({
       </div>
     );
   }
-  const documentError = repositoryImageRefs
+  const documentError = repositoryAssetRefs
     ? null
     : effectiveDisplayMode === "full"
       ? fullQuery.error
@@ -2257,11 +2259,11 @@ export function DocumentViewer({
   };
   const markdownPath =
     activeDocument.kind === "repository-file" ? activeDocument.path : "Pull Request.md";
-  const repositoryImageCommentNodes = (
+  const repositoryAssetCommentNodes = (
     side: "old" | "new",
     diffSide: "deletions" | "additions" | null,
   ): ReactNode => {
-    const placed = repositoryImageComments[side];
+    const placed = repositoryAssetComments[side];
     return placed.length > 0 ? (
       <div className="repository-image-comments">
         {placed.map(({ comment, placement }) => (
@@ -2284,52 +2286,24 @@ export function DocumentViewer({
       </div>
     ) : null;
   };
-  const repositoryImageSurface =
-    repositoryImageRefs && activeDocument.kind === "repository-file" ? (
-      <RepositoryImageViewer
-        mode={effectiveDisplayMode === "full" ? "full" : "split"}
+  const repositoryAssetSurface =
+    repositoryAssetRefs && activeDocument.kind === "repository-file" ? (
+      <RepositoryAssetViewer
         oldSide={
           effectiveDisplayMode === "full"
             ? null
             : {
                 label: "変更前",
-                path: oldPath,
-                sourceUrl:
-                  repositoryImageRefs.old?.kind === "repository-file" &&
-                  isSupportedImagePath(repositoryImageRefs.old.path)
-                    ? markdownAssetUrl(
-                        pullRequestId,
-                        repositoryImageRefs.old.sourceOid,
-                        repositoryImageRefs.old.path,
-                      )
-                    : null,
-                emptyMessage: oldPath
-                  ? "変更前は対応画像ではありません。"
-                  : "変更前の画像はありません。",
-                action: repositoryImageRefs.new ? null : fileHeaderActions,
-                comments: repositoryImageCommentNodes("old", "deletions"),
+                source: repositoryAssetRefs.old,
+                action: repositoryAssetRefs.new ? null : fileHeaderActions,
+                comments: repositoryAssetCommentNodes("old", "deletions"),
               }
         }
         newSide={{
           label: effectiveDisplayMode === "full" ? "全文" : "変更後",
-          path: effectiveDisplayMode === "full" ? activeDocument.path : newPath,
-          sourceUrl:
-            repositoryImageRefs.new?.kind === "repository-file" &&
-            isSupportedImagePath(repositoryImageRefs.new.path)
-              ? markdownAssetUrl(
-                  pullRequestId,
-                  repositoryImageRefs.new.sourceOid,
-                  repositoryImageRefs.new.path,
-                )
-              : null,
-          emptyMessage:
-            effectiveDisplayMode === "full"
-              ? "画像を表示できません。"
-              : newPath
-                ? "変更後は対応画像ではありません。"
-                : "変更後の画像はありません。",
-          action: repositoryImageRefs.new ? fileHeaderActions : null,
-          comments: repositoryImageCommentNodes(
+          source: repositoryAssetRefs.new,
+          action: repositoryAssetRefs.new ? fileHeaderActions : null,
+          comments: repositoryAssetCommentNodes(
             "new",
             effectiveDisplayMode === "full" ? null : "additions",
           ),
@@ -2458,8 +2432,8 @@ export function DocumentViewer({
         />
       )}
       <div className="diff-surface" ref={diffSurfaceRef} data-pane-find-surface>
-        {repositoryImageSurface ? (
-          repositoryImageSurface
+        {repositoryAssetSurface ? (
+          repositoryAssetSurface
         ) : showingMarkdownPreview ? (
           markdownText !== null ? (
             <div className="markdown-preview">

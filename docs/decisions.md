@@ -1,5 +1,41 @@
 # Architecture decisions
 
+## 2026-12-18 — Read GitHub pull request artifacts in the document workspace
+
+### Problem
+
+A reviewer needs to compare a published report, screenshot, or PDF with the code. The
+[GitHub PR artifacts API](https://docs.github.com/en/rest/pulls/artifacts) returns Markdown and
+HTML reports. Ordinary uploads linked in the PR description can also contain the evidence.
+Requiring the preview API during Git synchronization would make PR reading depend on an optional
+GitHub feature.
+
+### Choice
+
+The viewer refreshes the PR's reports independently through authenticated `gh api`. A successful
+response replaces the PR's current report cache atomically. Selecting `commit_oid=all` includes
+reports about earlier commits. The header identifies their association. GitHub owns report
+identities and content. Walkthrough and Structure keep their existing publishing and source rules.
+
+The viewer derives uploads from synchronized PR Markdown. A separate, same-origin attachment endpoint
+checks membership in the selected report or PR body and accepts only canonical GitHub upload URLs.
+It extends support to named files in addition to UUID assets and allows larger video downloads.
+The original image endpoint retains its existing limits. Binary responses are inert downloads.
+HTML runs in a scriptless opaque sandbox after sanitization. PDF.js and its worker load locally on demand.
+
+The same PDF viewer displays Git blobs at an exact commit, including both sides of a change.
+The server checks the extension, file mode, size and PDF signature. The browser renders nearby
+pages on a continuous scroll surface. The viewer CSP allows same-origin workers for PDF.js and
+blob URLs for audio and video. Preview frames retain their stricter policy.
+
+### Trade-offs
+
+The cache contains potentially sensitive report text and no report history. Linked binary uploads
+require a connection. Script-driven HTML loses interactivity, and embedded PDF pages have no text
+selection. A local thread records the PR-scoped document identity, display name, and content fingerprint.
+The viewer can mark a thread outdated after replacement or removal without retaining the previous body.
+Comments apply to the entire report or PR upload. They do not alter GitHub.
+
 ## 2026-10-14: Recheck owner tokens when releasing or reclaiming locks
 
 Owner request matching already uses a per-runtime UUID, but inode-only lock cleanup could remove a

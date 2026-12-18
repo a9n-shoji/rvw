@@ -7,8 +7,14 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RvwService } from "../../src/application/rvw-service.js";
+import { formatCommentGetOutput, formatCommentListOutput } from "../../src/cli/comment-protocol.js";
 import { formatCommentWatchCursor } from "../../src/domain/comment-watch-cursor.js";
-import type { GitHubPullRequest, Structure, WalkthroughListItem } from "../../src/domain/models.js";
+import type {
+  GitHubArtifact,
+  GitHubPullRequest,
+  Structure,
+  WalkthroughListItem,
+} from "../../src/domain/models.js";
 import { RvwDatabase } from "../../src/infrastructure/db/database.js";
 import { GitClient } from "../../src/infrastructure/git/git-client.js";
 import {
@@ -19,6 +25,8 @@ import type { GitHubPort } from "../../src/infrastructure/github/github-client.j
 import { commitFile, createGitRepository, git } from "../fixtures/git-repository.js";
 
 class FakeGitHub implements GitHubPort {
+  artifacts: GitHubArtifact[] = [];
+
   constructor(public pullRequest: GitHubPullRequest) {}
 
   doctor() {
@@ -44,6 +52,10 @@ class FakeGitHub implements GitHubPort {
 
   getAttachment() {
     return Promise.reject(new Error("not used"));
+  }
+
+  listPullRequestArtifacts() {
+    return Promise.resolve(this.artifacts);
   }
 }
 
@@ -2557,6 +2569,128 @@ describe("RvwService commit workflow", () => {
         idempotencyKey: "watch-task:comment-1",
       }),
     ).rejects.toMatchObject({ code: "IDEMPOTENCY_RESULT_DELETED" });
+  });
+
+  it("keeps GitHub artifact threads after replacement or removal without exposing report bodies in the CLI", async () => {
+    const { repository, fake, service, firstHead } = setup("rvw-artifact-comments-");
+    const report = {
+      number: 7,
+      name: "Timing report",
+      type: "embedded_html",
+      body: "<h1>Private report</h1>",
+      commitOid: firstHead,
+      creator: "reviewer",
+      updatedAt: "2026-08-08T00:00:00Z",
+    };
+    fake.artifacts = [report];
+    const { pullRequest } = await service.openPullRequest(undefined, repository);
+    await service.refreshGitHubArtifacts(pullRequest.id);
+    const target = {
+      kind: "github-artifact" as const,
+      artifactId: "pr-7",
+      sourceDocumentHash: service.getGitHubArtifact(pullRequest.id, "pr-7").hash,
+    };
+    const input = {
+      pullRequestId: pullRequest.id,
+      target,
+      body: "Why did p95 increase?",
+      lastModifiedBy: "human" as const,
+      allowChanges: true,
+    };
+    const { cursor } = service.listCommentPostEvents();
+    const thread = await service.createComment(input);
+    const storedTarget = { ...target, artifactName: report.name };
+    expect(thread.target).toEqual(storedTarget);
+    const output = formatCommentGetOutput(await service.getCommentReviewContext(thread.ref));
+    expect(output).toMatchObject({
+      comment: { target: storedTarget, posts: [{ allowChanges: true }] },
+      latestPlacement: { outdated: false, range: null, path: null },
+      walkthrough: null,
+      exactSource: null,
+    });
+    expect(JSON.stringify(output)).not.toContain(report.body);
+
+    report.body = "<h1>Updated report</h1>";
+    await service.refreshGitHubArtifacts(pullRequest.id);
+    await expect(service.createComment(input)).rejects.toMatchObject({ code: "STALE_CONTENT" });
+    expect(service.listCommentPostEvents(cursor).events).toMatchObject([
+      { event: { commentRef: thread.ref, allowChanges: true } },
+    ]);
+    const list = formatCommentListOutput(
+      await service.listCommentReviewContexts(pullRequest.url, false),
+      "unresolved",
+    );
+    expect(list.comments).toMatchObject([
+      {
+        comment: { target: storedTarget, rootPost: { allowChanges: true } },
+        latestPlacement: { outdated: true },
+      },
+    ]);
+    expect(JSON.stringify(list)).not.toContain(report.body);
+
+    fake.artifacts = [];
+    await service.refreshGitHubArtifacts(pullRequest.id);
+    await expect(service.createComment(input)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await service.replyToComment(thread.ref, { body: "Investigated" });
+    service.setCommentResolved(thread.ref, true);
+    expect(formatCommentGetOutput(await service.getCommentReviewContext(thread.ref))).toMatchObject(
+      {
+        comment: {
+          target: storedTarget,
+          resolved: true,
+          posts: [
+            { body: input.body, allowChanges: true },
+            { body: "Investigated", allowChanges: false },
+          ],
+        },
+        latestPlacement: { outdated: true },
+      },
+    );
+  });
+
+  it("scopes attachment comments to the PR and marks a replaced PDF with the same filename outdated", async () => {
+    const { repository, service, fake, database, base, firstHead } = setup("rvw-pdf-comments-");
+    fake.pullRequest.body = "[Plan](https://github.com/user-attachments/files/10/plan.pdf)";
+    const { pullRequest } = await service.openPullRequest(undefined, repository);
+    const [pdf] = service.listGitHubArtifacts(pullRequest.id);
+    const target = {
+      kind: "github-artifact" as const,
+      artifactId: pdf!.id,
+      sourceDocumentHash: pdf!.hash,
+    };
+    const other = database.upsertPullRequest(
+      {
+        ...fake.pullRequest,
+        url: "https://github.com/acme/review-repo/pull/8",
+        number: 8,
+        body: "",
+      },
+      { localRepositoryPath: repository, gitCommonDir: pullRequest.gitCommonDir },
+      base,
+    );
+    const input = { target, body: "Please expand the diagram on page 3." };
+    await expect(
+      service.createComment({ ...input, pullRequestId: other.id }),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    const thread = await service.createCommentForReference({
+      ...input,
+      pullRequest: pullRequest.url,
+    });
+    expect(thread.target).toEqual({ ...target, artifactName: "plan.pdf" });
+    expect(thread.posts[0]?.allowChanges).toBe(false);
+    fake.pullRequest.body = "[Plan](https://github.com/user-attachments/files/11/plan.pdf)";
+    await service.refreshPullRequest(pullRequest.id);
+    const placements = await service.resolveCommentPlacements(
+      pullRequest.id,
+      [thread.id],
+      [{ kind: "commit", oid: firstHead }],
+    );
+    expect(placements.comments).toMatchObject([
+      { commentId: thread.id, placements: [{ placement: { outdated: true } }] },
+    ]);
+    expect(service.listComments(pullRequest.id)).toEqual([thread]);
   });
 
   it("keeps only latest PR markdown and repositions a unique quoted selection", async () => {

@@ -6,9 +6,8 @@ import {
 
 describe("stored comment targets", () => {
   it("accepts the target and document kinds the schema stores", () => {
-    expect(
-      (["pull_request", "document", "walkthrough"] as const).map(storedCommentTargetKind),
-    ).toEqual(["pull_request", "document", "walkthrough"]);
+    const targetKinds = ["pull_request", "document", "walkthrough", "github_artifact"] as const;
+    expect(targetKinds.map(storedCommentTargetKind)).toEqual(targetKinds);
     expect((["pull_request_markdown", "repository_file"] as const).map(storedDocumentKind)).toEqual(
       ["pull_request_markdown", "repository_file"],
     );

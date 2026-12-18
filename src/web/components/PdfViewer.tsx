@@ -1,0 +1,275 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  PasswordException,
+  type PDFDocumentLoadingTask,
+  type PDFDocumentProxy,
+  type PDFPageProxy,
+  type RenderTask,
+} from "pdfjs-dist";
+import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import "../styles/github-artifact-preview.css";
+
+GlobalWorkerOptions.workerSrc = workerUrl;
+
+export default function PdfViewer({ blob }: { blob: Blob }) {
+  const [result, setResult] = useState<
+    { blob: Blob; pdf: PDFDocumentProxy } | { blob: Blob; error: string } | null
+  >(null);
+
+  useEffect(() => {
+    let disposed = false;
+    let task: PDFDocumentLoadingTask | undefined;
+    async function load() {
+      const data = await blob.arrayBuffer();
+      if (disposed) return;
+      task = getDocument({ data, maxImageSize: 16_000_000 });
+      const pdf = await task.promise;
+      if (!pdf.numPages) throw new Error("Empty PDF");
+      if (!disposed) setResult({ blob, pdf });
+    }
+    void load().catch((reason: unknown) => {
+      if (!disposed)
+        setResult({
+          blob,
+          error:
+            reason instanceof PasswordException
+              ? "パスワードで保護されたPDFは表示できません。"
+              : "PDFを読み取れませんでした。",
+        });
+    });
+    return () => {
+      disposed = true;
+      void task?.destroy();
+    };
+  }, [blob]);
+
+  if (result?.blob !== blob) return <span role="status">PDFを読み込んでいます…</span>;
+  if ("error" in result) return <span role="alert">{result.error}</span>;
+  return <PdfPages pdf={result.pdf} />;
+}
+
+const gap = 12;
+
+// A page's natural height is only known once PDF.js has opened it. Use the
+// first page as the estimate for untouched pages, retaining no canvas for them.
+function pageLayout(count: number, width: number, ratios: Map<number, number>) {
+  const estimate = ratios.get(0) ?? Math.SQRT2;
+  // Avoid allocating a slot for every page in an untrusted PDF page tree.
+  const differences = Array.from(ratios).filter(([, ratio]) => ratio !== estimate);
+  function top(index: number) {
+    let offset = index * (width * estimate + gap);
+    for (const [page, ratio] of differences) {
+      if (page < index) offset += width * (ratio - estimate);
+    }
+    return offset;
+  }
+  function indexAt(y: number) {
+    let low = 0;
+    let high = count;
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      if (top(mid) <= y) low = mid;
+      else high = mid;
+    }
+    return low;
+  }
+  return {
+    indexAt,
+    top,
+    height: (index: number) => width * (ratios.get(index) ?? estimate),
+    total: top(count) - gap,
+  };
+}
+
+function PdfPages({ pdf }: { pdf: PDFDocumentProxy }) {
+  const sheet = useRef<HTMLSpanElement>(null);
+  const [zoom, setZoom] = useState(100);
+  const [ratios, setRatios] = useState(() => new Map<number, number>());
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [scrollTop, setScrollTop] = useState(0);
+  const [requestedPage, setRequestedPage] = useState<number | null>(null);
+  const width = (size.width * zoom) / 100;
+  const layout = useMemo(() => pageLayout(pdf.numPages, width, ratios), [pdf, width, ratios]);
+  const previous = useRef(layout);
+
+  useLayoutEffect(() => {
+    const viewport = sheet.current!;
+    const measure = () => setSize({ width: viewport.clientWidth, height: viewport.clientHeight });
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+
+  // Keep the same page and position when zooming, resizing the pane, or
+  // discovering a different page size above the viewport.
+  useLayoutEffect(() => {
+    const viewport = sheet.current!;
+    const old = previous.current;
+    if (old !== layout && old.height(0) > 0) {
+      const index = old.indexAt(scrollTop);
+      const fraction = (scrollTop - old.top(index)) / old.height(index);
+      viewport.scrollTop =
+        requestedPage === null
+          ? layout.top(index) + fraction * layout.height(index)
+          : layout.top(requestedPage);
+      setScrollTop(viewport.scrollTop);
+    }
+    previous.current = layout;
+  }, [layout, scrollTop, requestedPage]);
+
+  const measurePage = useCallback((index: number, ratio: number) => {
+    setRatios((current) =>
+      current.get(index) === ratio ? current : new Map(current).set(index, ratio),
+    );
+  }, []);
+  const navigate = (index: number) => {
+    const viewport = sheet.current!;
+    viewport.scrollTop = layout.top(index);
+    setScrollTop(viewport.scrollTop);
+    setRequestedPage(index);
+  };
+  const bottom = scrollTop + size.height;
+  const current =
+    requestedPage ??
+    (scrollTop <= 0
+      ? 0
+      : bottom >= layout.total - 1
+        ? pdf.numPages - 1
+        : layout.indexAt(scrollTop + size.height / 3));
+  const first = Math.max(0, layout.indexAt(scrollTop) - 1);
+  const last = Math.min(pdf.numPages - 1, layout.indexAt(bottom) + 1);
+  return (
+    <span className="github-artifact-pdf" data-pane-find-ignore>
+      <span role="group" aria-label="PDFの操作">
+        <button
+          type="button"
+          aria-label="前のページ"
+          disabled={current <= 0}
+          onClick={() => navigate(current - 1)}
+        >
+          ‹
+        </button>
+        <span aria-live="polite">
+          {current + 1} / {pdf.numPages}
+        </span>
+        <button
+          type="button"
+          aria-label="次のページ"
+          disabled={current >= pdf.numPages - 1}
+          onClick={() => navigate(current + 1)}
+        >
+          ›
+        </button>
+        <button
+          type="button"
+          aria-label="縮小"
+          disabled={zoom <= 50}
+          onClick={() => setZoom(zoom - 25)}
+        >
+          −
+        </button>
+        <span>{zoom}%</span>
+        <button
+          type="button"
+          aria-label="拡大"
+          disabled={zoom >= 250}
+          onClick={() => setZoom(zoom + 25)}
+        >
+          ＋
+        </button>
+      </span>
+      <span
+        className="github-artifact-pdf-sheet"
+        role="region"
+        aria-label="PDFのページ"
+        tabIndex={0}
+        ref={sheet}
+        onScroll={(event) => {
+          const top = event.currentTarget.scrollTop;
+          if (top !== scrollTop) {
+            setRequestedPage(null);
+            setScrollTop(top);
+          }
+        }}
+      >
+        <span className="github-artifact-pdf-pages" style={{ width, height: layout.total }}>
+          {width > 0 &&
+            Array.from({ length: last - first + 1 }, (_, offset) => {
+              const index = first + offset;
+              return (
+                <span
+                  className="github-artifact-pdf-page"
+                  data-pdf-page={index + 1}
+                  key={index}
+                  style={{ top: layout.top(index), height: layout.height(index) }}
+                >
+                  <PdfPage pdf={pdf} index={index} onMeasure={measurePage} />
+                </span>
+              );
+            })}
+        </span>
+      </span>
+    </span>
+  );
+}
+
+function PdfPage({
+  pdf,
+  index,
+  onMeasure,
+}: {
+  pdf: PDFDocumentProxy;
+  index: number;
+  onMeasure: (index: number, ratio: number) => void;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
+  useEffect(() => {
+    const target = canvas.current!;
+    let disposed = false;
+    let page: PDFPageProxy | undefined;
+    let renderTask: RenderTask | undefined;
+    async function render() {
+      page = await pdf.getPage(index + 1);
+      if (disposed) return;
+      const size = page.getViewport({ scale: 1 });
+      const ratio = size.height / size.width;
+      if (!Number.isFinite(ratio) || ratio <= 0) throw new Error("Invalid PDF page size");
+      onMeasure(index, ratio);
+      const rasterWidth = Math.min(2048, 2 * target.parentElement!.clientWidth);
+      const viewport = page.getViewport({
+        scale: Math.min(rasterWidth / size.width, 3072 / size.height),
+      });
+      target.width = Math.ceil(viewport.width);
+      target.height = Math.ceil(viewport.height);
+      renderTask = page.render({ canvas: target, viewport });
+      await renderTask.promise;
+      if (!disposed) setStatus("ready");
+    }
+    void render().catch(() => {
+      if (!disposed) setStatus("failed");
+    });
+    return () => {
+      disposed = true;
+      renderTask?.cancel();
+      page?.cleanup();
+      target.width = target.height = 0;
+    };
+  }, [pdf, index, onMeasure]);
+
+  return (
+    <>
+      {status === "loading" && <span role="status">描画中…</span>}
+      {status === "failed" && <span role="alert">このページを描画できませんでした。</span>}
+      <canvas
+        ref={canvas}
+        hidden={status !== "ready"}
+        role="img"
+        aria-label={`PDF ${index + 1}ページ目`}
+      />
+    </>
+  );
+}

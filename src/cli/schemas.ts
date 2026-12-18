@@ -19,6 +19,7 @@ import { htmlCommentAnchorSchema } from "../shared/html-comment-anchor.js";
 import type { WalkthroughAssetMetadata } from "../shared/walkthrough-assets.js";
 import { z } from "zod";
 import { canonicalInteger } from "../shared/canonical-integer.js";
+import { githubArtifactCommentTargetSchema } from "../application/agent-command-schemas.js";
 import {
   DEFAULT_COMMENT_LIST_LIMIT,
   DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS,
@@ -102,6 +103,9 @@ export const commentPullRequestOutputSchema = z
   .strict();
 
 const pullRequestCommentTargetOutputSchema = z.object({ kind: z.literal("pull-request") }).strict();
+const githubArtifactCommentTargetOutputSchema = githubArtifactCommentTargetSchema.extend({
+  artifactName: z.string(),
+});
 const walkthroughCommentTargetOutputSchema = z
   .object({
     kind: z.literal("walkthrough"),
@@ -136,6 +140,7 @@ const repositoryCommentTargetOutputSchema = z
   .strict();
 const commentTargetOutputSchema = z.union([
   pullRequestCommentTargetOutputSchema,
+  githubArtifactCommentTargetOutputSchema,
   walkthroughCommentTargetOutputSchema,
   pullRequestMarkdownCommentTargetOutputSchema,
   repositoryCommentTargetOutputSchema,
@@ -143,6 +148,7 @@ const commentTargetOutputSchema = z.union([
 
 const commentListTargetOutputSchema = z.union([
   pullRequestCommentTargetOutputSchema,
+  githubArtifactCommentTargetOutputSchema,
   z
     .object({
       kind: z.literal("walkthrough"),

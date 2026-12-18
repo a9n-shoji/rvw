@@ -31,6 +31,7 @@ export function documentIdentityQualifier(document: ActiveDocument): string {
   if (document.kind === "pull-request-markdown") return "PR本文";
   if (document.kind === "walkthrough") return `Walkthrough ${document.id.slice(0, 8)}`;
   if (document.kind === "structure") return `Structure ${document.id.slice(0, 8)}`;
+  if (document.kind === "github-artifact") return `Artifact ${document.id.slice(0, 12)}`;
   return "repository";
 }
 

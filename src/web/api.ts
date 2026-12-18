@@ -143,6 +143,7 @@ export interface ChangeSequenceResponse {
     comments: number;
     walkthroughs: number;
     structures: number;
+    githubArtifacts: number;
   };
 }
 
@@ -255,3 +256,36 @@ export async function resolveCommentPlacements(
 }
 
 export type { CommentTarget, SearchResponse };
+
+export async function fetchArtifactAttachment(
+  pullRequestId: string,
+  artifactId: string,
+  url: string,
+): Promise<Blob> {
+  const response = await fetch(
+    `/api/pull-requests/${pullRequestId}/artifacts/${encodeURIComponent(artifactId)}/attachment`,
+    jsonRequest({ url }),
+  );
+  return previewBlob(response, "添付ファイルを取得できませんでした。");
+}
+
+export async function fetchRepositoryPdf(
+  { pullRequestId, sourceOid, path }: Extract<DocumentRef, { kind: "repository-file" }>,
+  signal: AbortSignal,
+): Promise<Blob> {
+  const search = new URLSearchParams({ sourceOid, path });
+  const response = await fetch(`/api/pull-requests/${pullRequestId}/repository-pdf?${search}`, {
+    signal,
+  });
+  return previewBlob(response, "PDFを読み込めませんでした。");
+}
+
+async function previewBlob(response: Response, errorMessage: string): Promise<Blob> {
+  const contentType = response.headers.get("x-rvw-preview-type");
+  if (!response.ok || !contentType) {
+    const result = (await response.json()) as { error?: { message?: string } };
+    throw new Error(result.error?.message ?? errorMessage);
+  }
+  const blob = await response.blob();
+  return blob.slice(0, blob.size, contentType);
+}

@@ -70,6 +70,7 @@ const revisions = {
   comments: 0,
   walkthroughs: 0,
   structures: 0,
+  githubArtifacts: 0,
 };
 function bump(...domains) {
   changeSequence += 1;
@@ -437,6 +438,7 @@ function hashDocument(text) {
 }
 
 function enrichCommentTarget(target) {
+  if (target.kind === "github-artifact") return { ...target, artifactName: "Build report" };
   if (target.kind !== "document" || target.documentKind !== "pull-request-markdown") {
     return target;
   }
@@ -1233,6 +1235,9 @@ app.get("/api/pull-requests/:id/comments", (context) =>
     ),
   }),
 );
+
+app.get("/api/pull-requests/:id/artifacts", (context) => context.json({ ok: true, artifacts: [] }));
+app.post("/api/pull-requests/:id/artifacts/refresh", (context) => context.json({ ok: true }));
 
 app.get("/api/pull-requests/:id/walkthroughs", (context) =>
   context.json({

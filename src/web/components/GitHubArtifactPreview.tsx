@@ -1,0 +1,268 @@
+import { useQuery } from "@tanstack/react-query";
+import type { fromHtml } from "hast-util-from-html";
+import { defaultSchema } from "hast-util-sanitize";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import ReactMarkdown, { type Components } from "react-markdown";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
+import type { GitHubArtifactDetail } from "../../domain/models.js";
+import { canonicalArtifactAttachmentUrl } from "../../shared/image-assets.js";
+import { fetchArtifactAttachment } from "../api.js";
+import { githubArtifactHtml } from "../github-artifact-html.js";
+import { MarkdownImagePlaceholder } from "./MarkdownImagePlaceholder.js";
+import { PreviewMarkdownTable } from "./MarkdownTable.js";
+import "../styles/github-artifact-preview.css";
+
+const PdfViewer = lazy(() => import("./PdfViewer.js"));
+
+function HtmlReport({ source }: { source: string }) {
+  const [showSource, setShowSource] = useState(false);
+  const html = useMemo(() => {
+    try {
+      return githubArtifactHtml(source);
+    } catch {
+      return null;
+    }
+  }, [source]);
+
+  return (
+    <span className="github-artifact-html">
+      <span className="github-artifact-html-toolbar" data-pane-find-ignore>
+        <span className="github-artifact-note">
+          {html
+            ? "静的プレビュー · スクリプトと外部リソースは無効です"
+            : "HTMLをプレビューできません。"}
+        </span>
+        {html && (
+          <button
+            type="button"
+            className="github-artifact-load"
+            aria-pressed={showSource}
+            onClick={() => setShowSource(!showSource)}
+          >
+            {showSource ? "プレビューに戻る" : "HTMLソース"}
+          </button>
+        )}
+      </span>
+      {html && !showSource ? (
+        <iframe title="HTMLプレビュー" sandbox="" referrerPolicy="no-referrer" srcDoc={html} />
+      ) : (
+        <code className="github-artifact-source" data-pane-find-text>
+          {source}
+        </code>
+      )}
+    </span>
+  );
+}
+
+function Media({ blob, label }: { blob: Blob; label: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    // A same-origin blob opened as an SVG document could run script in the viewer's origin.
+    if (blob.type.startsWith("image/svg+xml")) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") setSrc(reader.result);
+      };
+      reader.onerror = () => setFailed(true);
+      reader.readAsDataURL(blob);
+      return () => reader.abort();
+    }
+    const url = URL.createObjectURL(blob);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
+
+  if (failed) return <span role="alert">{label}をこのブラウザーで表示できません。</span>;
+  if (!src) return null;
+  const props = { src, onError: () => setFailed(true), className: "github-artifact-media" };
+  if (blob.type.startsWith("image/")) return <img {...props} alt={label} />;
+  if (blob.type.startsWith("video/"))
+    return <video {...props} controls playsInline aria-label={label} />;
+  return <audio {...props} controls aria-label={label} />;
+}
+
+interface AttachmentScope {
+  pullRequestId: string;
+  artifactId: string;
+  hash: string;
+}
+
+function Attachment({
+  scope,
+  url,
+  label,
+  auto,
+  standalone = false,
+}: {
+  scope: AttachmentScope;
+  url: string;
+  label: string;
+  auto: boolean;
+  standalone?: boolean;
+}) {
+  const [enabled, setEnabled] = useState(auto);
+  const query = useQuery({
+    queryKey: ["github-artifact-attachment", scope, url],
+    queryFn: async () => {
+      const blob = await fetchArtifactAttachment(scope.pullRequestId, scope.artifactId, url);
+      if (blob.type.startsWith("text/")) return { type: blob.type, text: await blob.text() };
+      return { type: blob.type, blob };
+    },
+    enabled,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+  if (!enabled)
+    return (
+      <button
+        type="button"
+        className="github-artifact-load"
+        data-pane-find-ignore
+        onClick={() => setEnabled(true)}
+      >
+        {label}を表示
+      </button>
+    );
+  if (query.isError) {
+    return (
+      <span role="alert">
+        {label} · {query.error.message}{" "}
+        <button type="button" className="github-artifact-load" onClick={() => void query.refetch()}>
+          再試行
+        </button>
+      </span>
+    );
+  }
+  if (!query.data) return <span role="status">{label}を読み込んでいます…</span>;
+  const { type, blob, text } = query.data;
+  if (blob && type === "application/pdf") {
+    return (
+      <Suspense fallback={<span role="status">PDFを読み込んでいます…</span>}>
+        <PdfViewer blob={blob} />
+      </Suspense>
+    );
+  }
+  if (blob && /^(image|video|audio)\//u.test(type)) return <Media blob={blob} label={label} />;
+  if (text !== undefined) {
+    if (type.startsWith("text/html")) return <HtmlReport source={text} />;
+    if (standalone && type.startsWith("text/markdown")) return <MarkdownReport body={text} />;
+    return (
+      <code className="github-artifact-source" data-pane-find-text>
+        {text}
+      </code>
+    );
+  }
+  return <span role="alert">このファイル形式はプレビューに対応していません。</span>;
+}
+
+// Keep the GFM allowlist but prevent <picture> from bypassing the attachment loader via srcset.
+const markdownSchema = {
+  ...defaultSchema,
+  tagNames: [...(defaultSchema.tagNames ?? []).filter((tag) => tag !== "source"), "video", "audio"],
+  attributes: { ...defaultSchema.attributes, video: ["src"], audio: ["src"] },
+};
+
+function markAttachments() {
+  return (tree: ReturnType<typeof fromHtml>) => {
+    const nodes = tree.children.slice().reverse();
+    let count = 0;
+    while (nodes.length) {
+      const node = nodes.pop();
+      if (node?.type !== "element") continue;
+      const { href, src } = node.properties;
+      const value = node.tagName === "a" ? href : src;
+      const url = canonicalArtifactAttachmentUrl(typeof value === "string" ? value : undefined);
+      if (url) {
+        const label = node.children[0];
+        node.tagName = "img";
+        node.properties = {
+          src: url,
+          alt:
+            node.properties.alt ||
+            (label?.type === "text" && label.value !== url ? label.value : "添付ファイル"),
+          dataAutoLoad: ++count <= 3,
+        };
+        node.children = [];
+      } else {
+        for (const child of node.children.slice().reverse()) nodes.push(child);
+      }
+    }
+  };
+}
+
+function MarkdownReport({ body, scope }: { body: string; scope?: AttachmentScope }) {
+  const components = useMemo<Components>(
+    () => ({
+      table: PreviewMarkdownTable,
+      a: ({ href, children }) =>
+        href && /^https?:\/\//iu.test(href) ? (
+          <a href={href} rel="noopener noreferrer" target="_blank">
+            {children}
+          </a>
+        ) : (
+          <span>{children}</span>
+        ),
+      img: ({ src, alt, title, node }) => {
+        const url = canonicalArtifactAttachmentUrl(src);
+        return url && scope ? (
+          <Attachment
+            scope={scope}
+            url={url}
+            label={alt || "添付ファイル"}
+            auto={node?.properties.dataAutoLoad === true}
+          />
+        ) : (
+          <MarkdownImagePlaceholder alt={alt} title={title} sourceAttributes={{}} />
+        );
+      },
+      video: () => <span>外部動画は読み込みません。</span>,
+      audio: () => <span>外部音声は読み込みません。</span>,
+    }),
+    [scope],
+  );
+
+  return (
+    <article className="markdown-preview github-artifact-markdown" data-pane-find-text>
+      <ReactMarkdown
+        rehypePlugins={[rehypeRaw, [rehypeSanitize, markdownSchema], markAttachments]}
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        components={components}
+      >
+        {body}
+      </ReactMarkdown>
+    </article>
+  );
+}
+
+export function GitHubArtifactPreview({
+  artifact,
+  pullRequestId,
+}: {
+  artifact: GitHubArtifactDetail;
+  pullRequestId: string;
+}) {
+  const { body, type, id, hash } = artifact;
+  const scope = useMemo(() => ({ pullRequestId, artifactId: id, hash }), [pullRequestId, id, hash]);
+  if (type === "embedded_html") return <HtmlReport source={body} />;
+  if (type === "generic") return <MarkdownReport scope={scope} body={body} />;
+  if (type === "attachment") {
+    const url = canonicalArtifactAttachmentUrl(body);
+    if (!url) return <span role="alert">添付ファイルのURLが不正です。</span>;
+    return <Attachment scope={scope} url={url} label={artifact.name} auto standalone />;
+  }
+  return (
+    <>
+      <span className="github-artifact-note">
+        未対応の形式（{type}）をテキストで表示しています。
+      </span>
+      <code className="github-artifact-source" data-pane-find-text>
+        {body}
+      </code>
+    </>
+  );
+}

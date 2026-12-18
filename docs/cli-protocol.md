@@ -218,6 +218,21 @@ Markdown source-range targets remain Walkthrough-only. The target is one of:
 }
 ```
 
+With the additive `comment.githubArtifact` capability, a whole GitHub PR artifact or PR body
+upload can also be the target.
+
+```json
+{
+  "kind": "github-artifact",
+  "artifactId": "pr-7",
+  "sourceDocumentHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+Use an observed ID and hash for that PR. A removed or stale target is rejected.
+`pr-<number>` identifies a GitHub report and `file-<sha256>` identifies a canonical PR upload URL.
+The service supplies `artifactName`. This target does not accept line fields.
+
 Omitting both line fields creates a whole-document target and normalizes both values to `null`.
 Supplying only one line, reversing the range, selecting a line outside the document, naming an
 unavailable commit or path, or selecting a Walkthrough from another PR is rejected. File-wide
@@ -286,9 +301,12 @@ truncation flag is true or the task needs broader context. `availability` has ex
 - `too-large`: the entry exceeds the 1 MiB text-document limit; `excerpt` is `null`.
 - `missing`: the path does not exist at the exact source OID; `excerpt` is `null`.
 
-`exactSource` is `null` for PR, PR-Markdown, and Walkthrough targets. PR-Markdown targets contain a
+`exactSource` is `null` for PR, PR-Markdown, GitHub artifact, and Walkthrough targets. PR-Markdown targets contain a
 source document hash and optional quoted text; rvw does not retain the full historical PR body.
 Walkthrough targets include the complete current Walkthrough separately.
+For GitHub artifacts, list and get return the saved ID, name, and hash. The CLI omits report bodies
+and uploaded files. `latestPlacement.outdated` compares the current cached artifact with its target.
+A live PR metadata check does not refresh artifacts.
 
 A standalone reply accepts:
 
@@ -982,6 +1000,7 @@ comment.read
 comment.reply
 comment.edit
 comment.codeReferences
+comment.githubArtifact
 comment.resolve
 comment.reopen
 pullRequest.sync

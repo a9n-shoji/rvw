@@ -187,6 +187,56 @@ describe("RvwDatabase", () => {
     upgraded.close();
   });
 
+  it("preserves Walkthrough HTML anchors and granted permissions when adding artifact targets", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-artifact-migration-"));
+    const filePath = path.join(directory, "rvw.db");
+    const migrationsDirectory = path.join(directory, "migrations");
+    mkdirSync(migrationsDirectory);
+    for (const file of readdirSync("migrations").filter(
+      (name) => name.endsWith(".sql") && name < "029",
+    )) {
+      writeFileSync(
+        path.join(migrationsDirectory, file),
+        readFileSync(path.join("migrations", file)),
+      );
+    }
+    const old = new RvwDatabase({ filePath, migrationsDirectory });
+    const pr = old.upsertPullRequest(
+      github,
+      { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
+      "c".repeat(40),
+    );
+    const walkthrough = old.createWalkthrough({
+      pullRequestId: pr.id,
+      sourceOid: github.headOid,
+      title: "Previous review",
+      body: "```html-preview\n<h2>Dashboard</h2>\n```",
+      diagramBindings: {},
+      references: [],
+    });
+    const thread = old.createComment({
+      pullRequestId: pr.id,
+      createdHeadOid: github.headOid,
+      target: {
+        kind: "walkthrough",
+        walkthroughId: walkthrough.id,
+        walkthroughTitle: walkthrough.title,
+        sourceDocumentHash: "a".repeat(64),
+        quotedText: "<h2>Dashboard</h2>",
+        htmlAnchor: { fenceStartLine: 1, path: [0] },
+        startLine: 2,
+        endLine: 2,
+      },
+      allowChanges: true,
+      body: "Update the title.",
+    });
+    old.close();
+    const current = new RvwDatabase({ filePath, migrationsDirectory: "./migrations" });
+    expect(current.getComment(thread.id)).toEqual(thread);
+    expect(current.getDomainRevisions().githubArtifacts).toBe(0);
+    current.close();
+  });
+
   it("persists per-post permission changes as cursor events without changing resolution", () => {
     const db = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
     const pr = db.upsertPullRequest(
@@ -369,6 +419,7 @@ describe("RvwDatabase", () => {
         verified
           .prepare(`SELECT * FROM "${name}"`)
           .all()
+          .filter((row) => name !== "app_meta" || row.key !== "revision_github_artifacts")
           .map((row) => {
             if (name === "comment_posts") {
               expect(row.allow_changes).toBe(0);
@@ -378,8 +429,12 @@ describe("RvwDatabase", () => {
             }
             if (name !== "comment_targets") return row;
             expect(row.html_anchor).toBeNull();
+            expect(row.artifact_id).toBeNull();
+            expect(row.artifact_name).toBeNull();
             const legacyRow = { ...row };
             delete legacyRow.html_anchor;
+            delete legacyRow.artifact_id;
+            delete legacyRow.artifact_name;
             return legacyRow;
           }),
       ),
@@ -1520,6 +1575,7 @@ describe("RvwDatabase", () => {
       comments: 0,
       walkthroughs: 0,
       structures: 0,
+      githubArtifacts: 0,
     });
     expect(database.writeProbe()).toEqual({ ok: true, error: null });
     expect(database.getChangeSequence()).toBe(0);
@@ -1538,6 +1594,7 @@ describe("RvwDatabase", () => {
       comments: 0,
       walkthroughs: 0,
       structures: 0,
+      githubArtifacts: 0,
     });
     expect(database.getPullRequest(pullRequest.id)?.latestHeadOid).toBe(github.headOid);
     expect(database.getPullRequest(pullRequest.id)?.latestComparisonBaseOid).toBe("c".repeat(40));
@@ -1630,6 +1687,7 @@ describe("RvwDatabase", () => {
       comments: 0,
       walkthroughs: 0,
       structures: 0,
+      githubArtifacts: 0,
     });
 
     const changedGithub = {

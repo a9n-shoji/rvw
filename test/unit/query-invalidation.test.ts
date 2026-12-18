@@ -116,6 +116,7 @@ describe("domainRevisionQueryFilters", () => {
     comments: 1,
     walkthroughs: 1,
     structures: 1,
+    githubArtifacts: 1,
   };
 
   it("refreshes the pull request view when only title or body content changes", () => {
@@ -124,6 +125,14 @@ describe("domainRevisionQueryFilters", () => {
         (filters) => filters.queryKey,
       ),
     ).toEqual([["pull-request", "pr-1"]]);
+  });
+
+  it("refreshes the artifact list independently of PR metadata", () => {
+    expect(
+      domainRevisionQueryFilters("pr-1", revisions, { ...revisions, githubArtifacts: 2 }).map(
+        (filters) => filters.queryKey,
+      ),
+    ).toEqual([["github-artifacts", "pr-1"]]);
   });
 
   it("leaves the pull request view in place when another domain changes", () => {

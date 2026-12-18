@@ -18,6 +18,7 @@ import {
 } from "../document-workspace.js";
 import { FileEntryIcon } from "./FileIcon.js";
 import { ChangeIcon } from "./FileTree.js";
+import { ArtifactIcon } from "./GitHubArtifactTree.js";
 import { StructureIcon, WalkthroughIcon } from "./WalkthroughPanel.js";
 
 function CloseIcon() {
@@ -315,7 +316,9 @@ export function DocumentTabs({
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
               >
                 <span className="document-tab-icon-group" aria-hidden="true">
-                  {document.kind === "walkthrough" ? (
+                  {document.kind === "github-artifact" ? (
+                    <ArtifactIcon />
+                  ) : document.kind === "walkthrough" ? (
                     <WalkthroughIcon />
                   ) : document.kind === "structure" ? (
                     <StructureIcon />
@@ -412,7 +415,9 @@ export function DocumentTabs({
                     }}
                   >
                     <span className="document-tab-icon-group" aria-hidden="true">
-                      {document.kind === "walkthrough" ? (
+                      {document.kind === "github-artifact" ? (
+                        <ArtifactIcon />
+                      ) : document.kind === "walkthrough" ? (
                         <WalkthroughIcon />
                       ) : document.kind === "structure" ? (
                         <StructureIcon />

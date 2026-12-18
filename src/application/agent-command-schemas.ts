@@ -13,9 +13,11 @@ import {
 import {
   DEFAULT_PULL_REQUEST_LIST_LIMIT,
   MAX_PULL_REQUEST_LIST_LIMIT,
+  CONTENT_FINGERPRINT_PATTERN,
   DEFAULT_COMMENT_LIST_LIMIT,
   DEFAULT_WALKTHROUGH_LIST_LIMIT,
   GIT_OBJECT_ID_PATTERN,
+  GITHUB_ARTIFACT_ID_PATTERN,
   MAX_AUTHOR_LABEL_CHARACTERS,
   MAX_CODE_REFERENCE_DESCRIPTION_CHARACTERS,
   MAX_CODE_REFERENCE_LABEL_CHARACTERS,
@@ -58,9 +60,18 @@ const commentWatchTaskFenceSchema = z
   .strict();
 const commentWatchLeaseSchema = commentWatchTaskFenceSchema.extend({ leaseId: z.uuid() }).strict();
 
+export const githubArtifactCommentTargetSchema = z
+  .object({
+    kind: z.literal("github-artifact"),
+    artifactId: z.string().regex(GITHUB_ARTIFACT_ID_PATTERN),
+    sourceDocumentHash: z.string().regex(CONTENT_FINGERPRINT_PATTERN),
+  })
+  .strict();
+
 export const commentTargetInputSchema = z
   .union([
     z.object({ kind: z.literal("pull-request") }).strict(),
+    githubArtifactCommentTargetSchema,
     z
       .object({
         kind: z.literal("walkthrough"),
@@ -94,7 +105,7 @@ export const commentTargetInputSchema = z
       .strict(),
   ])
   .superRefine((target, context) => {
-    if (target.kind === "pull-request") return;
+    if (target.kind === "pull-request" || target.kind === "github-artifact") return;
     if ((target.startLine === null) !== (target.endLine === null)) {
       context.addIssue({
         code: "custom",

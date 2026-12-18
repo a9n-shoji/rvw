@@ -27,6 +27,8 @@ import type {
   DocumentRef,
   FileStructureReference,
   FileStructureReferenceIndex,
+  GitHubArtifactDetail,
+  GitHubArtifactSummary,
   GitHubPullRequest,
   PullRequest,
   PullRequestSummary,
@@ -54,6 +56,12 @@ import type {
   SourceReferenceResolution,
   WalkthroughSummary,
 } from "../domain/models.js";
+import {
+  artifactAttachmentType,
+  artifactSummary,
+  githubArtifactDetail,
+  pullRequestAttachments,
+} from "../domain/github-artifact.js";
 import { parseCommentUri } from "../domain/comment-uri.js";
 import {
   formatCommentWatchCursor,
@@ -120,6 +128,7 @@ import {
 import { findFixedStringMatches, takeSearchResults } from "../domain/search.js";
 import { asRvwError, RvwError, type SerializedRvwError } from "../shared/errors.js";
 import {
+  canonicalArtifactAttachmentUrl,
   canonicalGitHubAttachmentUrl,
   detectImageContentType,
   type ImageContentType,
@@ -346,6 +355,7 @@ export interface StructureDeletePreview {
 
 export type CommentTargetRequest =
   | { kind: "pull-request" }
+  | { kind: "github-artifact"; artifactId: string; sourceDocumentHash: string }
   | {
       kind: "walkthrough";
       walkthroughId: string;
@@ -1432,6 +1442,80 @@ export class RvwService {
     return await this.git.readRepositoryAsset(pullRequest.localRepositoryPath, sourceOid, filePath);
   }
 
+  async getRepositoryPdf(
+    pullRequestId: string,
+    sourceOid: string,
+    filePath: string,
+  ): Promise<Buffer> {
+    const pullRequest = this.getPullRequest(pullRequestId);
+    if (!/\.pdf$/iu.test(filePath)) {
+      throw new RvwError("INVALID_INPUT", "PDFのプレビューには.pdfファイルを指定してください。");
+    }
+    const content = await this.git.readRepositoryPdf(
+      pullRequest.localRepositoryPath,
+      sourceOid,
+      filePath,
+    );
+    if (content.toString("latin1", 0, 5) !== "%PDF-") {
+      throw new RvwError("BINARY_DOCUMENT", "このファイルはPDF形式ではありません。", {
+        status: 415,
+      });
+    }
+    return content;
+  }
+
+  listGitHubArtifacts(pullRequestId: string): GitHubArtifactSummary[] {
+    const pr = this.getPullRequest(pullRequestId);
+    return [
+      ...this.database.listGitHubArtifacts(pr.id),
+      ...pullRequestAttachments(pr.latestBody).map(artifactSummary),
+    ];
+  }
+
+  async refreshGitHubArtifacts(pullRequestId: string): Promise<void> {
+    const pr = this.getPullRequest(pullRequestId);
+    if (!this.github.listPullRequestArtifacts) {
+      throw new RvwError("GITHUB_ERROR", "GitHub Artifactsを取得できません。");
+    }
+    const previous = this.database.listGitHubArtifacts(pr.id);
+    const artifacts = await this.github.listPullRequestArtifacts(pr);
+    this.database.replaceGitHubArtifacts(pr.id, previous, artifacts.map(githubArtifactDetail));
+  }
+
+  findGitHubArtifact(pullRequestId: string, id: string): GitHubArtifactSummary | undefined {
+    return this.database.findGitHubArtifact(pullRequestId, id);
+  }
+
+  getGitHubArtifact(pullRequestId: string, id: string): GitHubArtifactDetail {
+    const artifact = this.database.getGitHubArtifact(pullRequestId, id);
+    if (!artifact) {
+      throw new RvwError("NOT_FOUND", "このPRのArtifactが見つかりません。", { status: 404 });
+    }
+    return artifact;
+  }
+
+  async getArtifactAttachment(pullRequestId: string, id: string, value: string) {
+    const url = canonicalArtifactAttachmentUrl(value);
+    const artifact = this.getGitHubArtifact(pullRequestId, id);
+    if (
+      !url ||
+      (artifact.type === "attachment"
+        ? artifact.body !== url
+        : artifact.type !== "generic" ||
+          !pullRequestAttachments(artifact.body).some((file) => file.body === url))
+    ) {
+      throw new RvwError(
+        "INVALID_INPUT",
+        "Artifactに含まれるGitHub添付ファイルだけを取得できます。",
+      );
+    }
+    if (!this.github.getArtifactAttachment) {
+      throw new RvwError("GITHUB_ERROR", "添付ファイルを取得できません。");
+    }
+    const { content } = await this.github.getArtifactAttachment(url);
+    return { content, contentType: artifactAttachmentType(content, url) };
+  }
+
   async getGitHubAttachment(
     pullRequestId: string,
     absoluteUrl: string,
@@ -1661,6 +1745,15 @@ export class RvwService {
     target: CommentTargetRequest,
   ): Promise<CommentTarget> {
     if (target.kind === "pull-request") return target;
+    if (target.kind === "github-artifact") {
+      const artifact = this.findGitHubArtifact(pullRequest.id, target.artifactId);
+      if (!artifact) {
+        throw new RvwError("NOT_FOUND", "このPRのGitHub Artifactが見つかりません。", {
+          status: 404,
+        });
+      }
+      return { ...target, artifactName: artifact.name };
+    }
     if (target.kind === "walkthrough") {
       const walkthrough = this.database.getWalkthrough(target.walkthroughId);
       if (!walkthrough || walkthrough.pullRequestId !== pullRequest.id) {
@@ -3362,6 +3455,17 @@ export class RvwService {
     if (comment.target.kind === "pull-request") return { outdated: false, range: null, path: null };
     if (comment.target.kind === "walkthrough") {
       return this.placeWalkthroughComment(comment);
+    }
+    if (comment.target.kind === "github-artifact") {
+      const current =
+        destination.kind === "commit"
+          ? this.findGitHubArtifact(comment.pullRequestId, comment.target.artifactId)
+          : undefined;
+      return {
+        outdated: current?.hash !== comment.target.sourceDocumentHash,
+        range: null,
+        path: null,
+      };
     }
     if (comment.target.documentKind === "pull-request-markdown") {
       return destination.kind === "commit" || documentDestination?.kind === "pull-request-markdown"

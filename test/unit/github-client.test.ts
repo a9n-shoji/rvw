@@ -307,6 +307,175 @@ describe("GitHubClient Pull Request status fetching", () => {
   });
 });
 
+describe("GitHubClient Pull Request artifacts", () => {
+  const pr = {
+    host: "github.com" as const,
+    owner: "acme",
+    repository: "review-repo",
+    number: 7,
+    url: pullRequestUrl,
+  };
+  const report = {
+    number: 2,
+    name: "Report",
+    type: "embedded_html",
+    body: "<h1>結果</h1>",
+    commit_oid: "a".repeat(40),
+    creator: { login: "octocat", id: 9 },
+    updated_at: "2026-12-01T11:30:00Z",
+  };
+
+  function runnerWithOutput(stdout: Buffer) {
+    return vi.fn<typeof runProcess>().mockResolvedValue({
+      stdout,
+      stderr: Buffer.alloc(0),
+      exitCode: 0,
+      stdoutTruncated: false,
+    });
+  }
+
+  it("lists the latest version of each artifact across all commits and pages, by PR number", async () => {
+    const runner = runnerWithOutput(
+      Buffer.from(
+        JSON.stringify([
+          [report],
+          [
+            {
+              number: 7,
+              name: "Report",
+              body: "# 結果",
+              creator: null,
+              commit_oid: null,
+              updated_at: null,
+            },
+            { number: 8, name: "future format", type: "attachment", body: "data" },
+          ],
+        ]),
+      ),
+    );
+    await expect(new GitHubClient(runner).listPullRequestArtifacts(pr)).resolves.toEqual([
+      {
+        number: 2,
+        name: "Report",
+        type: "embedded_html",
+        body: "<h1>結果</h1>",
+        commitOid: report.commit_oid,
+        creator: "octocat",
+        updatedAt: report.updated_at,
+      },
+      {
+        number: 7,
+        name: "Report",
+        type: "generic",
+        body: "# 結果",
+        commitOid: null,
+        creator: null,
+        updatedAt: null,
+      },
+      {
+        number: 8,
+        name: "future format",
+        type: "unknown",
+        body: "data",
+        commitOid: null,
+        creator: null,
+        updatedAt: null,
+      },
+    ]);
+    expect(runner).toHaveBeenCalledExactlyOnceWith(
+      "gh",
+      [
+        "api",
+        "--hostname",
+        "github.com",
+        "--paginate",
+        "--slurp",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "X-GitHub-Api-Version: 2026-03-10",
+        "repos/acme/review-repo/pulls/7/artifacts?commit_oid=all&per_page=100",
+      ],
+      { timeoutMs: 30_000, maxStdoutBytes: 16 * 1024 * 1024, maxStderrBytes: 64 * 1024 },
+    );
+  });
+
+  it("distinguishes an empty page from a broken or inconsistent response", async () => {
+    const empty = new GitHubClient(runnerWithOutput(Buffer.from("[[]]")));
+    await expect(empty.listPullRequestArtifacts(pr)).resolves.toEqual([]);
+    for (const output of [
+      "<html>secret</html>",
+      "[]",
+      JSON.stringify([[report], [report]]),
+      JSON.stringify([[report], [{ ...report, number: 4, commit_oid: "bad" }]]),
+      JSON.stringify([[{ ...report, number: 0 }]]),
+      JSON.stringify([[{ ...report, body: null }]]),
+    ]) {
+      const client = new GitHubClient(runnerWithOutput(Buffer.from(output)));
+      await expect(client.listPullRequestArtifacts(pr)).rejects.toMatchObject({
+        code: "GITHUB_ERROR",
+        status: 502,
+        details: undefined,
+      });
+    }
+  });
+
+  it("checks the request path and hides process details on failure", async () => {
+    const runner = vi
+      .fn<typeof runProcess>()
+      .mockRejectedValue(
+        new RvwError("PROCESS_FAILED", "private details", { details: { stderr: "secret" } }),
+      );
+    const client = new GitHubClient(runner);
+    await expect(
+      client.listPullRequestArtifacts({ ...pr, repository: "../other" }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    expect(runner).not.toHaveBeenCalled();
+    await expect(client.listPullRequestArtifacts(pr)).rejects.toMatchObject({
+      code: "GITHUB_ERROR",
+      status: 502,
+      details: undefined,
+    });
+  });
+
+  it.each(["GH_NOT_FOUND", "PROCESS_TIMEOUT"] as const)(
+    "reports %s without including private gh arguments for reports and uploads",
+    async (code) => {
+      const runner = vi
+        .fn<typeof runProcess>()
+        .mockRejectedValue(
+          new RvwError(code, "gh error", { details: { args: ["api", attachmentUrl] } }),
+        );
+      const client = new GitHubClient(runner);
+      const expected = { code, status: code === "PROCESS_TIMEOUT" ? 504 : 400, details: undefined };
+      await expect(client.listPullRequestArtifacts(pr)).rejects.toMatchObject(expected);
+      await expect(client.getArtifactAttachment(attachmentUrl)).rejects.toMatchObject(expected);
+    },
+  );
+
+  it("permits files and larger videos only on the artifact attachment path", async () => {
+    const runner = runnerWithOutput(Buffer.from([0, 1, 0xff]));
+    const client = new GitHubClient(runner);
+    const fileUrl = "https://github.com/user-attachments/files/123/report.pdf";
+    await expect(client.getAttachment(fileUrl)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(client.getArtifactAttachment(fileUrl + "?x=1")).rejects.toMatchObject({
+      code: "INVALID_INPUT",
+    });
+    expect(runner).not.toHaveBeenCalled();
+    for (const url of [fileUrl, attachmentUrl]) {
+      await expect(client.getArtifactAttachment(url)).resolves.toEqual({
+        content: Buffer.from([0, 1, 0xff]),
+        byteLength: 3,
+      });
+      expect(runner).toHaveBeenLastCalledWith("gh", ["api", url], {
+        timeoutMs: 30_000,
+        maxStdoutBytes: 100 * 1024 * 1024,
+        maxStderrBytes: 64 * 1024,
+      });
+    }
+  });
+});
+
 describe("GitHubClient attachment fetching", () => {
   it("uses a binary-safe gh api argument array with bounded process output", async () => {
     const calls: Array<{

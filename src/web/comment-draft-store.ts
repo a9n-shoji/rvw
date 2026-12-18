@@ -12,6 +12,7 @@ export interface CommentDraftState {
   selection: SelectedLineRange | null;
   markdownComposerOpen: boolean;
   fileComposerOpen: boolean;
+  sourceDocumentHash?: string;
 }
 
 export interface CommentDraftContext {
@@ -40,6 +41,7 @@ const revisionByPullRequest = new Map<string, number>();
 
 function documentIdentity(document: ActiveDocument): unknown[] {
   if (document.kind === "pull-request-markdown") return ["pull-request-markdown"];
+  if (document.kind === "github-artifact") return [document.kind, document.id];
   if (document.kind === "walkthrough") {
     return ["walkthrough", document.id, document.sourceOid];
   }
@@ -61,6 +63,8 @@ function documentIdentity(document: ActiveDocument): unknown[] {
 function documentIdentityTabKey(identity: unknown): string | null {
   if (!Array.isArray(identity)) return null;
   if (identity[0] === "pull-request-markdown") return "pull-request-markdown";
+  if (identity[0] === "github-artifact" && typeof identity[1] === "string")
+    return `github-artifact:${identity[1]}`;
   if (identity[0] === "walkthrough" && typeof identity[1] === "string") {
     return `walkthrough:${identity[1]}`;
   }

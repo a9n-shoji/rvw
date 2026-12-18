@@ -7,10 +7,12 @@ const viewerContentSecurityPolicy = [
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
+  "media-src blob:",
   "font-src 'self' data:",
   "connect-src 'self'",
   "frame-src 'self'",
-  "worker-src 'none'",
+  // PDF.js loads its worker from the packaged viewer assets.
+  "worker-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",

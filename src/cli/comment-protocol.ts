@@ -62,7 +62,7 @@ export function formatPullRequest(
 function formatListTarget(
   target: CommentTarget,
 ): CommentListOutput["comments"][number]["comment"]["target"] {
-  if (target.kind === "pull-request") return target;
+  if (target.kind === "pull-request" || target.kind === "github-artifact") return target;
   if (target.kind === "walkthrough") {
     return {
       kind: target.kind,

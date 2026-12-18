@@ -21,6 +21,7 @@ import { ErrorNotice } from "./ErrorNotice.js";
 
 function selectionLabel(comment: ReviewComment): string {
   if (comment.target.kind === "pull-request") return "Pull Request全体";
+  if (comment.target.kind === "github-artifact") return comment.target.artifactName;
   if (comment.target.kind === "walkthrough") return comment.target.walkthroughTitle;
   return comment.target.documentKind === "pull-request-markdown"
     ? "Pull Request.md"
@@ -113,6 +114,7 @@ export function CommentSidebar({
   selectedOid,
   pullRequestContentFingerprint,
   walkthroughRevision,
+  artifactFingerprint,
   themePreference,
   onCommentActiveChange,
   onOpenCodeReference,
@@ -127,6 +129,7 @@ export function CommentSidebar({
   selectedOid: string;
   pullRequestContentFingerprint: string | undefined;
   walkthroughRevision: number | undefined;
+  artifactFingerprint: string;
   themePreference: ThemePreference;
   onCommentActiveChange: (commentId: string, active: boolean) => void;
   onOpenCodeReference: (
@@ -224,6 +227,9 @@ export function CommentSidebar({
       placementContentFingerprint,
       placementWalkthroughRevision,
       visibleTargetFingerprint,
+      placementComments.some((comment) => comment.target.kind === "github-artifact")
+        ? artifactFingerprint
+        : null,
     ],
     queryFn: async ({ signal }) =>
       await resolveCommentPlacements(

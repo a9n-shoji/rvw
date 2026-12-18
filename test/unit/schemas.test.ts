@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { commentTargetInputSchema } from "../../src/application/agent-command-schemas.js";
 import {
   commentTargetSchema,
   resolveCodeReferencePlacementSchema,
@@ -6,6 +7,31 @@ import {
 } from "../../src/server/schemas.js";
 
 describe("commentTargetSchema", () => {
+  it("requires the viewed GitHub artifact ID and hash on HTTP and CLI targets", () => {
+    const target = {
+      kind: "github-artifact",
+      artifactId: "pr-12",
+      sourceDocumentHash: "a".repeat(64),
+    };
+    for (const schema of [commentTargetSchema, commentTargetInputSchema]) {
+      expect(schema.parse(target)).toEqual(target);
+      const file = { ...target, artifactId: `file-${"b".repeat(64)}` };
+      expect(schema.parse(file)).toEqual(file);
+      for (const invalid of [
+        { sourceDocumentHash: undefined },
+        { sourceDocumentHash: "bad-hash" },
+        { artifactId: "https://example.test" },
+        { artifactId: "pr-0" },
+        { artifactId: "file-not-a-digest" },
+        { artifactName: "Injected name" },
+        { htmlAnchor: { fenceStartLine: 1, path: [0] } },
+        { startLine: 1, endLine: 2 },
+      ]) {
+        expect(schema.safeParse({ ...target, ...invalid }).success).toBe(false);
+      }
+    }
+  });
+
   it.each([
     { kind: "pull-request" },
     {

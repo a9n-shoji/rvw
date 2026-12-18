@@ -46,6 +46,7 @@ export function commentReviewUrl(comment: ReviewComment, extra?: Record<string, 
 function targetLabel(comment: ReviewComment): string {
   const target = comment.target;
   if (target.kind === "pull-request") return "PR全体";
+  if (target.kind === "github-artifact") return `${target.artifactName} · Artifact全体`;
   const label =
     target.kind === "walkthrough"
       ? target.walkthroughTitle
