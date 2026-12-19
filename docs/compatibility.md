@@ -32,16 +32,17 @@ SQLiteとGit refはrvwが管理します。downgrade互換や、手作業で変�
 
 ## Protocol 9 への更新
 
-**この更新で、保存済みの Structure はすべて削除されます。** 必要な図は更新前に旧ビューアから
-書き出してください。新しいバージョンでデータベースを開くと、migration 031 が関連するテーブルと
-更新カウンターを削除します。Walkthrough への自動変換はありません。登録済みの PR、コメント、
-Walkthrough と同梱アセット、保持済みの Git 参照は残ります。
+サーバーが起動中の場合は、更新前に旧版の `rvw stop` で停止してください。
+**更新後、初めてデータベースを開くと、保存済みの Structure はすべて削除されます。**
+`rvw doctor` でも migration 031 が実行され、専用テーブルと更新カウンターが削除されます。
+Walkthrough への自動変換はありません。登録済みの PR、コメント、Walkthrough と同梱アセット、
+保持済みの Git 参照は残ります。
 
 `rvw structure`、`structure.*` capability、`rvw://structure/<uuid>`、PR 一覧の `structureCount`、
 リセット件数の `structures` は廃止しました。自動化ではこれらの操作と出力への依存を外してください。
 責務や依存関係を説明したい場合は、Walkthrough 内にコード参照付きの表や図を置けます。
 
-公開 protocol は 9、内部 socket protocol は 11 です。更新前の CLI で `rvw stop` を実行し、CLI と同梱の 4 つの Skill を
+公開 protocol は 9、内部 socket protocol は 11 です。CLI と同梱の 4 つの Skill を
 更新してから `rvw open` で起動してください。異なる socket protocol の組み合わせは処理前に
 `STALE_PROTOCOL` で拒否します。新しい installer は、以前にインストールした `rvw-structure` を
 自動削除しません。独自の変更を確認したうえで、必要に応じて Skill の配置先から取り除いてください。

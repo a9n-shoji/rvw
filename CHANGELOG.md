@@ -8,7 +8,7 @@
 ### Removed
 
 - Structureの閲覧、作成、ファイルからの逆引き、エクスポート、CLI・API、同梱の `rvw-structure` Skillを廃止しました。CLIプロトコルは9、内部ソケットは11です。
-- **更新後にDBを開くと保存済みのStructureが削除されます。** 残したい図は旧版で書き出し、旧版で `rvw stop` を実行してから更新してください。コメントとWalkthroughは保持されます。更新後は同梱Skillを入れ替え、残った旧Skillを手動で整理してください。
+- サーバーが起動中の場合は、更新前に旧版の `rvw stop` で停止してください。**更新後、初めてDBを開くと保存済みのStructureがすべて削除されます。** コメントとWalkthroughは保持されます。更新後は同梱Skillを入れ替え、残った旧Skillを手動で整理してください。
 
 ### Changed
 

@@ -17,6 +17,12 @@ PRの開き方、Agentへの依頼、コメントと返信の読み方を説明�
 
 ## PRを開く
 
+> **旧版から更新する方へ**
+>
+> サーバーが起動中の場合は、更新前に旧版の `rvw stop` で停止してください。
+> 更新後、初めてデータベースを開くと、保存済みのStructureはすべて削除されます。
+> `rvw doctor` での診断も対象です。登録済みのPR、コメント、Walkthroughは引き継がれます。
+
 Node.js 24.15.0以上、Git、GitHub CLI、rvwを用意します。
 公開・非公開を問わず、GitHub CLIでPRを読む権限と、Gitで取得する権限が必要です。
 初回はPRのマージ先（base）リポジトリをcloneして、そのディレクトリから実行します。
@@ -180,10 +186,6 @@ Skillなしで依頼文だけを渡す連携はサポートしません。
 rvwを更新したら `rvw skill status` でSkillの状態も確認します。旧版、ローカル編集、管理されていない差異は区別されます。
 差異があるSkillは自動で上書きしません。自分の変更を確認・退避したうえで、必要な場合だけ
 `rvw skill install codex --force`（または `claude`）を使います。
-
-プロトコル9への更新時は、旧版で残したいStructureをSVGまたはPNGで書き出し、旧版の `rvw stop` でサーバーを停止してから更新してください。
-更新後、初めてデータベースを開くと保存済みのStructureが削除されます。Walkthroughには変換されません。
-コメント、Walkthrough、PR情報は引き継がれます。
 
 旧版の `rvw-structure` はインストール対象から外れ、`--force` でも削除されません。
 `~/.agents/skills/`、`~/.claude/skills/` または `--target` で指定した配置先に残っている場合は、

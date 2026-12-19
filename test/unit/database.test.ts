@@ -316,11 +316,21 @@ describe("RvwDatabase", () => {
       { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
       github.baseOid,
     );
+    const fixture = "test/fixtures/static-artifact";
+    const html = readFileSync(path.join(fixture, "editorial.html"), "utf8");
+    const assets = [
+      { path: "assets/editorial.woff2", mediaType: "font/woff2" as const },
+      { path: "assets/pixel.png", mediaType: "image/png" as const },
+    ].map((asset) => ({
+      ...asset,
+      bytes: readFileSync(path.join(fixture, asset.path)),
+    }));
     const walkthrough = old.createWalkthrough({
       pullRequestId: pr.id,
       sourceOid: github.headOid,
       title: "Entry point",
-      body: "[Handler](rvw-ref:handler)",
+      body: `~~~html-preview\n${html}\n~~~`,
+      assets: assets.map(({ bytes, ...asset }) => ({ ...asset, base64: bytes.toString("base64") })),
       diagramBindings: {},
       references: [
         {
@@ -333,6 +343,15 @@ describe("RvwDatabase", () => {
         },
       ],
     });
+    expect(walkthrough.assets).toHaveLength(assets.length);
+    const expectBundledAssets = (database: RvwDatabase) => {
+      for (const asset of assets) {
+        const stored = database.getWalkthroughAsset(walkthrough.id, asset.path);
+        expect(stored?.mediaType).toBe(asset.mediaType);
+        expect(stored?.content).toEqual(new Uint8Array(asset.bytes));
+      }
+    };
+    expectBundledAssets(old);
     const thread = old.createComment({
       pullRequestId: pr.id,
       createdHeadOid: github.headOid,
@@ -376,6 +395,7 @@ describe("RvwDatabase", () => {
     const upgraded = new RvwDatabase({ filePath });
     expect(upgraded.getPullRequest(pr.id)).toEqual(pr);
     expect(upgraded.getWalkthrough(walkthrough.id)).toEqual(walkthrough);
+    expectBundledAssets(upgraded);
     expect(upgraded.getComment(thread.id)).toEqual(thread);
     expect(upgraded.getGitHubArtifact(pr.id, artifact.id)).toEqual(artifact);
     expect(upgraded.getRevisionSnapshot()).toEqual(revisions);

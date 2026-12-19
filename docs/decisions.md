@@ -18,8 +18,8 @@ Markdown and Mermaid, keep their source resolution, comments and retained Git co
 Protocol 9 removes the Structure commands, capabilities, URIs, response fields, HTTP routes and
 bundled producer. Socket protocol 11 prevents an old server from handling the new commands.
 Forward migration 031 drops the four private graph tables and their revision key. It does not try
-to convert a graph to prose. Export wanted diagrams before upgrading. Skill installation leaves
-unmanaged directories untouched, including previously installed copies of the retired producer.
+to convert a graph to prose. Skill installation leaves unmanaged directories untouched, including
+previously installed copies of the retired producer.
 
 ## 2026-12-18 — Read GitHub pull request artifacts in the document workspace
 
