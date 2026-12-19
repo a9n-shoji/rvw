@@ -24,6 +24,12 @@ GitHub Pull Request の差分だけでなく、**そのコミット時点のコ�
 
 ### セットアップ
 
+> **旧版から更新する方へ**
+>
+> サーバーが起動中の場合は、更新前に旧版の `rvw stop` で停止してください。
+> 今回の更新でStructure機能を廃止します。更新後、初めてデータベースを開くと、保存済みのStructureはすべて削除されます。
+> コメントとWalkthroughは引き継がれます。
+
 ```bash
 # GitHub CLI のセットアップ（未設定の場合）
 gh auth login
@@ -47,10 +53,8 @@ rvw open https://github.com/owner/repository/pull/123
 
 再び `rvw` を実行すると同じサーバーを使います。停止するには `rvw stop` を実行してください。
 
-**更新前に**、残したいStructureを旧ビューアでSVGかPNGに書き出し、旧版のCLIで `rvw stop` を実行してください。
-更新後にデータベースを開くと、保存済みのStructureは削除されます。コメントとWalkthroughは引き継がれます。
-[CLIプロトコルは9に変わります](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/compatibility.md#protocol-9-への更新)。
-更新後は `rvw skill status` で状態を確認し、[同梱Skillを更新](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/usage.md#使うagentのskillを用意する)してください。
+[CLIプロトコルは9に変わります](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/compatibility.md#protocol-9-への更新)。
+更新後は `rvw skill status` で状態を確認し、[同梱Skillを更新](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md#使うagentのskillを用意する)してください。
 
 ---
 
@@ -76,7 +80,7 @@ PRの処理の流れやファイル間の依存関係を、Agentが作成したW
 
 エクスプローラーの **Artifacts** から、PRに添付されたHTML・MarkdownレポートやPDF、画像などを開けます。
 リポジトリ内のPDFはファイル一覧から開けます。どちらも縦スクロールでページを読み進め、文書全体にコメントを残せます。
-[対応形式と表示の制限](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/usage.md#githubのpr-artifactsを読む)も参照してください。
+[対応形式と表示の制限](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md#githubのpr-artifactsを読む)も参照してください。
 
 ---
 
@@ -174,13 +178,13 @@ default / namespace / package import、re-export、tsconfig paths、完全なmod
 ## 見終わったPRを整理する
 
 PR一覧の各行からアーカイブ・解除できます。アーカイブ済みは既定で非表示になり、チェックを外すと再表示できます。
-PRの閲覧やコメントは引き続き利用できます。[操作と独自Skillでの自動化](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/usage.md#pr一覧のアーカイブ)を参照してください。
+PRの閲覧やコメントは引き続き利用できます。[操作と独自Skillでの自動化](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md#pr一覧のアーカイブ)を参照してください。
 
 ## ドキュメント
 
 ソースから `pnpm demo` を実行すると、デモ環境（認証・Agent不要）をローカルで試せます。
 
-- [利用ガイド](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/usage.md)
+- [利用ガイド](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md)
 - [CLI Protocol 仕様](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/cli-protocol.md)
 - [アーキテクチャ設計](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/architecture.md) / [実装仕様](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/implementation-spec.md)
 - [コントリビューション](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/CONTRIBUTING.md) / [セキュリティ](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/SECURITY.md)
