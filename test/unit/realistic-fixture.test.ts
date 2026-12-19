@@ -68,7 +68,6 @@ describe("realistic fixture", () => {
         resolvedCommentCount: 7,
         repliedThreadCount: 8,
         walkthroughCount: 3,
-        structureCount: 4,
       });
       expect(fixture.manifest.layers).toEqual([
         "application",
@@ -93,12 +92,6 @@ describe("realistic fixture", () => {
         "Review route: authenticated order placement",
         "決済承認後に注文を保存できなかったら",
         "Delivery route: transactional outbox operations",
-      ]);
-      expect(fixture.structures.map(({ title }) => title)).toEqual([
-        "Order placement behavior",
-        "Idempotent retry convergence",
-        "決済を取り消してよいか",
-        "Transactional outbox delivery",
       ]);
     } finally {
       fixture.cleanup();
@@ -326,11 +319,6 @@ describe("realistic fixture", () => {
           fixture.headOid,
         ),
       ).toBeNull();
-      expect(
-        fixture.structures.filter(({ nodes }) =>
-          nodes.some(({ anchor }) => anchor?.path === fixture.manifest.multiStructurePath),
-        ),
-      ).toHaveLength(2);
       expect(
         fixture.repositoryDocumentAt(fixture.headOid, "missing/not-present.ts").availability,
       ).toBe("missing");

@@ -1,27 +1,19 @@
 ---
 name: rvw-walkthrough
-description: Read, publish, improve in place, or explicitly delete one source-anchored HTML walkthrough with code references, while preserving existing Markdown and Mermaid explanations through the local rvw CLI. Use when the user asks for one implementation, surrounding-code, flow, or architecture walkthrough. Use rvw-review-compose when the user asks which Walkthroughs or Structures a whole review subject needs. Do not use this Skill for rvw comment handling or PR synchronization.
+description: Read, publish, improve in place, or explicitly delete one source-anchored HTML walkthrough with code references, while preserving existing Markdown and Mermaid explanations through the local rvw CLI. Use when the user asks for one implementation, surrounding-code, flow, dependency, or architecture walkthrough. Use rvw-review-compose when the user asks which parts of a review need an explanation and which to read directly. Do not use this Skill for rvw comment handling or PR synchronization.
 ---
 
 # rvw Walkthrough management
 
-Create one reading path that helps a reviewer build a mental model of one bounded committed change or
-requested implementation subject and continue into the code. Treat the Walkthrough as orientation,
-not as the code's source of truth, an exhaustive change log, a completed AI review, a review-scope
-guarantee, or an approval plan.
+Explain one bounded question about committed code. Give the reader enough context to understand
+the situation before the first code check. Keep the explanation short enough to use alongside the
+source. A Walkthrough offers orientation and makes no claim of review completeness or approval.
 
-Build that path as a sequence of small understanding updates: establish the local situation before the first code
-check, then follow a concrete case through the changes needed to answer the question. Give the minimum
-explanation or diagram, verify each claim in exact committed code, and explain how the resulting state
-or output reaches the next stop. For a contract, refactor, or local change, use the useful comparison
-or relation instead of inventing an execution story.
-
-This producer checks representation suitability. When the requested subject has
-no useful ordered reading path and is clearer as a navigable map of reads, writes, calls, and contracts,
-stop without publishing and recommend `rvw-structure` to the requester or upstream composer. Do not
-create that Structure from this Skill. A request that starts from a file or symbol still belongs there
-when it asks which concrete behavior that source participates in rather than for an authored reading
-sequence.
+For behavior or data flow, follow one concrete case. Show how the state or output at each important
+step reaches its next consumer. For a question about responsibilities or dependencies, a table or
+diagram can be the entire explanation. Show who reads, writes, calls, registers, or tests what.
+Place `rvw-ref:` links beside the claims they support. No execution sequence is required.
+For a refactor or local change, a short comparison may be enough.
 
 This Skill produces, updates, or deletes at most one Walkthrough for the requested subject. When the
 user, caller, Pull Request body, or an upstream Skill supplies an Artifact brief, treat its subject,
@@ -34,8 +26,8 @@ a valid path or line range alone does not prove the prose attached to it. When s
 different answer inside the same question and scope, use that answer. When an essential claim is
 unsupported or contradicted and resolving it would materially change the review question or cross an
 exclusion, do not publish it; report the conflict to the requester or upstream composer. Do not broaden
-the Walkthrough to cover the whole Pull Request, decide the Pull Request's Artifact count or Walkthrough
-/ Structure mix, guarantee other review-subject coverage, or publish companion Artifacts.
+the Walkthrough to cover the whole Pull Request, decide the Pull Request's Artifact count, guarantee
+other review-subject coverage, or publish companion Artifacts.
 
 When invoked directly without an upstream brief, derive one bounded Walkthrough subject from the
 user's explicit request and verified facts. Standalone Walkthrough creation remains supported. Follow
@@ -57,7 +49,7 @@ Use only the `rvw` CLI protocol. Never access the SQLite database directly or co
 ## Preflight
 
 1. Run `rvw protocol --json` and parse stdout as JSON.
-2. Require `protocolVersion` 8 and `agent.transport`. Require only the operation capabilities the
+2. Require `protocolVersion` 9 and `agent.transport`. Require only the operation capabilities the
    task uses: `walkthrough.list` for discovery, `walkthrough.read` for `get` or another current-value
    read, and the corresponding
    `walkthrough.publish`, `walkthrough.update`, or `walkthrough.delete` capability for each requested
@@ -108,7 +100,7 @@ Read the complete current body, source OID, diagram bindings, references, and Pu
 2. When explicit instructions leave authoring choices unresolved, read [the authoring guide](references/walkthrough-authoring.md). Apply its workflow, adaptation rules, anti-patterns, example, and completion check only as defaults for those choices.
 3. Choose one exact commit containing every referenced path and range. Treat it as the coordinate where the references are guaranteed to exist and the viewer's fallback if latest-head mapping is uncertain, not as a request to keep normal viewing historical. Do not publish an explanation of uncommitted code.
 4. For a change-focused Walkthrough, inspect the diff and enough surrounding code to identify the requested subject's center and connections. Only when no bounded subject was supplied may the change itself establish that center. For a standalone subject, inspect what starts the mechanism, which contracts it uses, and what it reads, changes, or passes on without inventing a before/after story. Include unchanged callers, callees, contracts, models, or tests when they materially reduce the reader's exploration cost; do not include them merely because they are related.
-5. Make the opening readable without prior PR, file-map, or Artifact reading. Assume programming and
+5. Make the opening readable without prior reading of the PR or other Artifacts. Assume programming and
    stack knowledge, not local terms or state meaning. Give enough context to explain the mechanism,
    situation, and purpose of the first code check, without a broad glossary or architecture tour.
    For behavior or data flow, keep one case connected from its starting conditions to a meaningful

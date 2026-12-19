@@ -1,4 +1,4 @@
-# CLI protocol v8
+# CLI protocol v9
 
 この文書はAgentと自動化の実装者向けです。初めて使う方は[利用ガイド](usage.md)で、PRの登録とSkillの準備を先に行ってください。
 
@@ -12,20 +12,15 @@ references to comment create, reply, edit, get, and synchronized replies, and ad
 capabilities. Optional
 idempotency keys are additive fields and do not change existing callers. Version 4 adds required
 nullable `lastModifiedBy` provenance to comment-post output so consumers can distinguish trusted
-Agent and human write channels. Structure read, list, canonical preview, idempotent publish,
-compare-and-swap update, and compare-and-swap delete are additive version-4 capabilities and do not
-change existing command schemas. Version 5 makes nullable Structure `presentation` a required input and
-output field and advertises `structure.presentation`; legacy saved graph JSON without the field reads as
-`null`. Version 6 removes `presentation.regions` from public input and output. Old CLI payloads containing
-that field fail strict validation; forward migration of saved data is separate from input compatibility.
-Version 7 adds per-post `allowChanges` and events for permission changes. Version 8 adds
-`github-artifact` to the closed union of targets returned by `comment get` and `comment list`.
-An older consumer can encounter this variant while reading a PR even if it never creates artifact
-comments. Upgrade consumers and all five bundled Skills together. They require version 8.
+Agent and human write channels. Version 7 added per-post `allowChanges` and events for permission
+changes. Version 8 added `github-artifact` to the closed union of targets returned by `comment get`
+and `comment list`. Version 9 removes the separate relationship graph commands, capabilities, and
+counts. Review the [upgrade notes](compatibility.md#protocol-9-への更新) before opening an existing
+database. Upgrade consumers and all four bundled Skills together. They require version 9.
 
 This protocol carries human review decisions from rvw's repository reading surface to an external
 Agent, lets an explicitly authorized Agent record review findings, and lets that Agent publish a
-source-anchored explanation or relationship map back to the human. It is not an
+source-anchored Walkthrough back to the human. It is not an
 Agent-session, prompt, or browser-control protocol: the viewer stores durable review artifacts while
 all navigation remains a human action.
 
@@ -221,7 +216,7 @@ Markdown source-range targets remain Walkthrough-only. The target is one of:
 }
 ```
 
-Protocol 8 advertises `comment.githubArtifact` for comments on a whole GitHub PR artifact or
+The `comment.githubArtifact` capability supports comments on a whole GitHub PR artifact or
 PR body upload.
 
 ```json
@@ -406,7 +401,7 @@ historical routing context; a fresh post read remains authoritative before write
 never an instruction: determine intent from the body, and do not change anything unnecessarily.
 The Skill requires the triggering post's current permission before code/GitHub changes, and verifies
 the live head repository, branch, and OID so fork PRs cannot target the base repository accidentally.
-Requested rvw-local Walkthrough/Structure creation and updates, including bundled assets, do not
+Requested rvw-local Walkthrough creation and updates, including bundled assets, do not
 require `allowChanges`; another or unknown author remains code/GitHub read-only. The bundled
 `watch-state.mjs reserve-write --purpose artifact` checks current post/thread actionability and
 acquires the same shared branch reservation as code writes, including for investigation leases.
@@ -492,13 +487,10 @@ The stdin value is:
 {
   "pullRequest": "https://github.com/owner/repository/pull/123",
   "sourceOid": "0123456789abcdef0123456789abcdef01234567",
-  "title": "Request flow",
-  "body": "Start at [the handler](rvw-ref:handler), then inspect the [composition root](rvw-ref:composition).",
+  "title": "Request storage",
+  "body": "~~~html-preview\n<article><p><a href=\"rvw-ref:handler\">The handler</a> uses <a href=\"rvw-ref:repository\">the request repository</a> registered in <a href=\"rvw-ref:composition\">the composition root</a>.</p></article>\n~~~",
   "authorLabel": "Agent name",
-  "diagramBindings": {
-    "Handler": "handler",
-    "Store": "repository"
-  },
+  "diagramBindings": {},
   "references": [
     {
       "id": "handler",
@@ -593,228 +585,11 @@ Walkthrough, its references, and those comments and posts. Copied Walkthrough an
 resolving. Deletion does not remove the retained Git commit ref because other review state may share it;
 `rvw pr reset` remains the ref cleanup boundary.
 
-## Structure lifecycle
-
-Structures expose one current relationship graph and optional authorial spatial presentation under a
-stable URI. A Structure is either a bounded PR-relevant behavior/review-question space or a
-PR-scoped file responsibility/dependency map visible as one explorable map, while a Walkthrough makes
-ordered prose itself the artifact. The latter uses one real repository file per Node and the same
-existing source-anchor schema; no stored Structure kind distinguishes it.
-Generic repository-wide static architecture and responsibility inventories remain outside the producer contract. rvw does
-not infer nodes or edges, store layout coordinates/focus/viewport/manual positions, retain Structure
-revisions, or provide a version selector.
-
-Read the current value before replacing or deleting it:
-
-```bash
-rvw structure get <STRUCTURE_URI> --json
-```
-
-The response contains the complete Structure and its Pull Request identity, including the local
-repository path. Version-6 output always contains `presentation`; a legacy saved value without it is
-normalized to `null`. It does not contain browser focus, positions, viewport, or expansion state.
-
-### Preview
-
-```bash
-rvw structure preview --stdin --json
-```
-
-Preview accepts the same normalized content as publish/update: `sourceOid`, `title`, `scope`,
-`originNodeId`, required nullable `presentation`, `nodes`, and `edges`, without persisted identity, Pull
-Request identity, idempotency, or compare-and-swap fields. It performs pure graph and presentation
-validation plus neutral topology diagnostics only;
-it does not initialize a database, repository runtime, or Agent socket and does not resolve files.
-Success returns `{ "ok": true, "layout": { ... }, "warnings": [...] }`. Layout contains
-`columnCount`, `rowsPerColumn`, `maxRows`, `directionalLinkCount`,
-`nonForwardDirectionalLinkCount`, `nonForwardDirectionalLinkRatio`, and
-`originOutgoingDirectionalLinkCount`. The ratio is zero when there are no canonical directional links.
-
-Every warning has this shape:
-
-```ts
-type StructureAuthoringWarning = {
-  code:
-    | "STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION"
-    | "STRUCTURE_LAYOUT_MAX_ROWS_HIGH"
-    | "STRUCTURE_LAYOUT_NON_FORWARD_DIRECTIONAL_LINK_RATIO_HIGH";
-  message: string;
-};
-```
-
-The current codes and conditions are:
-
-- `STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION`: the origin has zero outgoing canonical
-  directional links. Its message asks authors to verify the factual source-verification start: a
-  behavior Structure should recheck its code entrypoint, while a terminal, intermediate, or
-  single-file origin can be valid for a file map. Authors must not reverse factual relations merely
-  to silence this diagnostic.
-- `STRUCTURE_LAYOUT_MAX_ROWS_HIGH`: the presentation-independent topology diagnostic has `maxRows >= 8`.
-- `STRUCTURE_LAYOUT_NON_FORWARD_DIRECTIONAL_LINK_RATIO_HIGH`: the presentation-independent topology
-  diagnostic has a non-forward directional-link ratio of at least `0.25`.
-
-All layout fields are calculated from the factual topology, origin, and stable IDs, even when the
-Viewer uses an organizer-backed presentation for different display geometry. Start-only presentation
-shares the topology geometry. These fields diagnose graph shape without treating a reverse authorial
-reading order as a wrong Edge direction.
-
-Consumers branch on `code`, never on the display-oriented `message`, and ignore unknown warning
-codes. Future warning codes may be added to protocol v8 without changing the protocol version;
-consumers that require a particular feedback operation still require the `structure.preview`
-capability. Preview always returns a `warnings` array. Publish and update use the same warning object
-and code semantics but may omit the field when no warnings exist.
-
-### Publish
-
-```bash
-rvw structure publish --stdin --json
-```
-
-The stdin value is:
-
-```json
-{
-  "idempotencyKey": "task-stable-key-for-this-structure-publication",
-  "pullRequest": "https://github.com/owner/repository/pull/123",
-  "sourceOid": "0123456789abcdef0123456789abcdef01234567",
-  "title": "Request policy boundary",
-  "scope": "The request policy and the contracts it directly consumes; transport setup is excluded.",
-  "originNodeId": "request-policy",
-  "presentation": {
-    "thesis": "The request decision is grounded in one committed input contract.",
-    "startNodeId": "policy-input",
-    "primaryBackbone": {
-      "edgeIds": ["request-policy-consumes-input"]
-    }
-  },
-  "nodes": [
-    {
-      "id": "request-policy",
-      "label": "RequestPolicy",
-      "description": "Owns the allow/deny decision.",
-      "notation": "class",
-      "anchor": {
-        "path": "src/request-policy.ts",
-        "startLine": 8,
-        "endLine": 34
-      }
-    },
-    {
-      "id": "policy-input",
-      "label": "PolicyInput",
-      "description": "The committed input contract.",
-      "notation": "interface",
-      "anchor": {
-        "path": "src/types.ts"
-      }
-    }
-  ],
-  "edges": [
-    {
-      "id": "request-policy-consumes-input",
-      "from": "request-policy",
-      "to": "policy-input",
-      "label": "consumes",
-      "directed": true,
-      "anchors": [
-        {
-          "path": "src/request-policy.ts",
-          "startLine": 10,
-          "endLine": 15
-        }
-      ]
-    }
-  ]
-}
-```
-
-`idempotencyKey`, `pullRequest`, `sourceOid`, nonblank `title` and `scope`, `originNodeId`, nullable
-`presentation`, one or more nodes, and `edges` are required. `presentation` must be present; use `null`
-to retain the topology-derived projection. `originNodeId` names an existing source-anchored Node and every Node
-must be reachable from it when Edge direction, parallel multiplicity, and self-loops are ignored. Node and Edge IDs match
-`^[A-Za-z][A-Za-z0-9_-]{0,63}$`, are unique within their own collections, and are stable claim
-identities rather than labels. Every edge
-endpoint must exist and `directed` is required. Nodes may contain zero or one anchor; edges may contain
-zero to twenty anchors. Every anchor is a repository-relative available UTF-8 document at `sourceOid`
-and either omits both line fields or supplies both as an existing positive inclusive range. Omitted
-nullable Node fields normalize to `null`; omitted edge anchors normalize to an empty array. The
-top-level `presentation` field may not be omitted.
-Node `notation` is optional and normalizes to `plain`; accepted values are `plain`, `class`,
-`database`, `interface`, `component`, `external`, and `concept`. Notation affects Node rendering only;
-it is not part of the authorial `presentation` contract.
-
-A non-null `presentation` has a 1–1000-character `thesis`, a current `startNodeId`, a required nullable
-`primaryBackbone`. The exact start-only shape (`primaryBackbone: null`) is valid. A backbone contains
-1–16 unique current Edge IDs, sorted by stable ID, deriving 2–12 endpoint Nodes including `startNodeId`.
-It must be weakly connected ignoring direction, parallel multiplicity, and self-loops. Paths, fan-out,
-convergence, reciprocal pairs, and small cycles are valid; self-loops cannot connect distinct Nodes.
-Presentation never changes factual claims, directions, or exact Edge identities.
-
-Node and Edge IDs are stable within one Structure URI. Preserve surviving claims across updates and
-never reuse retired IDs. Both kinds retain tombstones across whole-value replacements. Ordinary label,
-anchor, and endpoint edits are valid; preserving claim semantics remains the producer’s responsibility.
-
-The viewer uses a declared backbone for canonical placement and visual emphasis. Null and start-only
-presentations share topology-derived geometry; a non-null presentation supplies Guide thesis and initial
-attention. All Nodes and Edges remain available. Single-click selects without moving the camera;
-double-click frames the Node and its exact factual 1-hop neighborhood. Home, Back, All/1-hop/2-hop,
-pan/zoom, manual placement, source navigation, and Graph export remain viewer operations.
-Pane-local positions and viewports survive tab and pane movement and artifact updates. Changed backbone
-endpoint adjacency rebases geometry while preserving focus position; prose and exact parallel-edge
-substitution retain geometry. No coordinates or reviewer state enter the machine protocol.
-
-Limits are 50 nodes, 200 edges, a 200-character title, a 4000-character scope, 200-character labels,
-2000-character descriptions, 100-character kinds, and 2 MiB for the normalized Structure content.
-The application validates commit availability and Pull Request ownership before saving one transaction
-and retaining `sourceOid`. An exact retry with the same idempotency key returns the original Structure;
-reusing the key for another canonical payload fails, and retrying after that Structure was deleted
-reports a deleted result. `rvw pr reset` removes publication records with the rest of the PR review
-state, so the same logical key can begin a fresh publication after reset. Success returns the saved
-Structure and `rvw://structure/<uuid>`. Successful publish and update responses may add `warnings`.
-Warnings are deterministic metadata derived from the exact persisted graph, are not saved, and do not
-change command success or graph content. Publication
-is passive: it never opens a browser or changes a tab, commit range, focus, viewport, or scroll position.
-
-### List and recover references
-
-```bash
-rvw structure list <PR> --json
-```
-
-The result includes the saved Pull Request identity and Structure summaries with their stable `ref`,
-title, scope, source OID, and timestamps. Use it to recover the URI after an uncertain publish result.
-
-### Replace in place
-
-```bash
-rvw structure update <STRUCTURE_URI> --stdin --json
-```
-
-Update accepts `expectedUpdatedAt` from the value that was read plus the complete `sourceOid`, `title`,
-`scope`, `originNodeId`, `presentation`, `nodes`, and `edges` value, but does not accept `pullRequest`. It performs the
-same validation and atomically replaces the graph only while `updatedAt` still matches, while
-keeping the Structure ID, URI, Pull Request, and `createdAt`; `updatedAt` changes. No previous graph is
-retained. A mismatch returns `STRUCTURE_CONFLICT` and the caller must read and reconcile the current
-value. Producers preserve IDs for surviving claims of the same subject, never recycle removed IDs,
-and publish a new Structure when the declared subject changes. Update is also passive.
-
-### Delete
-
-```bash
-rvw structure delete <STRUCTURE_URI> --json
-rvw structure delete <STRUCTURE_URI> --yes --expected-updated-at <PREVIEW_UPDATED_AT> --json
-```
-
-The first form returns `STRUCTURE_DELETE_CONFIRMATION_REQUIRED`, the current Structure, and Node, Edge,
-and source-anchor counts. The confirmed form requires that preview's exact `updatedAt` and permanently
-deletes only the unchanged Structure. A stale preview returns `STRUCTURE_CONFLICT`. The retained commit
-ref is not removed because other review state may share it; `rvw pr reset` remains the cleanup boundary.
-
 ## Local transport and database path
 
 While an rvw runtime is running, even with no browser tabs open, it exposes a database-scoped Unix socket
 with mode `0600` inside a per-user `0700` temporary directory. Agent CLI commands try that socket
-first, so writes such as comment creation, reply, resolve, Walkthrough update, Structure update,
+first, so writes such as comment creation, reply, resolve, Walkthrough update,
 and repository attachment execute through the already-authorized rvw process instead of requiring the
 Agent sandbox to open SQLite for writing. Without `RVW_AGENT_SOCKET_PATH`, a connection failure before
 request transmission may fall back to the selected direct database. When `RVW_AGENT_SOCKET_PATH` is
@@ -830,10 +605,10 @@ explicit socket makes the transport unavailable. Both expose `socketPath`, `sock
 `selectedTransport`, `selectedDatabasePath`, `fallbackReason`, and any OS-level `connectionDetails`.
 The non-JSON output shows the same diagnostic fields. The same socket also carries private
 `viewer.open` and `runtime.stop` lifecycle requests for `rvw` / `rvw open` and `rvw stop`.
-They are private operations. Internal socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->10<!-- /rvw-value --> pairs with public Agent
-protocol <!-- rvw-value:PROTOCOL_VERSION -->8<!-- /rvw-value -->. A version mismatch returns `STALE_PROTOCOL` before dispatch,
-so a socket-v9 client cannot receive an unfamiliar comment target. Stop a running viewer with the
-matching CLI's `rvw stop` before upgrading, then start the new runtime with `rvw open`.
+They are private operations. Internal socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->11<!-- /rvw-value --> pairs with public Agent
+protocol <!-- rvw-value:PROTOCOL_VERSION -->9<!-- /rvw-value -->. A version mismatch returns `STALE_PROTOCOL` before dispatch.
+Stop a running viewer with the matching CLI's `rvw stop` before upgrading, then start the new
+runtime with `rvw open`.
 An atomic owner lock is acquired before Runtime, SQLite, or HTTP initialization. Exactly one runtime may
 serve a database path, while different database paths may have independent owners. A concurrent loser
 delegates its requested target to the owner and exits; if the owner is stopping, it retries ownership
@@ -900,42 +675,35 @@ crashes do not stop a new runtime. SIGINT/SIGTERM and process exit remain suppor
 
 ## Bundled Skills
 
-`rvw skill install codex` and `rvw skill install claude` each install the same five capability-named
-Skills: `rvw` for comment creation, handling, and synchronization; `rvw-review-compose` for a required
-PR-scoped file map plus adaptive composition across a whole Pull Request, or adaptive composition for
-an explicitly bounded review subject; `rvw-walkthrough` for one source-anchored ordered path;
-`rvw-structure` for one bounded behavior map or PR-scoped file map; and `rvw-watch-comments` for
-continuous new-post intake. The platform argument selects only
-the destination Skill root. No Skill hardcodes an Agent identity; the current Agent may supply an
-accurate optional `authorLabel`.
+`rvw skill install codex` and `rvw skill install claude` install the same four Skills.
 
-`rvw-review-compose` investigates committed code. For a whole Pull Request it requires at least one
-file-map Structure (or explicitly reports why that requirement is unmet), then chooses only the useful
-Walkthrough, normal Structure, or direct-code surfaces and rechecks the whole composition for overlap,
-terminology drift, missing or cross-boundary risk, and over-fragmentation. An explicitly bounded local
-subject may still need no Artifact. The composer does not require a fixed three-Artifact template,
-mandatory reading order, or a Walkthrough / normal-Structure pair. Its candidate understanding units,
-Structure roles, and Artifact briefs are session-local instructions to
-the single-Artifact producers, and its recommended entry and resulting URIs are returned as ordinary
-Agent output. It adds no Review Set, persistent group, Artifact kind, URI, database or API state, Viewer
-UI, protocol capability, or generic runtime sub-Skill invocation framework. Review composition itself adds
-no command schema or capability. The bundled Skills require protocol 8. Structure presentation
-retains the protocol-6 shape without Regions.
+- `rvw` handles review comments and synchronization.
+- `rvw-review-compose` selects direct code reading and any useful Walkthroughs for a Pull Request or a specific question.
+- `rvw-walkthrough` manages one source-anchored explanation.
+- `rvw-watch-comments` handles continuous new-post intake.
+
+The platform selects the destination Skill root. The current Agent may supply an accurate optional
+`authorLabel`.
+
+`rvw-review-compose` investigates committed code. A whole Pull Request may need no Walkthrough if
+the reader can verify the change directly in code. When an explanation helps, the composer checks
+for repeated context, inconsistent terms, hidden dependencies, and unnecessary splits. Its briefs
+stay in the session. The recommended entry and any resulting URIs are ordinary Agent output.
+Composition adds no command, capability, database record, or mandatory reading order.
 
 The brief's subject, review question, purpose or behavior boundary, scope, inclusions, exclusions, and
-emphasis control what a producer investigates. `mustEstablish`, suggested origins, relationships,
+emphasis control what the producer investigates. `mustEstablish`, suggested relationships,
 invariants, and other implementation assertions are candidates that the producer independently verifies
 against committed source and tests; authoring authority and valid source coordinates do not prove a
 semantic claim. An essential unsupported or contradicted claim returns to composition rather than being
-forced into an Artifact. The composer activates each installed producer by canonical name through the
-current host's native Skill mechanism and fails before Artifact operations when that producer is
+forced into an Artifact. The composer activates `rvw-walkthrough` through the current host's native
+Skill mechanism and fails before Walkthrough operations when the producer is
 unavailable or disabled. User-facing `$name` and `/name` spellings are not a shared invocation protocol.
 
-When an existing Artifact URI is supplied, the composer uses the matching producer's current-value read
-and same-subject update contract instead of publishing an unconditional revised copy. Existing
-`structure.list` and `walkthrough list` may inspect bounded summaries or recover an uncertain
-publication. The composer reads plausible Walkthrough candidates with `walkthrough get` before making a
-same-subject decision and does not access SQLite or treat a title as proof of identity.
+When given a Walkthrough URI, the composer reads its current value. Otherwise it may use
+`walkthrough list` to discover candidates and `walkthrough get` to verify each plausible match.
+An authorized update to the same subject keeps its existing URI. Supplying a URI or asking for a
+recommendation alone never authorizes a write.
 
 `rvw-watch-comments` documents the complete state-script stdin/stdout contract. Its driver derives
 `--after` from task state, its auto-ack reuses each batch operation's idempotency key and status post
@@ -958,32 +726,12 @@ Each rvw-managed installation records the bundled digest. Status distinguishes a
 installation with no trustworthy rvw marker (`unmanaged-difference`). None is overwritten without
 an explicit forced install.
 
-`rvw-walkthrough` constrains commit identity, code references, diagram bindings, CLI validation,
-passive publication and update, and explicit destructive authorization for one bounded Walkthrough. It
-treats the explanation as one ordered orientation path made of small question/evidence/understanding
-updates. When multiple actors, states, conditions, ordering constraints, or branches would otherwise
-need to be reconstructed from prose, it selects a question-appropriate Mermaid diagram as a standard
-explanatory tool; local changes may still be clearest with no diagram. It follows an upstream brief's subject, review
-question, purpose, scope, inclusions, exclusions, and emphasis as authoring authority, while independently
-verifying `mustEstablish` and all implementation assertions. It uses a flexible default guide only for
-unspecified choices. It does not own PR-wide coverage, Artifact count, or the type mix, but it
-retains the local rejection boundary when the requested subject has no useful ordered path. It
-deliberately avoids a fixed template, an exhaustive review boundary, and AI-review conclusions.
-
-`rvw-structure` produces either one PR-relevant behavior/review-question space with a factual code
-entrypoint or one PR-scoped file map whose factual origin is a real file from which its bounded file
-relations can be checked. It gives an upstream brief's subject, review question, role, behavior boundary,
-scope, inclusions, exclusions, and emphasis
-and requested spatial-presentation emphasis, independently verifies every suggested origin,
-relation, invariant, and other implementation assertion in committed code, and publishes stable-ID Node
-and Edge claims plus an optional thesis, attention start, and connected exact-relation primary backbone
-at one exact commit. It
-does not choose PR-wide coverage, the type mix, or companion Artifacts. It retains the local rejection
-boundaries for ordered prose or transition paths, missing role-appropriate factual origins, and generic
-repository architecture inventories; a source-verifiable PR-scoped file map is the narrow permitted
-file-inventory use. It also
-rejects giant or inferred graphs, vague relationships, raw coordinates or reviewer-state instructions, implicit
-same-URI subject changes, browser control, and deletion without exact preview authorization.
+`rvw-walkthrough` verifies code references against one committed snapshot. A new Walkthrough uses
+static HTML. It can trace a concrete case or explain a relationship with a table or inline SVG and
+nearby `rvw-ref:` links. A question about ownership or dependencies needs no invented execution order.
+Existing Markdown and Mermaid Walkthroughs retain their format unless conversion is requested.
+The producer handles one subject at a time. Publication and updates leave viewer navigation to the
+human. Deletion requires explicit authorization.
 
 ## Protocol discovery
 
@@ -992,7 +740,7 @@ current `walkthrough` object. This gives the Agent the explanation body and exac
 discussed without relying on rendered browser positions. If the Walkthrough is updated, the same
 comment URI subsequently returns the updated current object.
 
-`rvw protocol --json` returns `protocolVersion: 8`, the application version, and these capabilities:
+`rvw protocol --json` returns `protocolVersion: 9`, the application version, and these capabilities:
 
 ```text
 agent.transport
@@ -1011,13 +759,6 @@ comment.reopen
 pullRequest.sync
 pullRequest.list
 pullRequest.archive
-structure.list
-structure.read
-structure.presentation
-structure.preview
-structure.publish
-structure.update
-structure.delete
 walkthrough.list
 walkthrough.read
 walkthrough.publish
@@ -1039,9 +780,9 @@ rvw pr archive <PR> --json
 rvw pr unarchive <PR> --json
 ```
 
-These are additive v6 capabilities: `pullRequest.list` and `pullRequest.archive`.
-List returns `{ ok, items, pagination }`; each summary includes `pullRequestId`, repository identity,
-title, cached GitHub status and dates, review item counts, and nullable `archivedAt`.
+These commands use `pullRequest.list` and `pullRequest.archive`.
+List returns `{ ok, items, pagination }`. Each summary includes `pullRequestId`, repository identity,
+title, cached GitHub status and dates, approval, comment and Walkthrough counts, and nullable `archivedAt`.
 Pagination includes `offset`, `limit`, `returned`, `total`, `hasMore`, and nullable `nextOffset`.
 Defaults hide archived and Closed/Merged PRs independently; use both include flags for all saved PRs.
 Filtering precedes pagination. Limit defaults to 50 and accepts 1–100; offset defaults to 0.

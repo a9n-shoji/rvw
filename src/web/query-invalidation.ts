@@ -27,12 +27,6 @@ export function domainRevisionQueryFilters(
       { queryKey: ["walkthrough", pullRequestId] },
     );
   }
-  if (previous.structures !== next.structures) {
-    filters.push(
-      { queryKey: ["structures", pullRequestId] },
-      { queryKey: ["structure", pullRequestId] },
-    );
-  }
   return filters;
 }
 

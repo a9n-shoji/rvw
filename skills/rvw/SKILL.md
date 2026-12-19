@@ -1,6 +1,6 @@
 ---
 name: rvw
-description: Create, inspect, address, reply to, edit, resolve, reopen, and synchronize rvw review comments through the local rvw CLI. Use when a request asks an Agent to record review findings in rvw, contains rvw://comment references, asks to handle feedback recorded in rvw, or asks to synchronize rvw after pushed changes. Use rvw-review-compose for a whole-review reading composition and the rvw-walkthrough or rvw-structure producer for one explicitly bounded explanation Artifact.
+description: Create, inspect, address, reply to, edit, resolve, reopen, and synchronize rvw review comments through the local rvw CLI. Use when a request asks an Agent to record review findings in rvw, contains rvw://comment references, asks to handle feedback recorded in rvw, or asks to synchronize rvw after pushed changes. Use rvw-review-compose for a whole-review reading composition and rvw-walkthrough for one explicitly bounded explanation Artifact.
 ---
 
 # rvw review comments
@@ -8,13 +8,13 @@ description: Create, inspect, address, reply to, edit, resolve, reopen, and sync
 Use only the `rvw` CLI protocol to access rvw state. Never read or edit the SQLite database directly. Require a local Agent with access to the saved repository. A running rvw viewer can provide database access through its user-only Unix socket; require direct rvw data-directory access only when that route is unavailable. Do not guess comment contents when required access is unavailable.
 
 This Skill owns review-comment work, not explanatory Artifact composition. Route a Pull Request-wide
-request for a reading composition to `rvw-review-compose`; route one explicitly bounded Walkthrough or
-Structure to `rvw-walkthrough` or `rvw-structure` respectively.
+request for a reading composition to `rvw-review-compose` and one bounded explanation to
+`rvw-walkthrough`.
 
 ## Preflight
 
 1. Run `rvw protocol --json` and parse stdout as JSON.
-2. Require `protocolVersion` 8, `agent.transport`, and every task capability needed for the task.
+2. Require `protocolVersion` 9, `agent.transport`, and every task capability needed for the task.
    Require `comment.codeReferences` whenever reading or writing typed post references.
 3. Run `rvw agent status --json`. Read `socketPath`, `connectionResult`, `selectedDatabasePath`, `selectedTransport`, and `fallbackReason`. If `selectedTransport` is `unavailable`, stop and report the diagnostic; an explicitly configured `RVW_AGENT_SOCKET_PATH` never falls back to direct database access. Otherwise use the reported transport without overriding it.
 4. Prefer the CLI's transparent Unix-socket route when a normally launched rvw viewer is running.
@@ -25,8 +25,8 @@ Structure to `rvw-walkthrough` or `rvw-structure` respectively.
 ## Comment-driven Artifact updates
 
 When handling feedback under `rvw-watch-comments`, a post with `allowChanges: false` may still
-request creation or updates of rvw-local Walkthrough or Structure Artifacts and bundled assets.
-Use the matching producer, read the current Artifact, and follow the watch parent's shared
+request creation or updates of rvw-local Walkthroughs and bundled assets.
+Use `rvw-walkthrough`, read the current Walkthrough before updating it, and follow the watch parent's shared
 `--purpose artifact` reservation before publication. This does not permit repository source edits,
 commits, pushes, GitHub/PR metadata changes, or Artifact deletion. Keep payload staging outside the
 reviewed repository. The triggering post must still exist and its thread must remain unresolved.

@@ -2,8 +2,8 @@
 
 Date: 2026-09-01
 
-This report records the reproducible performance boundary for comment placement and Structure
-backlinks. Timings are diagnostic observations from the local Playwright fixture; request and Git-call
+This report records the reproducible performance boundary for comment placement.
+Timings are diagnostic observations from the local Playwright fixture. Request and Git-call
 counts are the deterministic CI budgets.
 
 ## Scenarios
@@ -14,7 +14,6 @@ counts are the deterministic CI budgets.
 - The placement integration characterization resolves the same 100 comments at a successor commit,
   first through the compatible one-comment operation and then in one batch with new and old document
   destinations.
-- Structure tests cover zero Structures and multiple Structures sharing one source/target commit pair.
 
 ## Baseline on `origin/main`
 
@@ -32,23 +31,21 @@ work on expansion.
 
 ## Result and CI budgets
 
-| Scenario                              |                                                                                                                         Budget |                  Observed locally |
-| ------------------------------------- | -----------------------------------------------------------------------------------------------------------------------------: | --------------------------------: |
-| 100 comments, one document pane       |                                                                                                      1 batch placement request |        1 request, 169 ms to ready |
-| 100 visible sidebar comments          |                                                                                                      1 batch placement request |        1 request, 135 ms to ready |
-| Reply / resolve / reopen in sidebar   |                                                                                                0 additional placement requests |                                 0 |
-| Local comment mutation                |                                                                    0 placement requests; asynchronous comments consistency GET |                   enforced by E2E |
-| Repository metadata-only revision     |                                                                                                0 Git-backed document refetches |                   enforced by E2E |
-| Repository location change            |                                                                                      cached Git-backed document refetched once |                   enforced by E2E |
-| Revision during initial GET           |                                                                 stale GET canceled; one new-generation request supplies the UI |              enforced by unit/E2E |
-| One unavailable comment source        |                                                                      healthy placements remain; error stays on affected thread |       enforced by integration/E2E |
-| PR content revision response ordering |                                                                 document and placement never render across different revisions |                   enforced by E2E |
-| Placement target-set refresh          |                                                               surviving annotations remain; deleted annotation is not retained |                   enforced by E2E |
-| Collapsed sidebar                     |                                                                                                    0 commit placement requests |                                 0 |
-| Browser old single-placement endpoint |                                                                                                                              0 |                                 0 |
-| 100 comments, new + old batch         |                                                                              `hasObject` 2, `changedFiles` 1, `readDocument` 2 |                         2 / 1 / 2 |
-| No Structures                         |                                                                            `hasObject` 0, `tree` 0, `changedFilesWithCopies` 0 |                         0 / 0 / 0 |
-| Structure reverse index               | `tree` 1, `changedFilesWithCopies` 1 per unique source/target pair, `readDocument` 0; 1 browser request per Structure revision | enforced by integration/E2E tests |
+| Scenario                              |                                                           Budget |            Observed locally |
+| ------------------------------------- | ---------------------------------------------------------------: | --------------------------: |
+| 100 comments, one document pane       |                                        1 batch placement request |  1 request, 169 ms to ready |
+| 100 visible sidebar comments          |                                        1 batch placement request |  1 request, 135 ms to ready |
+| Reply / resolve / reopen in sidebar   |                                  0 additional placement requests |                           0 |
+| Local comment mutation                |      0 placement requests; asynchronous comments consistency GET |             enforced by E2E |
+| Repository metadata-only revision     |                                  0 Git-backed document refetches |             enforced by E2E |
+| Repository location change            |                        cached Git-backed document refetched once |             enforced by E2E |
+| Revision during initial GET           |   stale GET canceled; one new-generation request supplies the UI |        enforced by unit/E2E |
+| One unavailable comment source        |        healthy placements remain; error stays on affected thread | enforced by integration/E2E |
+| PR content revision response ordering |   document and placement never render across different revisions |             enforced by E2E |
+| Placement target-set refresh          | surviving annotations remain; deleted annotation is not retained |             enforced by E2E |
+| Collapsed sidebar                     |                                      0 commit placement requests |                           0 |
+| Browser old single-placement endpoint |                                                                0 |                           0 |
+| 100 comments, new + old batch         |                `hasObject` 2, `changedFiles` 1, `readDocument` 2 |                   2 / 1 / 2 |
 
 The Playwright timing values are reported but not used as hard CI thresholds. CI enforces network and
 Git-call budgets so slower shared runners do not create false failures. The old single-placement
@@ -61,8 +58,8 @@ remaining inside the same request-count budgets.
 - Placement cache identity is comment ID + immutable target + destination, plus the PR content fingerprint
   or Walkthrough revision when mutable content participates. Post `updatedAt` and display ordering are excluded; each
   batch uses stable comment-ID order so a thread moving to the front does not invalidate placement.
-- Repository document, diff, tree, changed-file, search, repository-file placement, and
-  Structure-index queries use infinite freshness only when the key contains their complete immutable
+- Repository document, diff, tree, changed-file, search and repository-file placement
+  queries use infinite freshness only when the key contains their complete immutable
   or revision-qualified identity. Because object availability also depends on repository location, the
   viewer compares
   `localRepositoryPath` and `gitCommonDir` after a scoped Pull Request refetch and invalidates all
@@ -79,8 +76,8 @@ remaining inside the same request-count budgets.
   A PR-wide comment has no document placement identity, so its creation triggers no document or
   sidebar placement request even though it performs the comments consistency GET.
 - The one-second poll remains the external synchronization mechanism. Domain revisions prevent a
-  comment-only external update from refetching PR documents, Walkthroughs, Structures, or Structure
-  backlinks. Mutable Pull Request, comments, Walkthrough, and Structure queries wait for the first
+  comment-only external update from refetching PR documents or Walkthroughs.
+  Mutable Pull Request, comments and Walkthrough queries wait for the first
   revision snapshot so a write immediately before baseline adoption is included rather than stranded
   in a stable cache. Later revision and repository-location changes cancel the matching in-flight
   query before invalidation. This forces a new fetch even when the first request has not produced data,
@@ -110,14 +107,10 @@ remaining inside the same request-count budgets.
   last placement response from the same mutable-document revision during the new batch and joins it
   only against current comment IDs. Existing annotations remain visible during the request, while a
   deleted thread disappears immediately. A content-fingerprint change deliberately clears that retention.
-- Structure reverse-index queries wait for the Structure list and refresh only when its
-  `id:updatedAt` fingerprint changes, including deletion, producing one additional request per Structure
-  revision.
 
 ## Regression commands
 
 ```bash
 pnpm exec vitest run test/integration/application.test.ts --testNamePattern "request-scoped Git"
 pnpm exec playwright test test/e2e/viewer-performance.spec.ts
-pnpm exec playwright test test/e2e/file-structure-references.spec.ts
 ```

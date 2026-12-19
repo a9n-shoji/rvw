@@ -50,7 +50,12 @@ describe("rvw-watch-comments delegation contract", () => {
     expect(skill).toContain("It uses the same shared lock as code work");
     expect(skill).toContain("does not upgrade the lane or grant code/GitHub permission");
     expect(skill).toContain("Do not delete Artifacts without separate explicit authorization");
-    expect(skill).not.toContain("PR metadata, Walkthrough, Structure, or other Artifact changes");
+    expect(skill).toContain(
+      "creation or updates of rvw-local Walkthroughs, including bundled assets",
+    );
+    expect(skill).toContain(
+      "They do not authorize repository source, commits, pushes, or GitHub/PR metadata changes.",
+    );
   });
 
   it("separates historical actionability from shared watcher authority", () => {

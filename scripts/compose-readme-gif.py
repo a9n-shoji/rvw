@@ -9,7 +9,7 @@ source = Path(sys.argv[1])
 manifest = json.loads((source / "frames.json").read_text())
 size = (manifest["width"], manifest["height"])
 capture_size = tuple(value * manifest["scale"] for value in size)
-destination = Path(__file__).resolve().parent.parent / "docs/images" / (sys.argv[2] if len(sys.argv) > 2 else "review-flow.gif")
+destination = Path(__file__).resolve().parent.parent / "docs/images" / "review-flow.gif"
 frames = []
 for entry in manifest["frames"]:
     with Image.open(source / entry["file"]) as original:

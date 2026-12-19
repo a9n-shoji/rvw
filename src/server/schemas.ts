@@ -56,7 +56,6 @@ export const openPullRequestSchema = z.object({
 export const pullRequestArchiveSchema = z.object({ archived: z.boolean() }).strict();
 
 export const resetSchema = z.object({ yes: z.boolean() });
-export const structureDeleteSchema = z.object({ expectedUpdatedAt: z.string().min(1).max(100) });
 
 export const themePreferenceSchema = z.object({ themePreference: z.enum(themePreferences) });
 export const pullRequestListQuerySchema = z.object({

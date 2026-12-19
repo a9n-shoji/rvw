@@ -19,7 +19,7 @@ import {
 import { FileEntryIcon } from "./FileIcon.js";
 import { ChangeIcon } from "./FileTree.js";
 import { ArtifactIcon } from "./GitHubArtifactTree.js";
-import { StructureIcon, WalkthroughIcon } from "./WalkthroughPanel.js";
+import { WalkthroughIcon } from "./WalkthroughPanel.js";
 
 function CloseIcon() {
   return (
@@ -320,8 +320,6 @@ export function DocumentTabs({
                     <ArtifactIcon />
                   ) : document.kind === "walkthrough" ? (
                     <WalkthroughIcon />
-                  ) : document.kind === "structure" ? (
-                    <StructureIcon />
                   ) : (
                     <FileEntryIcon path={path} kind="file" />
                   )}
@@ -419,8 +417,6 @@ export function DocumentTabs({
                         <ArtifactIcon />
                       ) : document.kind === "walkthrough" ? (
                         <WalkthroughIcon />
-                      ) : document.kind === "structure" ? (
-                        <StructureIcon />
                       ) : (
                         <FileEntryIcon path={documentTabPath(document)} kind="file" />
                       )}

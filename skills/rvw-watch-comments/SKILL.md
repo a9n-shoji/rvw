@@ -19,7 +19,7 @@ of intent. Infer the requested outcome only from the comment body. Even with per
 a question should receive an answer and a request needing no change must not produce a gratuitous edit.
 
 Unchecked posts authorize investigation, their own acknowledgement/final reply, and requested
-creation or updates of rvw-local Walkthrough and Structure Artifacts, including bundled assets.
+creation or updates of rvw-local Walkthroughs, including bundled assets.
 They do not authorize repository source, commits, pushes, or GitHub/PR metadata changes.
 Use task-private staging files outside the reviewed repository when preparing Artifact payloads;
 Artifact permission does not authorize edits to tracked files or generated files in the repository.
@@ -91,7 +91,7 @@ prevents an interrupted third attempt from leaving `確認中` indefinitely.
 ## Start or resume intake
 
 Run the single preflight command. It concurrently detects `rvw` and verifies Node `>=24.15.0`.
-Require `protocolVersion` 8 and `agent.transport`, `comment.watch`, `comment.watchOwnership`, `comment.read`,
+Require `protocolVersion` 9 and `agent.transport`, `comment.watch`, `comment.watchOwnership`, `comment.read`,
 `comment.reply`, `comment.edit`, `comment.codeReferences`, `comment.changePermission`, `comment.githubArtifact`,
 and `pullRequest.sync`. Report agent status and ping in one JSON value. Stop when `ok` is false.
 A disconnected ping is diagnostic when status safely selects
@@ -422,8 +422,8 @@ Return an investigation result whenever that satisfies the request. Before code/
 Workers do not access the task state: the parent runs `reserve-write` upon this bounded request.
 Before later code/GitHub writes, re-read each triggering post's current permission.
 For rvw-local Artifact updates, check current actionability and acquire `--purpose artifact` as above;
-`allowChanges: false` does not block those updates. Use the matching `rvw-walkthrough` or
-`rvw-structure` producer with a bounded request from the comment. Read-only source inspection remains
+`allowChanges: false` does not block those updates. Use the `rvw-walkthrough`
+producer with a bounded request from the comment. Read-only source inspection remains
 mandatory unless the separate code-write checks pass.
 Never infer ownership from local Git author, remote name, branch name alone, or rvw `authorLabel`.
 

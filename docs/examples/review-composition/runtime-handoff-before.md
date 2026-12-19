@@ -1,6 +1,6 @@
 対象は `c45bc91f4a0cfd071c3be3622eb6418059e236ff..a2f016c5e90886cce769aa0990c6a05c7ce02ae9` の PR 全体。参照座標は変更後の `a2f016c5e90886cce769aa0990c6a05c7ce02ae9` に統一する。プログラミング、TypeScript、Promise、HTTP、ローカルプロセスを知っている読み手に、日本語で説明する。
 
-> Regions 撤去前の比較評価記録です。本文の旧 presentation 案は評価時点の記録として残しています。現行の生成契約は protocol 6 と `rvw-structure` Skill を参照してください。
+> 過去の比較評価記録です。現行の生成契約は [review composition](../../../skills/rvw-review-compose/SKILL.md) を参照してください。
 
 推奨は、ファイル間のつながりを示す Structure 一つ、順序を追う Walkthrough 二つ、細部への直接参照。最初の入口には「終了中のプロセスがあっても、次の open が起動先を確定できるまで」を勧める。`src/cli/main.ts:594–633` のループに、既存プロセスへ依頼する場合と自分で起動を引き継ぐ場合が並び、変更の中心をすぐ確認できる。
 

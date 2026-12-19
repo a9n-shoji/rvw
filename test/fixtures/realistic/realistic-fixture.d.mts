@@ -4,7 +4,6 @@ import type {
   DocumentAvailability,
   PullRequest,
   ReviewComment,
-  Structure,
   TreeEntry,
   TreeEntryKind,
   Walkthrough,
@@ -24,11 +23,8 @@ export interface RealisticFixtureManifest {
   resolvedCommentCount: number;
   repliedThreadCount: number;
   walkthroughCount: number;
-  structureCount: number;
   rename: { oldPath: string; newPath: string; commentId: string };
   deleted: { path: string; commentId: string };
-  multiStructurePath: string;
-  originKinds: { entry: string; hub: string; terminal: string };
 }
 
 export interface RealisticRepositoryDocument {
@@ -49,7 +45,6 @@ export interface RealisticFixture {
   pullRequest: PullRequest;
   comments: ReviewComment[];
   walkthroughs: Walkthrough[];
-  structures: Structure[];
   manifest: RealisticFixtureManifest;
   repositoryRoot: string;
   repositoryEntriesAt(oid: string): TreeEntry[];

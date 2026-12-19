@@ -6,18 +6,12 @@ import type {
   CommentPlacementDestination,
   CommentTarget,
   DeletedWalkthrough,
-  DeletedStructure,
   DocumentContent,
   DocumentRef,
-  FileStructureReference,
-  FileStructureReferenceIndex,
   PullRequest,
   PullRequestSummary,
   ReviewComment,
   SearchResponse,
-  Structure,
-  StructureSourceResolution,
-  StructureSummary,
   TreeEntry,
   Walkthrough,
   SourceReferenceResolution,
@@ -142,7 +136,6 @@ export interface ChangeSequenceResponse {
     pullRequestContent: number;
     comments: number;
     walkthroughs: number;
-    structures: number;
     githubArtifacts: number;
   };
 }
@@ -190,30 +183,6 @@ export interface WalkthroughReferenceResolutionResponse {
 
 export interface DeleteWalkthroughResponse {
   deleted: DeletedWalkthrough;
-}
-
-export interface StructuresResponse {
-  structures: StructureSummary[];
-}
-
-export interface FileStructureReferencesResponse {
-  references: FileStructureReference[];
-}
-
-export interface FileStructureReferenceIndexResponse {
-  index: FileStructureReferenceIndex;
-}
-
-export interface StructureResponse {
-  structure: Structure;
-}
-
-export interface StructureSourceResolutionResponse {
-  resolution: StructureSourceResolution;
-}
-
-export interface DeleteStructureResponse {
-  deleted: DeletedStructure;
 }
 
 export interface PlacementResponse {

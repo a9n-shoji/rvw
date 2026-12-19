@@ -45,7 +45,6 @@ import type {
   CommentPlacement,
   DocumentContent,
   DocumentRef,
-  FileStructureReference,
   ReviewComment,
   SourceReferenceFileTarget,
 } from "../../domain/models.js";
@@ -102,7 +101,6 @@ import { CommentIcon, InlineCommentComposer } from "./CommentComposer.js";
 import { CommentThread } from "./CommentThread.js";
 import { ErrorNotice } from "./ErrorNotice.js";
 import { FileEntryIcon } from "./FileIcon.js";
-import { FileStructureReferencesButton } from "./FileStructureReferencesButton.js";
 import { MarkdownImagePlaceholder } from "./MarkdownImagePlaceholder.js";
 import { MarkdownImage } from "./MarkdownImage.js";
 import { PreviewMarkdownTable } from "./MarkdownTable.js";
@@ -1008,8 +1006,6 @@ export function DocumentViewer({
   selectedOid,
   oldOid,
   pullRequestContentFingerprint,
-  structureFingerprint,
-  structuresLoaded,
   activeDocument,
   displayMode,
   diffStyle,
@@ -1030,7 +1026,6 @@ export function DocumentViewer({
   onOpenLatestReferenceFile,
   onOpenSelectedRangeFile,
   onReresolveSourceReference,
-  onOpenStructureReference,
   onOpenDefinition,
 }: {
   onOpenDefinition: (target: NavigationTarget, right: boolean) => void;
@@ -1040,8 +1035,6 @@ export function DocumentViewer({
   selectedOid: string;
   oldOid: string | null;
   pullRequestContentFingerprint: string | undefined;
-  structureFingerprint: string;
-  structuresLoaded: boolean;
   activeDocument: ActiveDocument;
   displayMode: DisplayMode;
   diffStyle: "unified" | "split";
@@ -1066,7 +1059,6 @@ export function DocumentViewer({
   onOpenLatestReferenceFile: (target: SourceReferenceFileTarget) => void;
   onOpenSelectedRangeFile: () => void;
   onReresolveSourceReference: (context: ReferenceDocumentContext) => Promise<string | null>;
-  onOpenStructureReference: (reference: FileStructureReference, openInRightPane: boolean) => void;
 }) {
   if (
     activeDocument.kind !== "repository-file" &&
@@ -2120,16 +2112,6 @@ export function DocumentViewer({
       <CommentIcon />
     </button>
   );
-  const fileStructureReferencesButton =
-    fileLevelRef?.kind === "repository-file" ? (
-      <FileStructureReferencesButton
-        pullRequestId={pullRequestId}
-        fileRef={fileLevelRef}
-        structureFingerprint={structureFingerprint}
-        structuresLoaded={structuresLoaded}
-        onSelect={onOpenStructureReference}
-      />
-    ) : null;
   const selectedRangeFileButton = referenceDisplay ? (
     <button
       type="button"
@@ -2145,7 +2127,6 @@ export function DocumentViewer({
   const fileHeaderActions = (
     <span className="diff-header-file-actions">
       {selectedRangeFileButton}
-      {fileStructureReferencesButton}
       {fileCommentButton}
     </span>
   );
@@ -2321,8 +2302,6 @@ export function DocumentViewer({
     referenceStaleness
       ? activeDocument.referenceContext
       : null;
-  const referenceOriginLabel =
-    staleReference?.origin.kind === "structure" ? "Structure" : "Walkthrough";
   const reresolveReference = async (context: ReferenceDocumentContext): Promise<void> => {
     setReferenceResolutionPending(true);
     setReferenceResolutionError(null);
@@ -2342,11 +2321,9 @@ export function DocumentViewer({
           <div>
             <strong>
               {referenceStaleness.originMissing
-                ? referenceStaleness.originKind === "structure"
-                  ? "Structureの参照元claimが削除されています"
-                  : "Walkthroughの参照元が削除されています"
+                ? "Walkthroughの参照元が削除されています"
                 : referenceStaleness.originChanged
-                  ? `${referenceOriginLabel}が更新されています${
+                  ? `Walkthroughが更新されています${
                       referenceStaleness.headChanged
                         ? ` · 解決時 ${staleReference.latestHeadOid.slice(0, 8)} → 現在 ${latestHeadOid.slice(0, 8)}`
                         : ""
@@ -2361,8 +2338,8 @@ export function DocumentViewer({
                 ? "このコードは削除された参照元から最後に解決された状態です。"
                 : referenceStaleness.originChanged
                   ? referenceStaleness.headChanged
-                    ? `このコード参照は${referenceOriginLabel}とPRの更新前に解決されています。`
-                    : `このコード参照は${referenceOriginLabel}の更新前に解決されています。`
+                    ? "このコード参照はWalkthroughとPRの更新前に解決されています。"
+                    : "このコード参照はWalkthroughの更新前に解決されています。"
                   : "このコード参照はPR更新前に解決されています。"}
               {referenceResolutionError ? ` ${referenceResolutionError}` : ""}
             </span>

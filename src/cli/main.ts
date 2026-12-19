@@ -8,11 +8,6 @@ import openBrowser from "open";
 import { z } from "zod";
 import { createRuntime, type Runtime } from "../application/runtime.js";
 import { databasePathConfiguration } from "../infrastructure/db/database.js";
-import {
-  projectTopologyStructure,
-  structureAuthoringWarnings,
-  type StructureGraphContent,
-} from "../domain/structure-projection.js";
 import { SkillInstaller, type SkillPlatform } from "../infrastructure/skills/skill-installer.js";
 import {
   APP_VERSION,
@@ -67,9 +62,6 @@ import {
   commentReplyInputSchema,
   commentWatchOptionsSchema,
   pullRequestSyncInputSchema,
-  structureContentInputSchema,
-  structurePublishInputSchema,
-  structureUpdateInputSchema,
   walkthroughPublishInputSchema,
   walkthroughListOptionsSchema,
   walkthroughUpdateInputSchema,
@@ -107,11 +99,6 @@ export function viewerLaunchOptions(command: Command): ViewerLaunchOptions {
 
 function writeJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value)}\n`);
-}
-
-function structureAuthoringFeedback(structure: StructureGraphContent) {
-  const layout = projectTopologyStructure(structure).diagnostics;
-  return { layout, warnings: structureAuthoringWarnings(layout) };
 }
 
 function writeJsonSequence(value: unknown): void {
@@ -1020,13 +1007,6 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           "pullRequest.sync",
           "pullRequest.list",
           "pullRequest.archive",
-          "structure.list",
-          "structure.read",
-          "structure.preview",
-          "structure.presentation",
-          "structure.publish",
-          "structure.update",
-          "structure.delete",
           "walkthrough.list",
           "walkthrough.read",
           "walkthrough.publish",
@@ -1283,7 +1263,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
         writeOutput(
           options,
           result,
-          `削除対象: コメント${preview.counts.comments}、返信${preview.counts.posts}、コメント内コード参照${preview.counts.commentReferences}、対象${preview.counts.targets}、Walkthrough${preview.counts.walkthroughs}、Walkthroughコード参照${preview.counts.walkthroughReferences}、Structure${preview.counts.structures}、GitHub Artifactsのキャッシュ${preview.counts.githubArtifacts}件、Git ref${preview.counts.gitRefs}\n続行するには --yes を指定してください。`,
+          `削除対象: コメント${preview.counts.comments}、返信${preview.counts.posts}、コメント内コード参照${preview.counts.commentReferences}、対象${preview.counts.targets}、Walkthrough${preview.counts.walkthroughs}、Walkthroughコード参照${preview.counts.walkthroughReferences}、GitHub Artifactsのキャッシュ${preview.counts.githubArtifacts}件、Git ref${preview.counts.gitRefs}\n続行するには --yes を指定してください。`,
         );
         process.exitCode = 2;
         return;
@@ -1301,120 +1281,6 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
     });
 
   const comment = program.command("comment").description("保存済みコメントを操作");
-
-  const structure = program.command("structure").description("source anchor付きStructureを管理");
-  structure
-    .command("preview")
-    .requiredOption("--stdin", "stdinからJSONを読む")
-    .requiredOption("--json", "JSONで出力")
-    .description("Structure contentを保存せずcanonical initial layoutで検査")
-    .action(async () => {
-      const content = structureContentInputSchema.parse(await readStdinJson());
-      writeJson({ ok: true, ...structureAuthoringFeedback(content) });
-    });
-
-  structure
-    .command("publish")
-    .requiredOption("--stdin", "stdinからJSONを読む")
-    .requiredOption("--json", "JSONで出力")
-    .description("Structureを登録（viewerは開かずnavigationも変更しない）")
-    .action(async () => {
-      const input = structurePublishInputSchema.parse(await readStdinJson());
-      const published = await callService(
-        "structure.publish",
-        input,
-        async () => await getRuntime().service.publishStructure(input),
-      );
-      const warnings = structureAuthoringFeedback(published).warnings;
-      writeJson({ ok: true, structure: published, ...(warnings.length > 0 ? { warnings } : {}) });
-    });
-
-  structure
-    .command("get")
-    .argument("<structure-uri>")
-    .requiredOption("--json", "JSONで出力")
-    .description("Structureの現在内容を取得")
-    .action(async (uri: string) => {
-      const result = await callService("structure.get", { uri }, () =>
-        getRuntime().service.getStructureByUri(uri),
-      );
-      writeJson({ ok: true, ...result });
-    });
-
-  structure
-    .command("list")
-    .argument("<pull-request>")
-    .requiredOption("--json", "JSONで出力")
-    .description("Pull RequestのStructure一覧とstable URIを取得")
-    .action(async (reference: string) => {
-      const result = await callService("structure.list", { reference }, () =>
-        getRuntime().service.listStructuresByReference(reference),
-      );
-      writeJson({ ok: true, ...result });
-    });
-
-  structure
-    .command("update")
-    .argument("<structure-uri>")
-    .requiredOption("--stdin", "stdinからJSONを読む")
-    .requiredOption("--json", "JSONで出力")
-    .description("Structureを同じ参照のまま完全置換")
-    .action(async (uri: string) => {
-      const content = structureUpdateInputSchema.parse(await readStdinJson());
-      const updated = await callService(
-        "structure.update",
-        { uri, content },
-        async () => await getRuntime().service.updateStructure(uri, content),
-      );
-      const warnings = structureAuthoringFeedback(updated).warnings;
-      writeJson({ ok: true, structure: updated, ...(warnings.length > 0 ? { warnings } : {}) });
-    });
-
-  structure
-    .command("delete")
-    .argument("<structure-uri>")
-    .option("--yes", "不可逆な削除を確認")
-    .option("--expected-updated-at <timestamp>", "previewで取得したupdatedAt")
-    .requiredOption("--json", "JSONで出力")
-    .description("Structureを削除")
-    .action(
-      async (
-        uri: string,
-        options: OutputOptions & { yes?: boolean; expectedUpdatedAt?: string },
-      ) => {
-        if (!options.yes) {
-          const preview = await callService("structure.delete.preview", { uri }, () =>
-            getRuntime().service.getStructureDeletePreview(uri),
-          );
-          writeJson({
-            ok: false,
-            error: {
-              code: "STRUCTURE_DELETE_CONFIRMATION_REQUIRED",
-              message: "structure deleteには--yesが必要です。",
-              suggestions: [
-                `rvw structure delete ${uri} --yes --expected-updated-at '${preview.structure.updatedAt}' --json`,
-              ],
-            },
-            ...preview,
-          });
-          process.exitCode = 2;
-          return;
-        }
-        if (!options.expectedUpdatedAt) {
-          throw new RvwError(
-            "INVALID_INPUT",
-            "confirmed structure deleteにはpreviewのexpectedUpdatedAtが必要です。",
-            { suggestions: [`rvw structure delete ${uri} --json で現在値を確認してください。`] },
-          );
-        }
-        const deleted = await callService(
-          "structure.delete",
-          { uri, expectedUpdatedAt: options.expectedUpdatedAt, confirmed: true },
-          () => getRuntime().service.deleteStructureByUri(uri, options.expectedUpdatedAt!),
-        );
-        writeJson({ ok: true, deleted });
-      },
-    );
 
   const walkthrough = program.command("walkthrough").description("コード参照付きwalkthroughを管理");
   walkthrough

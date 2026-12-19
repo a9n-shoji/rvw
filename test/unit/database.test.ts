@@ -6,11 +6,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { githubArtifactDetail } from "../../src/domain/github-artifact.js";
 import { RvwDatabase } from "../../src/infrastructure/db/database.js";
-import {
-  MAX_STRUCTURE_PAYLOAD_BYTES,
-  MAX_STRUCTURE_PRIMARY_BACKBONE_NODES,
-} from "../../src/shared/constants.js";
 
 function openDatabaseInChildProcess(
   filePath: string,
@@ -300,185 +297,99 @@ describe("RvwDatabase", () => {
     db.close();
   });
 
-  it("upgrades saved v5 Regions without changing graph identity or other review tables", () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-remove-regions-"));
+  it("removes only Structure storage when upgrading an existing review", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-remove-structures-"));
     const filePath = path.join(directory, "rvw.db");
-    const oldMigrations = path.join(directory, "migrations");
-    mkdirSync(oldMigrations);
+    const migrationsDirectory = path.join(directory, "migrations");
+    mkdirSync(migrationsDirectory);
     for (const file of readdirSync("migrations").filter(
-      (name) => name.endsWith(".sql") && (name < "023" || name === "024_pull_request_archive.sql"),
+      (name) => name.endsWith(".sql") && name < "031",
     )) {
-      writeFileSync(path.join(oldMigrations, file), readFileSync(path.join("migrations", file)));
+      writeFileSync(
+        path.join(migrationsDirectory, file),
+        readFileSync(path.join("migrations", file)),
+      );
     }
-    const old = new RvwDatabase({ filePath, migrationsDirectory: oldMigrations });
+    const old = new RvwDatabase({ filePath, migrationsDirectory });
     const pr = old.upsertPullRequest(
       github,
       { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
-      "c".repeat(40),
+      github.baseOid,
     );
-    legacyComment(filePath, {
-      pullRequestId: pr.id,
-      createdHeadOid: github.headOid,
-      target: { kind: "pull-request" },
-      body: "Keep this feedback",
-    });
-    old.createWalkthrough({
+    const walkthrough = old.createWalkthrough({
       pullRequestId: pr.id,
       sourceOid: github.headOid,
-      title: "Keep this explanation",
-      body: "Unrelated reading",
+      title: "Entry point",
+      body: "[Handler](rvw-ref:handler)",
       diagramBindings: {},
-      references: [],
+      references: [
+        {
+          id: "handler",
+          label: "Handler",
+          path: "app.ts",
+          startLine: 1,
+          endLine: 2,
+          description: null,
+        },
+      ],
     });
-    const node = {
-      id: "entry",
-      label: "Entry",
-      description: null,
-      kind: null,
-      notation: "plain" as const,
-      anchor: { path: "src/entry.ts", startLine: 1, endLine: 2 },
-    };
-    const saved = [
-      null,
-      { thesis: "Start here", startNodeId: "entry", primaryBackbone: null },
-      {
-        thesis: "Read this relation",
-        startNodeId: "entry",
-        primaryBackbone: { edgeIds: ["calls"] },
+    const thread = old.createComment({
+      pullRequestId: pr.id,
+      createdHeadOid: github.headOid,
+      target: {
+        kind: "walkthrough",
+        walkthroughId: walkthrough.id,
+        walkthroughTitle: walkthrough.title,
+        sourceDocumentHash: "a".repeat(64),
+        quotedText: null,
+        startLine: null,
+        endLine: null,
       },
-    ].map((presentation, index) =>
-      old.createStructure({
-        pullRequestId: pr.id,
-        sourceOid: github.headOid,
-        title: `Map ${index}`,
-        scope: "Upgrade preserves exact facts",
-        originNodeId: "entry",
-        nodes: presentation?.primaryBackbone ? [node, { ...node, id: "target" }] : [node],
-        edges: presentation?.primaryBackbone
-          ? [
-              {
-                id: "calls",
-                from: "entry",
-                to: "target",
-                label: "calls",
-                directed: true,
-                anchors: [{ path: "src/entry.ts", startLine: null, endLine: null }],
-              },
-            ]
-          : [],
-        presentation,
-        idempotencyKey: `legacy-${index}`,
-        idempotencyRequestHash: `legacy-request-${index}`,
-      }),
-    );
+      body: "Keep this feedback",
+      allowChanges: true,
+    });
+    const artifact = githubArtifactDetail({
+      number: 1,
+      name: "Report",
+      type: "markdown",
+      body: "Result",
+      commitOid: github.headOid,
+      creator: "author",
+      updatedAt: github.updatedAt,
+    });
+    old.replaceGitHubArtifacts(pr.id, [], [artifact]);
+    const revisions = old.getRevisionSnapshot();
     old.close();
+
     const raw = new DatabaseSync(filePath);
-    for (const structure of saved) {
-      const row = raw
-        .prepare("SELECT graph_json FROM structures WHERE id = ?")
-        .get(structure.id) as { graph_json: string };
-      const graph = JSON.parse(row.graph_json) as { presentation: Record<string, unknown> | null };
-      if (graph.presentation)
-        graph.presentation.regions = [
-          { id: "entry-region", label: "Entry", summary: "Legacy grouping", nodeIds: ["entry"] },
-        ];
-      raw
-        .prepare("UPDATE structures SET graph_json = ? WHERE id = ?")
-        .run(JSON.stringify(graph), structure.id);
-      raw
-        .prepare("INSERT INTO structure_retired_region_ids VALUES (?, ?, ?)")
-        .run(structure.id, "retired-region", structure.updatedAt);
-      raw
-        .prepare("INSERT INTO structure_retired_node_ids VALUES (?, ?, ?)")
-        .run(structure.id, "retired-node", structure.updatedAt);
-      raw
-        .prepare("INSERT INTO structure_retired_edge_ids VALUES (?, ?, ?)")
-        .run(structure.id, "retired-edge", structure.updatedAt);
-    }
-    const tableNames = (
-      raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]
-    )
-      .map(({ name }) => name)
-      .filter(
-        (name) =>
-          ![
-            "schema_migrations",
-            "sqlite_sequence",
-            "structures",
-            "structure_retired_region_ids",
-          ].includes(name),
-      );
-    const before = tableNames.map((name) => raw.prepare(`SELECT * FROM "${name}"`).all());
+    raw
+      .prepare("INSERT INTO structures VALUES ('map', ?, ?, 'Title', 'Scope', '{}', ?, ?)")
+      .run(pr.id, github.headOid, github.createdAt, github.updatedAt);
+    raw.exec(`
+      INSERT INTO structure_retired_node_ids VALUES ('map', 'node', '2026-01-01');
+      INSERT INTO structure_retired_edge_ids VALUES ('map', 'edge', '2026-01-01');
+      INSERT INTO structure_publish_idempotency VALUES ('key', 'hash', 'map', '2026-01-01');
+      UPDATE app_meta SET value = '1' WHERE key = 'revision_structures';
+    `);
     raw.close();
-    const upgraded = new RvwDatabase({ filePath, migrationsDirectory: "./migrations" });
-    saved.forEach((structure) => expect(upgraded.getStructure(structure.id)).toEqual(structure));
+
+    const upgraded = new RvwDatabase({ filePath });
+    expect(upgraded.getPullRequest(pr.id)).toEqual(pr);
+    expect(upgraded.getWalkthrough(walkthrough.id)).toEqual(walkthrough);
+    expect(upgraded.getComment(thread.id)).toEqual(thread);
+    expect(upgraded.getGitHubArtifact(pr.id, artifact.id)).toEqual(artifact);
+    expect(upgraded.getRevisionSnapshot()).toEqual(revisions);
     upgraded.close();
+
     const verified = new DatabaseSync(filePath);
     expect(
-      tableNames.map((name) =>
-        verified
-          .prepare(`SELECT * FROM "${name}"`)
-          .all()
-          .filter((row) => name !== "app_meta" || row.key !== "revision_github_artifacts")
-          .map((row) => {
-            if (name === "comment_posts") {
-              expect(row.allow_changes).toBe(0);
-              const { allow_changes: _permission, ...legacyRow } = row;
-              void _permission;
-              return legacyRow;
-            }
-            if (name !== "comment_targets") return row;
-            expect(row.html_anchor).toBeNull();
-            expect(row.artifact_id).toBeNull();
-            expect(row.artifact_name).toBeNull();
-            const legacyRow = { ...row };
-            delete legacyRow.html_anchor;
-            delete legacyRow.artifact_id;
-            delete legacyRow.artifact_name;
-            return legacyRow;
-          }),
-      ),
-    ).toEqual(before);
+      verified.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'structure%'").all(),
+    ).toEqual([]);
     expect(
-      verified
-        .prepare("SELECT name FROM sqlite_master WHERE name = 'structure_retired_region_ids'")
-        .get(),
+      verified.prepare("SELECT value FROM app_meta WHERE key = 'revision_structures'").get(),
     ).toBeUndefined();
-    for (const row of verified.prepare("SELECT graph_json FROM structures").all()) {
-      expect(String(row.graph_json)).not.toContain('"regions"');
-    }
+    expect(verified.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     verified.close();
-    const current = new RvwDatabase({ filePath, migrationsDirectory: "./migrations" });
-    for (const structure of saved) {
-      const input = { ...structure, title: `${structure.title} updated` };
-      expect(current.updateStructure(structure.id, structure.updatedAt, input).title).toBe(
-        input.title,
-      );
-      const latest = current.getStructure(structure.id)!;
-      expect(() =>
-        current.updateStructure(latest.id, latest.updatedAt, {
-          ...latest,
-          nodes: [...latest.nodes, { ...node, id: "retired-node" }],
-        }),
-      ).toThrow(/再利用/);
-      expect(() =>
-        current.updateStructure(latest.id, latest.updatedAt, {
-          ...latest,
-          edges: [
-            ...latest.edges,
-            {
-              id: "retired-edge",
-              from: "entry",
-              to: "entry",
-              label: "loops",
-              directed: true,
-              anchors: [],
-            },
-          ],
-        }),
-      ).toThrow(/再利用/);
-    }
-    current.close();
   });
 
   it("serializes the same pending migration across concurrent processes", async () => {
@@ -774,28 +685,6 @@ describe("RvwDatabase", () => {
       diagramBindings: {},
       references: [],
     });
-    const structure = database.createStructure({
-      pullRequestId: newer.id,
-      sourceOid: newerGithub.headOid,
-      title: "Architecture space",
-      scope: "The bounded relationship under review.",
-      originNodeId: "entry",
-      presentation: null,
-      nodes: [
-        {
-          id: "entry",
-          label: "Entry",
-          description: null,
-          kind: null,
-          notation: "plain",
-          anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-        },
-      ],
-      edges: [],
-      idempotencyKey: "summary-structure",
-      idempotencyRequestHash: "summary-structure-request",
-    });
-    expect(structure.nodes[0]?.notation).toBe("plain");
 
     expect(unresolved.resolvedAt).toBeNull();
     expect(database.listPullRequestSummaries(0, 1)).toEqual({
@@ -815,7 +704,6 @@ describe("RvwDatabase", () => {
           unresolvedCommentCount: 1,
           resolvedCommentCount: 1,
           walkthroughCount: 1,
-          structureCount: 1,
         },
       ],
       total: 2,
@@ -827,7 +715,6 @@ describe("RvwDatabase", () => {
           unresolvedCommentCount: 0,
           resolvedCommentCount: 0,
           walkthroughCount: 0,
-          structureCount: 0,
         },
       ],
       total: 2,
@@ -836,560 +723,6 @@ describe("RvwDatabase", () => {
       items: [{ pullRequestId: closed.id, githubState: "CLOSED" }],
       total: 3,
     });
-    database.close();
-  });
-
-  it("persists Structure presentation and normalizes only a legacy missing value to null", () => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-structure-presentation-db-"));
-    const filePath = path.join(directory, "rvw.db");
-    const database = new RvwDatabase({ filePath, migrationsDirectory: "./migrations" });
-    const pullRequest = database.upsertPullRequest(
-      github,
-      { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
-      "c".repeat(40),
-    );
-    const structure = database.createStructure({
-      pullRequestId: pullRequest.id,
-      sourceOid: github.headOid,
-      title: "Presented behavior",
-      scope: "A persisted authorial presentation.",
-      originNodeId: "entry",
-      nodes: [
-        {
-          id: "entry",
-          label: "Entry",
-          description: null,
-          kind: null,
-          notation: "plain",
-          anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-        },
-        {
-          id: "effect",
-          label: "Effect",
-          description: null,
-          kind: null,
-          notation: "database",
-          anchor: null,
-        },
-        {
-          id: "audit",
-          label: "Audit",
-          description: null,
-          kind: null,
-          notation: "component",
-          anchor: null,
-        },
-      ],
-      edges: [
-        {
-          id: "entry-effect",
-          from: "entry",
-          to: "effect",
-          label: "persists",
-          directed: true,
-          anchors: [],
-        },
-        {
-          id: "effect-audit",
-          from: "effect",
-          to: "audit",
-          label: "records",
-          directed: true,
-          anchors: [],
-        },
-        {
-          id: "entry-effect-parallel",
-          from: "entry",
-          to: "effect",
-          label: "also persists",
-          directed: true,
-          anchors: [],
-        },
-        {
-          id: "effect-entry-reverse",
-          from: "effect",
-          to: "entry",
-          label: "reports",
-          directed: true,
-          anchors: [],
-        },
-        {
-          id: "audit-self-loop",
-          from: "audit",
-          to: "audit",
-          label: "rechecks",
-          directed: true,
-          anchors: [],
-        },
-      ],
-      presentation: {
-        thesis: "Follow the entrypoint into its persisted effect.",
-        startNodeId: "entry",
-        primaryBackbone: {
-          edgeIds: ["effect-entry-reverse", "effect-audit"],
-        },
-      },
-      idempotencyKey: "structure-presentation",
-      idempotencyRequestHash: "structure-presentation-request",
-    });
-    expect(structure.presentation).toMatchObject({
-      primaryBackbone: { edgeIds: ["effect-audit", "effect-entry-reverse"] },
-    });
-    expect(database.getStructure(structure.id)?.presentation).toEqual(structure.presentation);
-    const startOnlyPresentation = {
-      thesis: "Begin at the effect without inventing a path or grouping.",
-      startNodeId: "effect",
-      primaryBackbone: null,
-    };
-    const startOnly = database.createStructure({
-      pullRequestId: pullRequest.id,
-      sourceOid: structure.sourceOid,
-      title: "Start-only presentation",
-      scope: "An authorial claim and attention anchor over topology-derived geometry.",
-      originNodeId: structure.originNodeId,
-      nodes: structure.nodes,
-      edges: structure.edges,
-      presentation: startOnlyPresentation,
-      idempotencyKey: "structure-start-only-presentation",
-      idempotencyRequestHash: "structure-start-only-presentation-request",
-    });
-    expect(database.getStructure(startOnly.id)?.presentation).toEqual(startOnlyPresentation);
-    database.close();
-
-    const raw = new DatabaseSync(filePath);
-    const row = raw.prepare("SELECT graph_json FROM structures WHERE id = ?").get(structure.id) as {
-      graph_json: string;
-    };
-    const canonicalGraph = JSON.parse(row.graph_json) as Record<string, unknown>;
-    const legacyGraph = { ...canonicalGraph };
-    delete legacyGraph.presentation;
-    raw
-      .prepare("UPDATE structures SET graph_json = ? WHERE id = ?")
-      .run(JSON.stringify(legacyGraph), structure.id);
-    raw.close();
-
-    const reopened = new RvwDatabase({ filePath, migrationsDirectory: "./migrations" });
-    expect(reopened.getStructure(structure.id)?.presentation).toBeNull();
-    reopened.close();
-
-    const presentation = structure.presentation!;
-    const corruptionCases: Array<[string, unknown]> = [
-      ["missing required keys", {}],
-      ["unknown presentation key", { ...presentation, coordinates: [] }],
-      ["empty thesis", { ...presentation, thesis: "" }],
-      ["non-canonical thesis", { ...presentation, thesis: ` ${presentation.thesis}` }],
-      ["overlong thesis", { ...presentation, thesis: "t".repeat(1_001) }],
-      ["dangling start node", { ...presentation, startNodeId: "missing" }],
-      [
-        "obsolete primarySpine field",
-        {
-          thesis: presentation.thesis,
-          startNodeId: presentation.startNodeId,
-          primarySpine: { nodeIds: ["entry", "effect"], edgeIds: ["entry-effect"] },
-        },
-      ],
-      [
-        "unknown backbone key",
-        {
-          ...presentation,
-          primaryBackbone: { ...presentation.primaryBackbone, emphasis: "high" },
-        },
-      ],
-      [
-        "empty backbone",
-        {
-          ...presentation,
-          primaryBackbone: { edgeIds: [] },
-        },
-      ],
-      [
-        "duplicate backbone Edge",
-        {
-          ...presentation,
-          primaryBackbone: { edgeIds: ["entry-effect", "entry-effect"] },
-        },
-      ],
-      [
-        "dangling backbone Edge",
-        {
-          ...presentation,
-          primaryBackbone: { edgeIds: ["missing"] },
-        },
-      ],
-      [
-        "start outside backbone",
-        {
-          ...presentation,
-          startNodeId: "audit",
-          primaryBackbone: { edgeIds: ["entry-effect"] },
-        },
-      ],
-      [
-        "disconnected backbone",
-        {
-          ...presentation,
-          primaryBackbone: { edgeIds: ["entry-effect", "audit-self-loop"] },
-        },
-      ],
-      [
-        "self-loop-only backbone",
-        {
-          ...presentation,
-          startNodeId: "audit",
-          primaryBackbone: { edgeIds: ["audit-self-loop"] },
-        },
-      ],
-    ];
-    const invalid = new DatabaseSync(filePath);
-    const invalidReopened = new RvwDatabase({ filePath, migrationsDirectory: "./migrations" });
-    const boundaryLegacyGraph = structuredClone(legacyGraph);
-    const boundaryLegacyNodes = boundaryLegacyGraph.nodes as Array<Record<string, unknown>>;
-    boundaryLegacyNodes[0]!.description = "";
-    const boundaryBaseSize = Buffer.byteLength(JSON.stringify(boundaryLegacyGraph), "utf8");
-    boundaryLegacyNodes[0]!.description = "x".repeat(
-      MAX_STRUCTURE_PAYLOAD_BYTES - boundaryBaseSize,
-    );
-    const boundaryLegacyJson = JSON.stringify(boundaryLegacyGraph);
-    expect(Buffer.byteLength(boundaryLegacyJson, "utf8")).toBe(MAX_STRUCTURE_PAYLOAD_BYTES);
-    invalid
-      .prepare("UPDATE structures SET graph_json = ? WHERE id = ?")
-      .run(boundaryLegacyJson, structure.id);
-    expect(invalidReopened.getStructure(structure.id)?.presentation).toBeNull();
-
-    for (const [label, corruptPresentation] of corruptionCases) {
-      invalid
-        .prepare("UPDATE structures SET graph_json = ? WHERE id = ?")
-        .run(
-          JSON.stringify({ ...canonicalGraph, presentation: corruptPresentation }),
-          structure.id,
-        );
-      expect(() => invalidReopened.getStructure(structure.id), label).toThrowError(
-        expect.objectContaining({ code: "DATABASE_ERROR" }),
-      );
-    }
-    const graphCorruptionCases: Array<[string, (graph: Record<string, unknown>) => void]> = [
-      [
-        "duplicate Node ID",
-        (graph) => {
-          const nodes = graph.nodes as Array<Record<string, unknown>>;
-          nodes.push(structuredClone(nodes[0]!));
-        },
-      ],
-      [
-        "missing origin Node",
-        (graph) => {
-          graph.originNodeId = "missing";
-        },
-      ],
-      [
-        "unanchored origin Node",
-        (graph) => {
-          const nodes = graph.nodes as Array<Record<string, unknown>>;
-          nodes[0]!.anchor = null;
-        },
-      ],
-      [
-        "duplicate exact-backbone Edge ID",
-        (graph) => {
-          const edges = graph.edges as Array<Record<string, unknown>>;
-          const backboneEdge = edges.find((edge) => edge.id === "effect-entry-reverse")!;
-          edges.push({ ...structuredClone(backboneEdge), label: "duplicate identity" });
-        },
-      ],
-      [
-        "dangling Edge endpoint",
-        (graph) => {
-          const edges = graph.edges as Array<Record<string, unknown>>;
-          edges[0]!.to = "missing";
-        },
-      ],
-    ];
-    for (const [label, corrupt] of graphCorruptionCases) {
-      const corruptGraph = structuredClone(canonicalGraph);
-      corrupt(corruptGraph);
-      invalid
-        .prepare("UPDATE structures SET graph_json = ? WHERE id = ?")
-        .run(JSON.stringify(corruptGraph), structure.id);
-      expect(() => invalidReopened.getStructure(structure.id), label).toThrowError(
-        expect.objectContaining({ code: "DATABASE_ERROR" }),
-      );
-    }
-    for (const legacyPresentation of ["null", "missing"] as const) {
-      const oversizedGraph = structuredClone(canonicalGraph);
-      const oversizedNodes = oversizedGraph.nodes as Array<Record<string, unknown>>;
-      oversizedNodes[0]!.description = "x".repeat(MAX_STRUCTURE_PAYLOAD_BYTES);
-      if (legacyPresentation === "null") oversizedGraph.presentation = null;
-      else delete oversizedGraph.presentation;
-      invalid
-        .prepare("UPDATE structures SET graph_json = ? WHERE id = ?")
-        .run(JSON.stringify(oversizedGraph), structure.id);
-      expect(
-        () => invalidReopened.getStructure(structure.id),
-        `oversized ${legacyPresentation} presentation graph`,
-      ).toThrowError(expect.objectContaining({ code: "DATABASE_ERROR" }));
-    }
-    invalidReopened.close();
-    invalid.close();
-  });
-
-  it("bounds persisted backbones by derived Nodes and exact Edges", () => {
-    expect(MAX_STRUCTURE_PRIMARY_BACKBONE_NODES).toBe(12);
-    const database = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
-    const pullRequest = database.upsertPullRequest(
-      github,
-      { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
-      "c".repeat(40),
-    );
-    const createWithBackbone = (nodeCount: number, idempotencySuffix = String(nodeCount)) => {
-      const nodes = Array.from({ length: nodeCount }, (_, index) => ({
-        id: `node-${index + 1}`,
-        label: `Node ${index + 1}`,
-        description: null,
-        kind: null,
-        notation: "plain" as const,
-        anchor: index === 0 ? { path: "src/entry.ts", startLine: 1, endLine: 1 } : null,
-      }));
-      const edges = Array.from({ length: nodeCount - 1 }, (_, index) => ({
-        id: `edge-${index + 1}`,
-        from: `node-${index + 1}`,
-        to: `node-${index + 2}`,
-        label: "leads to",
-        directed: true,
-        anchors: [],
-      }));
-      return database.createStructure({
-        pullRequestId: pullRequest.id,
-        sourceOid: github.headOid,
-        title: "Bounded explanation backbone",
-        scope: "The first-grasp backbone through one bounded relationship space.",
-        originNodeId: "node-1",
-        nodes,
-        edges,
-        presentation: {
-          thesis: "Grasp this compact backbone before exploring the remaining graph.",
-          startNodeId: "node-1",
-          primaryBackbone: {
-            edgeIds: edges.map(({ id }) => id),
-          },
-        },
-        idempotencyKey: `structure-primary-backbone-${idempotencySuffix}`,
-        idempotencyRequestHash: `structure-primary-backbone-request-${idempotencySuffix}`,
-      });
-    };
-
-    expect(createWithBackbone(12).presentation?.primaryBackbone?.edgeIds).toHaveLength(11);
-    const revisionBeforeInvalidCreate = database.getDomainRevisions().structures;
-    expect(() => createWithBackbone(13)).toThrowError(
-      expect.objectContaining({ code: "DATABASE_ERROR" }),
-    );
-    expect(database.listStructures(pullRequest.id)).toHaveLength(1);
-    expect(database.getDomainRevisions().structures).toBe(revisionBeforeInvalidCreate);
-
-    const recoveredWithSameIdempotencyKey = createWithBackbone(2, "13");
-    expect(recoveredWithSameIdempotencyKey.presentation?.primaryBackbone?.edgeIds).toHaveLength(1);
-    expect(database.listStructures(pullRequest.id)).toHaveLength(2);
-    expect(database.getDomainRevisions().structures).toBe(revisionBeforeInvalidCreate + 1);
-
-    const parallelNodes = [
-      {
-        id: "parallel-a",
-        label: "Parallel A",
-        description: null,
-        kind: null,
-        notation: "plain" as const,
-        anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-      },
-      {
-        id: "parallel-b",
-        label: "Parallel B",
-        description: null,
-        kind: null,
-        notation: "plain" as const,
-        anchor: null,
-      },
-    ];
-    const parallelEdges = Array.from({ length: 17 }, (_, index) => ({
-      id: `parallel-edge-${String(index + 1).padStart(2, "0")}`,
-      from: "parallel-a",
-      to: "parallel-b",
-      label: `relation ${index + 1}`,
-      directed: true,
-      anchors: [],
-    }));
-    const createWithParallelEdges = (edgeCount: number) =>
-      database.createStructure({
-        pullRequestId: pullRequest.id,
-        sourceOid: github.headOid,
-        title: "Parallel exact relations",
-        scope: "Each selected exact relation belongs to one bounded two-Node core.",
-        originNodeId: "parallel-a",
-        nodes: parallelNodes,
-        edges: parallelEdges.slice(0, edgeCount),
-        presentation: {
-          thesis: "The two responsibilities share several exact relations.",
-          startNodeId: "parallel-a",
-          primaryBackbone: { edgeIds: parallelEdges.slice(0, edgeCount).map(({ id }) => id) },
-        },
-        idempotencyKey: `structure-primary-backbone-parallel-${edgeCount}`,
-        idempotencyRequestHash: `structure-primary-backbone-parallel-request-${edgeCount}`,
-      });
-    expect(createWithParallelEdges(16).presentation?.primaryBackbone?.edgeIds).toHaveLength(16);
-    expect(() => createWithParallelEdges(17)).toThrowError(
-      expect.objectContaining({ code: "DATABASE_ERROR" }),
-    );
-    database.close();
-  });
-
-  it("rolls back an invalid direct Structure update before revisions or retired IDs change", () => {
-    const database = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
-    const pullRequest = database.upsertPullRequest(
-      github,
-      { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
-      "c".repeat(40),
-    );
-    const nodes = [
-      {
-        id: "entry",
-        label: "Entry",
-        description: null,
-        kind: null,
-        notation: "plain" as const,
-        anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-      },
-      {
-        id: "effect",
-        label: "Effect",
-        description: null,
-        kind: null,
-        notation: "database" as const,
-        anchor: null,
-      },
-      {
-        id: "audit",
-        label: "Audit",
-        description: null,
-        kind: null,
-        notation: "component" as const,
-        anchor: null,
-      },
-    ];
-    const edges = [
-      {
-        id: "entry-effect",
-        from: "entry",
-        to: "effect",
-        label: "persists",
-        directed: true,
-        anchors: [],
-      },
-      {
-        id: "effect-audit",
-        from: "effect",
-        to: "audit",
-        label: "records",
-        directed: true,
-        anchors: [],
-      },
-    ];
-    const presentation = {
-      thesis: "Follow the persisted effect into its audit record.",
-      startNodeId: "entry",
-      primaryBackbone: {
-        edgeIds: ["entry-effect", "effect-audit"],
-      },
-    };
-    const created = database.createStructure({
-      pullRequestId: pullRequest.id,
-      sourceOid: github.headOid,
-      title: "Atomic Structure update",
-      scope: "Invalid direct database input must not become the current value.",
-      originNodeId: "entry",
-      nodes,
-      edges,
-      presentation,
-      idempotencyKey: "atomic-structure-update",
-      idempotencyRequestHash: "atomic-structure-update-request",
-    });
-    const revisionBeforeInvalidUpdate = database.getDomainRevisions().structures;
-
-    expect(() =>
-      database.updateStructure(created.id, created.updatedAt, {
-        sourceOid: created.sourceOid,
-        title: "Invalid partial update",
-        scope: created.scope,
-        originNodeId: created.originNodeId,
-        nodes: nodes.slice(0, 2),
-        edges: edges.slice(0, 1),
-        presentation,
-      }),
-    ).toThrowError(expect.objectContaining({ code: "DATABASE_ERROR" }));
-
-    expect(database.getStructure(created.id)).toEqual(created);
-    expect(database.getDomainRevisions().structures).toBe(revisionBeforeInvalidUpdate);
-
-    const recovered = database.updateStructure(created.id, created.updatedAt, {
-      sourceOid: created.sourceOid,
-      title: "Recovered valid update",
-      scope: created.scope,
-      originNodeId: created.originNodeId,
-      nodes,
-      edges,
-      presentation,
-    });
-    expect(recovered.title).toBe("Recovered valid update");
-    expect(database.getDomainRevisions().structures).toBe(revisionBeforeInvalidUpdate + 1);
-    database.close();
-  });
-
-  it("accepts a legacy null-presentation publish hash as an idempotent retry alias", () => {
-    const database = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
-    const pullRequest = database.upsertPullRequest(
-      github,
-      { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
-      "c".repeat(40),
-    );
-    const content = {
-      pullRequestId: pullRequest.id,
-      sourceOid: github.headOid,
-      title: "Legacy-compatible Structure",
-      scope: "The same logical graph before and after explicit null presentation.",
-      originNodeId: "entry",
-      nodes: [
-        {
-          id: "entry",
-          label: "Entry",
-          description: null,
-          kind: null,
-          notation: "plain" as const,
-          anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-        },
-      ],
-      edges: [],
-      presentation: null,
-      idempotencyKey: "legacy-structure-publish",
-    };
-    const created = database.createStructure({
-      ...content,
-      idempotencyRequestHash: "legacy-request-hash",
-    });
-    const revisionAfterCreate = database.getDomainRevisions().structures;
-
-    expect(
-      database.createStructure({
-        ...content,
-        idempotencyRequestHash: "v5-request-hash",
-        legacyNullPresentationIdempotencyRequestHash: "legacy-request-hash",
-      }),
-    ).toEqual(created);
-    expect(database.getDomainRevisions().structures).toBe(revisionAfterCreate);
-    expect(() =>
-      database.createStructure({
-        ...content,
-        scope: "A changed logical request must still conflict.",
-        idempotencyRequestHash: "changed-v5-request-hash",
-        legacyNullPresentationIdempotencyRequestHash: "changed-legacy-request-hash",
-      }),
-    ).toThrowError(expect.objectContaining({ code: "IDEMPOTENCY_CONFLICT" }));
     database.close();
   });
 
@@ -1574,7 +907,6 @@ describe("RvwDatabase", () => {
       pullRequestContent: 0,
       comments: 0,
       walkthroughs: 0,
-      structures: 0,
       githubArtifacts: 0,
     });
     expect(database.writeProbe()).toEqual({ ok: true, error: null });
@@ -1593,7 +925,6 @@ describe("RvwDatabase", () => {
       pullRequestContent: 1,
       comments: 0,
       walkthroughs: 0,
-      structures: 0,
       githubArtifacts: 0,
     });
     expect(database.getPullRequest(pullRequest.id)?.latestHeadOid).toBe(github.headOid);
@@ -1686,7 +1017,6 @@ describe("RvwDatabase", () => {
       pullRequestContent: 1,
       comments: 0,
       walkthroughs: 0,
-      structures: 0,
       githubArtifacts: 0,
     });
 

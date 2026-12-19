@@ -1,4 +1,4 @@
 interface:
   display_name: "rvw Review Compose"
-  short_description: "Compose a PR file map and adaptive review paths"
-  default_prompt: "Use $rvw-review-compose to analyze this Pull Request and recommend its required PR-scoped map of relevant code and file dependencies plus only the additional rvw review surfaces that materially lower total comprehension cost; produce Artifacts only when I explicitly request production."
+  short_description: "Choose Walkthroughs or direct code reading for a PR"
+  default_prompt: "Use $rvw-review-compose to analyze this Pull Request, recommend where to read the code directly, and suggest Walkthroughs only where they help. Produce Walkthroughs only when I explicitly request production."

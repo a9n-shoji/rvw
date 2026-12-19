@@ -1,23 +1,12 @@
-import type {
-  SourceAnchor,
-  SourceReferenceFileTarget,
-  StructureSourceLocator,
-} from "../domain/models.js";
+import type { SourceReferenceFileTarget } from "../domain/models.js";
 
 export type DocumentPaneId = "left" | "right";
 
-export type SourceReferenceOrigin =
-  | {
-      kind: "walkthrough";
-      walkthroughId: string;
-      referenceId: string;
-    }
-  | {
-      kind: "structure";
-      structureId: string;
-      locator: StructureSourceLocator;
-      resolvedAnchor: SourceAnchor;
-    };
+export interface SourceReferenceOrigin {
+  kind: "walkthrough";
+  walkthroughId: string;
+  referenceId: string;
+}
 
 export interface ReferenceDocumentContext {
   outcome: "latest" | "source-fallback";
@@ -34,7 +23,6 @@ export type ActiveDocument =
   | { kind: "pull-request-markdown" }
   | { kind: "github-artifact"; id: string; title: string }
   | { kind: "walkthrough"; id: string; title: string; sourceOid: string }
-  | { kind: "structure"; id: string; title: string; sourceOid: string }
   | {
       kind: "repository-file";
       path: string;

@@ -1754,17 +1754,6 @@ export function createRealisticFixture() {
       };
     };
     const headReference = (...args) => lineReferenceAt(headOid, ...args);
-    const anchor = (filePath, needle, span = 3) => {
-      const reference = headReference(
-        `anchor:${filePath}:${needle}`,
-        needle,
-        filePath,
-        needle,
-        span,
-        "",
-      );
-      return { path: filePath, startLine: reference.startLine, endLine: reference.endLine };
-    };
 
     const placementReferences = [
       headReference(
@@ -1973,447 +1962,6 @@ export function createRealisticFixture() {
           "Review the [dispatcher lease](rvw-ref:delivery-dispatcher), the [migration](rvw-ref:delivery-migration), and the [operational metrics](rvw-ref:delivery-metrics) as one delivery contract. Publication remains at-least-once.",
         ].join("\n"),
       },
-    ];
-
-    const structure = (index, title, scope, originNodeId, nodes, edges, createdAt) => ({
-      id: `74000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-      ref: `rvw://structure/74000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
-      pullRequestId: realisticPullRequestId,
-      sourceOid: headOid,
-      title,
-      scope,
-      originNodeId,
-      presentation: null,
-      nodes,
-      edges,
-      createdAt,
-      updatedAt: createdAt,
-    });
-    const node = (id, label, kind, notation, sourceAnchor = null, description = null) => ({
-      id,
-      label,
-      description,
-      kind,
-      notation,
-      anchor: sourceAnchor,
-    });
-    const edge = (id, from, to, label, ...anchors) => ({
-      id,
-      from,
-      to,
-      label,
-      directed: true,
-      anchors,
-    });
-    const structures = [
-      structure(
-        1,
-        "Order placement behavior",
-        "A request from the authenticated POST /orders entrypoint through authorization, remote reservations, aggregate decisions, and transactional persistence.",
-        "orders-route",
-        [
-          node(
-            "orders-route",
-            "POST /orders",
-            "route",
-            "external",
-            anchor("src/http/routes/orders.ts", "routes.post", 1),
-          ),
-          node(
-            "actor",
-            "Authenticated actor",
-            "middleware",
-            "component",
-            anchor("src/http/middleware/require-actor.ts", "export function requireActor", 10),
-          ),
-          node(
-            "controller",
-            "Create order controller",
-            "controller",
-            "class",
-            anchor(
-              "src/http/controllers/create-order.ts",
-              "export function createOrderControllerFor",
-              12,
-            ),
-          ),
-          node(
-            "handler",
-            "CreateOrderHandler",
-            "use-case",
-            "class",
-            anchor("src/application/orders/create-order.ts", "export class CreateOrderHandler", 31),
-          ),
-          node(
-            "order",
-            "Order aggregate",
-            "aggregate",
-            "class",
-            anchor("src/domain/orders/order.ts", "export class Order", 20),
-          ),
-          node(
-            "inventory",
-            "Inventory reservation",
-            "gateway",
-            "external",
-            anchor("src/infrastructure/inventory/http-inventory-client.ts", "async reserve", 8),
-          ),
-          node(
-            "payment",
-            "Payment authorization",
-            "gateway",
-            "external",
-            anchor("src/infrastructure/payments/stripe-gateway.ts", "async authorize", 12),
-          ),
-          node(
-            "transaction",
-            "Order transaction",
-            "transaction",
-            "database",
-            anchor("src/infrastructure/db/transaction.ts", "async runWithClient", 14),
-          ),
-        ],
-        [
-          edge(
-            "route-authenticates",
-            "orders-route",
-            "actor",
-            "authenticates every order request",
-            anchor("src/http/routes/orders.ts", "routes.use", 1),
-          ),
-          edge(
-            "route-dispatches",
-            "orders-route",
-            "controller",
-            "dispatches POST requests",
-            anchor("src/http/routes/orders.ts", "routes.post", 1),
-          ),
-          edge(
-            "controller-calls-handler",
-            "controller",
-            "handler",
-            "executes a validated command",
-            anchor("src/http/controllers/create-order.ts", "createOrder.execute", 7),
-          ),
-          edge(
-            "handler-reserves",
-            "handler",
-            "inventory",
-            "reserves requested stock",
-            anchor("src/application/orders/create-order.ts", "ports.inventory.reserve", 2),
-          ),
-          edge(
-            "handler-places",
-            "handler",
-            "order",
-            "constructs the priced aggregate",
-            anchor("src/application/orders/create-order.ts", "const order = Order.place", 6),
-          ),
-          edge(
-            "handler-authorizes",
-            "handler",
-            "payment",
-            "authorizes the aggregate total",
-            anchor("src/application/orders/create-order.ts", "ports.payments.authorize", 5),
-          ),
-          edge(
-            "handler-persists",
-            "handler",
-            "transaction",
-            "requests an atomic write on the locked connection",
-            anchor(
-              "src/application/orders/create-order.ts",
-              "const result = { order: order.toSnapshot() };",
-              5,
-            ),
-            anchor(
-              "src/infrastructure/db/idempotency-store.ts",
-              "this.transactions.runWithClient",
-              9,
-            ),
-          ),
-        ],
-        "2026-07-14T17:40:00.000Z",
-      ),
-      structure(
-        2,
-        "Idempotent retry convergence",
-        "Concurrent create-order requests sharing an idempotency key converge on the first completed result before remote side effects repeat.",
-        "idempotency-store",
-        [
-          node(
-            "request-key",
-            "Idempotency-Key header",
-            "input",
-            "external",
-            anchor("src/http/controllers/create-order.ts", "const idempotencyKey", 2),
-          ),
-          node(
-            "envelope",
-            "Idempotency envelope",
-            "policy",
-            "interface",
-            anchor(
-              "src/application/orders/idempotency-policy.ts",
-              "export function idempotencyEnvelope",
-              4,
-            ),
-          ),
-          node(
-            "idempotency-store",
-            "Idempotency transaction coordinator with replayable result",
-            "adapter",
-            "database",
-            anchor(
-              "src/infrastructure/db/idempotency-store.ts",
-              "export class PostgresIdempotencyStore",
-              14,
-            ),
-          ),
-          node(
-            "handler",
-            "CreateOrderHandler operation",
-            "use-case",
-            "class",
-            anchor("src/application/orders/create-order.ts", "export class CreateOrderHandler", 20),
-          ),
-          node("handler-result", "Original order result", "result", "concept"),
-          node(
-            "payment",
-            "Payment authorization",
-            "gateway",
-            "external",
-            anchor("src/infrastructure/payments/stripe-gateway.ts", "async authorize", 10),
-          ),
-        ],
-        [
-          edge(
-            "key-builds-envelope",
-            "request-key",
-            "envelope",
-            "identifies actor-scoped operation",
-            anchor("src/application/orders/idempotency-policy.ts", "return { key", 1),
-          ),
-          edge(
-            "envelope-coordinates",
-            "envelope",
-            "idempotency-store",
-            "locks the operation key",
-            anchor("src/infrastructure/db/idempotency-store.ts", "pg_advisory_lock", 3),
-          ),
-          edge(
-            "store-runs-handler",
-            "idempotency-store",
-            "handler",
-            "permits one application operation",
-            anchor("src/application/orders/create-order.ts", "ports.idempotency.run", 3),
-          ),
-          edge(
-            "handler-runs-payment",
-            "handler",
-            "payment",
-            "performs one authorization path",
-            anchor("src/application/orders/create-order.ts", "ports.payments.authorize", 4),
-          ),
-          edge(
-            "store-replays-result",
-            "idempotency-store",
-            "handler-result",
-            "returns the recorded response",
-            anchor("src/infrastructure/db/idempotency-store.ts", "const response =", 2),
-          ),
-          edge(
-            "payment-completes-result",
-            "payment",
-            "handler-result",
-            "contributes authorization ID",
-            anchor("src/application/orders/create-order.ts", "order.recordPaymentAuthorization", 2),
-          ),
-        ],
-        "2026-07-14T17:41:00.000Z",
-      ),
-      structure(
-        3,
-        "決済を取り消してよいか",
-        "注文を保存できなかった決済承認について、復旧候補・注文の有無・決済状態を確認してから取り消すまでの関係。",
-        "reconciliation-decision",
-        [
-          node(
-            "scheduler",
-            "復旧処理の実行",
-            "起動",
-            "component",
-            anchor(
-              "src/workers/payment-reconciliation.ts",
-              "export class PaymentReconciliationWorker",
-              10,
-            ),
-          ),
-          node("authorization-candidate", "復旧対象の決済承認", "対象", "concept"),
-          node(
-            "order-repository",
-            "注文の有無",
-            "永続化",
-            "database",
-            anchor(
-              "src/infrastructure/db/order-repository.ts",
-              "export class PostgresOrderRepository",
-              10,
-            ),
-          ),
-          node(
-            "provider-status",
-            "決済先の承認状態",
-            "決済先",
-            "external",
-            anchor(
-              "src/infrastructure/payments/stripe-gateway.ts",
-              "export class StripeGateway",
-              15,
-            ),
-            "決済先に問い合わせ、承認状態を復旧処理へ返す。",
-          ),
-          node(
-            "reconciliation-decision",
-            "取り消してよいかの判断",
-            "分岐",
-            "concept",
-            null,
-            "注文の有無と承認状態を確認する。",
-          ),
-          node(
-            "void-command",
-            "決済承認の取り消し",
-            "処理",
-            "external",
-            anchor("src/workers/payment-reconciliation.ts", "payments.void", 2),
-          ),
-        ],
-        [
-          edge(
-            "scheduler-supplies-candidate",
-            "scheduler",
-            "authorization-candidate",
-            "復旧候補を取得する",
-            anchor("src/workers/payment-reconciliation.ts", "leaseNextCandidate", 3),
-          ),
-          edge(
-            "candidate-feeds-decision",
-            "authorization-candidate",
-            "reconciliation-decision",
-            "対象の決済承認を渡す",
-            anchor(
-              "src/workers/payment-reconciliation.ts",
-              "this.reconcile(candidate.authorizationId)",
-              2,
-            ),
-          ),
-          edge(
-            "order-evidence-feeds-decision",
-            "order-repository",
-            "reconciliation-decision",
-            "注文があるか確かめる",
-            anchor("src/workers/payment-reconciliation.ts", "orders.findByPaymentAuthorization", 2),
-          ),
-          edge(
-            "provider-status-feeds-decision",
-            "provider-status",
-            "reconciliation-decision",
-            "取り消せる状態か確かめる",
-            anchor("src/workers/payment-reconciliation.ts", "payments.getAuthorization", 2),
-          ),
-          edge(
-            "decision-issues-void",
-            "reconciliation-decision",
-            "void-command",
-            "注文のない承認だけ取り消す",
-            anchor("src/workers/payment-reconciliation.ts", 'if (payment.state === "voidable")', 3),
-          ),
-        ],
-        "2026-07-14T17:42:00.000Z",
-      ),
-      structure(
-        4,
-        "Transactional outbox delivery",
-        "Committed order events move from the shared transaction to leased outbox rows and at-least-once publication.",
-        "dispatcher",
-        [
-          node(
-            "order-repository",
-            "Persisted order",
-            "repository",
-            "database",
-            anchor("src/infrastructure/db/order-repository.ts", "async insert", 7),
-          ),
-          node(
-            "outbox-writer",
-            "Transactional outbox writer",
-            "repository",
-            "database",
-            anchor("src/infrastructure/events/postgres-outbox.ts", "async append", 8),
-          ),
-          node(
-            "outbox-table",
-            "outbox_events table",
-            "storage",
-            "database",
-            anchor("migrations/018_orders_and_outbox.sql", "CREATE TABLE outbox_events", 10),
-          ),
-          node(
-            "dispatcher",
-            "Outbox dispatcher",
-            "worker",
-            "component",
-            anchor("src/workers/outbox-dispatcher.ts", "export class OutboxDispatcher", 11),
-          ),
-          node("event-bus", "Commerce event bus", "transport", "external"),
-          node(
-            "metrics",
-            "Delivery lag metrics",
-            "telemetry",
-            "component",
-            anchor("src/telemetry/order-metrics.ts", "outboxLag", 1),
-          ),
-        ],
-        [
-          edge(
-            "order-shares-transaction",
-            "order-repository",
-            "outbox-writer",
-            "uses the same transaction client",
-            anchor("src/application/orders/create-order.ts", "ports.orders.insert", 3),
-          ),
-          edge(
-            "writer-inserts-rows",
-            "outbox-writer",
-            "outbox-table",
-            "inserts released domain events",
-            anchor("src/infrastructure/events/postgres-outbox.ts", "INSERT INTO outbox_events", 4),
-          ),
-          edge(
-            "dispatcher-claims-rows",
-            "dispatcher",
-            "outbox-table",
-            "claims rows with SKIP LOCKED",
-            anchor("src/workers/outbox-dispatcher.ts", "FOR UPDATE SKIP LOCKED", 3),
-          ),
-          edge(
-            "dispatcher-publishes",
-            "dispatcher",
-            "event-bus",
-            "publishes each leased event",
-            anchor("src/workers/outbox-dispatcher.ts", "this.bus.publish", 2),
-          ),
-          edge(
-            "dispatcher-records-lag",
-            "dispatcher",
-            "metrics",
-            "reports oldest unpublished age",
-            anchor("src/workers/outbox-dispatcher.ts", "orderMetrics.recordOutboxLag", 1),
-          ),
-        ],
-        "2026-07-14T17:43:00.000Z",
-      ),
     ];
 
     const latestTitle =
@@ -2669,7 +2217,7 @@ export function createRealisticFixture() {
           startLine: 3,
           endLine: 3,
         },
-        "This is a useful failure-first route. Please keep the operator runbook as the final hop rather than duplicating it in the Structure.",
+        "This is a useful failure-first route. Please keep the operator runbook as the final step.",
       ),
       thread(
         11,
@@ -2767,22 +2315,6 @@ export function createRealisticFixture() {
     const layers = Object.entries(layerPrefixes)
       .filter(([, prefix]) => changedPaths.some((changedPath) => changedPath.startsWith(prefix)))
       .map(([layer]) => layer);
-    const originDegree = (structure) => ({
-      incoming: structure.edges.filter((edge) => edge.to === structure.originNodeId).length,
-      outgoing: structure.edges.filter((edge) => edge.from === structure.originNodeId).length,
-    });
-    const entryOrigin = structures.find((structure) => {
-      const degree = originDegree(structure);
-      return degree.incoming === 0 && degree.outgoing > 0;
-    });
-    const hubOrigin = structures.find((structure) => {
-      const degree = originDegree(structure);
-      return degree.incoming > 0 && degree.outgoing > 1;
-    });
-    const terminalOrigin = structures.find((structure) => {
-      const degree = originDegree(structure);
-      return degree.incoming > 1 && degree.outgoing <= 1;
-    });
     const manifest = {
       commitCount: commits.length,
       repositoryFileCount: entries.length,
@@ -2797,19 +2329,12 @@ export function createRealisticFixture() {
       resolvedCommentCount: comments.filter((comment) => comment.resolvedAt !== null).length,
       repliedThreadCount: comments.filter((comment) => comment.posts.length > 1).length,
       walkthroughCount: walkthroughs.length,
-      structureCount: structures.length,
       rename: {
         oldPath: "src/application/orders/retry-policy.ts",
         newPath: "src/application/orders/idempotency-policy.ts",
         commentId: comments[5].id,
       },
       deleted: { path: "src/workers/legacy-payment-cleaner.ts", commentId: comments[6].id },
-      multiStructurePath: "src/application/orders/create-order.ts",
-      originKinds: {
-        entry: entryOrigin?.title ?? null,
-        hub: hubOrigin?.title ?? null,
-        terminal: terminalOrigin?.title ?? null,
-      },
     };
 
     const resolvePathAt = (sourceOid, sourcePath, targetOid) => {
@@ -2871,7 +2396,6 @@ export function createRealisticFixture() {
       pullRequest,
       comments,
       walkthroughs,
-      structures,
       manifest,
       repositoryRoot,
       repositoryEntriesAt,
@@ -2974,46 +2498,6 @@ export function validateRealisticFixture(fixture) {
         fail(`diagram node ${diagramNode} targets missing ${referenceId}`);
     }
   }
-  for (const structure of fixture.structures) {
-    claimStableId(structure.id, structure.title);
-    if (structure.sourceOid !== fixture.headOid) fail(`${structure.title} is not fixed to head`);
-    const nodeIds = new Set();
-    const edgeIds = new Set();
-    for (const structureNode of structure.nodes) {
-      if (nodeIds.has(structureNode.id)) fail(`${structure.title} reuses node ${structureNode.id}`);
-      nodeIds.add(structureNode.id);
-      if (structureNode.anchor)
-        validateAnchor(structure.sourceOid, structureNode.anchor, `node ${structureNode.id}`);
-    }
-    if (!nodeIds.has(structure.originNodeId)) fail(`${structure.title} origin is missing`);
-    for (const structureEdge of structure.edges) {
-      if (edgeIds.has(structureEdge.id)) fail(`${structure.title} reuses edge ${structureEdge.id}`);
-      edgeIds.add(structureEdge.id);
-      if (!nodeIds.has(structureEdge.from) || !nodeIds.has(structureEdge.to))
-        fail(`${structure.title} edge ${structureEdge.id} has a missing endpoint`);
-      for (const sourceAnchor of structureEdge.anchors)
-        validateAnchor(structure.sourceOid, sourceAnchor, `edge ${structureEdge.id}`);
-    }
-  }
-  const structureByTitle = (title) =>
-    fixture.structures.find((structure) => structure.title === title);
-  const degreeAtOrigin = (structure) => ({
-    incoming: structure.edges.filter((edge) => edge.to === structure.originNodeId).length,
-    outgoing: structure.edges.filter((edge) => edge.from === structure.originNodeId).length,
-  });
-  const entryStructure = structureByTitle(fixture.manifest.originKinds.entry);
-  const hubStructure = structureByTitle(fixture.manifest.originKinds.hub);
-  const terminalStructure = structureByTitle(fixture.manifest.originKinds.terminal);
-  if (!entryStructure || degreeAtOrigin(entryStructure).incoming !== 0)
-    fail("entry origin is not graph-derived");
-  if (!hubStructure) fail("hub origin is missing");
-  const hubDegree = degreeAtOrigin(hubStructure);
-  if (hubDegree.incoming < 1 || hubDegree.outgoing < 2)
-    fail("hub origin does not have fan-in and fan-out");
-  if (!terminalStructure) fail("terminal origin is missing");
-  const terminalDegree = degreeAtOrigin(terminalStructure);
-  if (terminalDegree.incoming < 2 || terminalDegree.outgoing > 1)
-    fail("terminal origin is not incoming-dominant");
   for (const comment of fixture.comments) {
     claimStableId(comment.id, comment.ref);
     for (const post of comment.posts) {
@@ -3253,13 +2737,6 @@ export function validateRealisticFixture(fixture) {
   if (!shiftedRange || shiftedRange.startLine === shiftedComment.target.startLine) {
     fail("same-path comment range does not follow inserted lines");
   }
-  const structureMatches = fixture.structures.filter((structure) =>
-    structure.nodes.some(
-      (structureNode) => structureNode.anchor?.path === fixture.manifest.multiStructurePath,
-    ),
-  );
-  if (structureMatches.length < 2)
-    fail("shared source must be discoverable from multiple Structures");
   if (
     fixture.repositoryDocumentAt(fixture.headOid, "missing/not-present.ts").availability !==
     "missing"

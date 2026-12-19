@@ -14,7 +14,7 @@ import {
   viewerLaunchOptions,
   waitForCommentWatchInterval,
 } from "../../src/cli/main.js";
-import { structurePublishInputSchema, walkthroughListOutputSchema } from "../../src/cli/schemas.js";
+import { walkthroughListOutputSchema } from "../../src/cli/schemas.js";
 import type {
   CommentPost,
   GitHubPullRequest,
@@ -201,7 +201,7 @@ describe("CLI protocol discovery", () => {
     await program.parseAsync(["node", "rvw", "protocol", "--json"]);
 
     expect(readStdout()).toEqual({
-      protocolVersion: 8,
+      protocolVersion: 9,
       appVersion: "0.18.1",
       capabilities: [
         "agent.transport",
@@ -220,13 +220,6 @@ describe("CLI protocol discovery", () => {
         "pullRequest.sync",
         "pullRequest.list",
         "pullRequest.archive",
-        "structure.list",
-        "structure.read",
-        "structure.preview",
-        "structure.presentation",
-        "structure.publish",
-        "structure.update",
-        "structure.delete",
         "walkthrough.list",
         "walkthrough.read",
         "walkthrough.publish",
@@ -262,11 +255,7 @@ describe("CLI protocol discovery", () => {
         .find((command) => command.name() === "walkthrough")
         ?.commands.map((command) => command.name()),
     ).toEqual(["publish", "list", "get", "update", "delete"]);
-    expect(
-      program.commands
-        .find((command) => command.name() === "structure")
-        ?.commands.map((command) => command.name()),
-    ).toEqual(["preview", "publish", "get", "list", "update", "delete"]);
+    expect(program.commands.map((command) => command.name())).not.toContain("structure");
     expect(
       program.commands
         .find((command) => command.name() === "agent")
@@ -711,7 +700,6 @@ describe("CLI protocol discovery", () => {
       targets: 0,
       walkthroughs: 0,
       walkthroughReferences: 0,
-      structures: 0,
       githubArtifacts: 3,
       gitRefs: 1,
     };
@@ -1363,213 +1351,6 @@ describe("CLI protocol discovery", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("publishes and reads a Structure through the CLI", async () => {
-    const uri = "rvw://structure/70000000-0000-4000-8000-000000000002";
-    const input = {
-      idempotencyKey: "structure-publish-auth-boundary",
-      pullRequest: pullRequest.url,
-      sourceOid: "b".repeat(40),
-      title: "Authorization boundary",
-      scope: "Relationships around authorization.",
-      originNodeId: "entry",
-      presentation: null,
-      nodes: [
-        {
-          id: "entry",
-          label: "Entry",
-          anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-        },
-      ],
-      edges: [],
-    };
-    const publishStructure = vi.fn().mockResolvedValue({ ref: uri, ...input });
-    const getStructureByUri = vi.fn().mockReturnValue({
-      pullRequest: { id: pullRequest.id },
-      structure: { ref: uri, ...input },
-    });
-    const listStructuresByReference = vi.fn().mockReturnValue({
-      pullRequest: { id: pullRequest.id },
-      structures: [{ ref: uri, title: input.title }],
-    });
-    const { runtime } = mockRuntime({
-      publishStructure,
-      getStructureByUri,
-      listStructuresByReference,
-    });
-    const readPublish = captureStdout();
-    provideStdin(input);
-    await createProgram(() => runtime).parseAsync([
-      "node",
-      "rvw",
-      "structure",
-      "publish",
-      "--stdin",
-      "--json",
-    ]);
-    expect(publishStructure).toHaveBeenCalledWith(
-      expect.objectContaining({
-        ...input,
-        nodes: [expect.objectContaining({ description: null, kind: null, notation: "plain" })],
-      }),
-    );
-    expect(readPublish()).toMatchObject({
-      ok: true,
-      structure: { ref: uri, presentation: null },
-      warnings: [{ code: "STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION" }],
-    });
-
-    vi.restoreAllMocks();
-    const readGet = captureStdout();
-    await createProgram(() => runtime).parseAsync([
-      "node",
-      "rvw",
-      "structure",
-      "get",
-      uri,
-      "--json",
-    ]);
-    expect(getStructureByUri).toHaveBeenCalledWith(uri);
-    expect(readGet()).toMatchObject({ ok: true, structure: { ref: uri, presentation: null } });
-
-    vi.restoreAllMocks();
-    const readList = captureStdout();
-    await createProgram(() => runtime).parseAsync([
-      "node",
-      "rvw",
-      "structure",
-      "list",
-      pullRequest.url,
-      "--json",
-    ]);
-    expect(listStructuresByReference).toHaveBeenCalledWith(pullRequest.url);
-    expect(readList()).toMatchObject({ ok: true, structures: [{ ref: uri }] });
-  });
-
-  it("previews canonical Structure diagnostics without initializing runtime", async () => {
-    const input = {
-      sourceOid: "b".repeat(40),
-      title: "Terminal boundary",
-      scope: "A pure preview.",
-      originNodeId: "terminal",
-      presentation: {
-        thesis: "Understand the transition into the terminal boundary.",
-        startNodeId: "entry",
-        primaryBackbone: { edgeIds: ["entry-terminal"] },
-      },
-      nodes: [
-        {
-          id: "entry",
-          label: "Entry",
-          anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-        },
-        {
-          id: "terminal",
-          label: "Terminal",
-          anchor: { path: "src/terminal.ts", startLine: 1, endLine: 1 },
-        },
-      ],
-      edges: [
-        {
-          id: "entry-terminal",
-          from: "entry",
-          to: "terminal",
-          label: "updates",
-          directed: true,
-          anchors: [],
-        },
-      ],
-    };
-    const readStdout = captureStdout();
-    provideStdin(input);
-    const program = createProgram(() => {
-      throw new Error("preview must not initialize runtime");
-    });
-
-    await program.parseAsync(["node", "rvw", "structure", "preview", "--stdin", "--json"]);
-
-    expect(readStdout()).toEqual({
-      ok: true,
-      layout: {
-        columnCount: 2,
-        rowsPerColumn: [1, 1],
-        maxRows: 1,
-        directionalLinkCount: 1,
-        nonForwardDirectionalLinkCount: 0,
-        nonForwardDirectionalLinkRatio: 0,
-        originOutgoingDirectionalLinkCount: 0,
-      },
-      warnings: [
-        expect.objectContaining({ code: "STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION" }),
-      ],
-    });
-  });
-
-  it("previews a start-only Structure presentation without inventing an organizer", async () => {
-    const input = {
-      sourceOid: "b".repeat(40),
-      title: "Policy hub",
-      scope: "A start-only spatial explanation.",
-      originNodeId: "hub",
-      presentation: {
-        thesis: "The hub integrates otherwise independent policies.",
-        startNodeId: "hub",
-        primaryBackbone: null,
-      },
-      nodes: [
-        {
-          id: "hub",
-          label: "Hub",
-          anchor: { path: "src/hub.ts", startLine: 1, endLine: 1 },
-        },
-        {
-          id: "policy-a",
-          label: "Policy A",
-          anchor: { path: "src/policy-a.ts", startLine: 1, endLine: 1 },
-        },
-        {
-          id: "policy-b",
-          label: "Policy B",
-          anchor: { path: "src/policy-b.ts", startLine: 1, endLine: 1 },
-        },
-      ],
-      edges: [
-        {
-          id: "hub-policy-a",
-          from: "hub",
-          to: "policy-a",
-          label: "applies",
-          directed: true,
-          anchors: [],
-        },
-        {
-          id: "hub-policy-b",
-          from: "hub",
-          to: "policy-b",
-          label: "applies",
-          directed: true,
-          anchors: [],
-        },
-      ],
-    };
-    const readStdout = captureStdout();
-    provideStdin(input);
-    const program = createProgram(() => {
-      throw new Error("preview must not initialize runtime");
-    });
-
-    await program.parseAsync(["node", "rvw", "structure", "preview", "--stdin", "--json"]);
-
-    expect(readStdout()).toMatchObject({
-      ok: true,
-      layout: {
-        directionalLinkCount: 2,
-        nonForwardDirectionalLinkCount: 0,
-        originOutgoingDirectionalLinkCount: 2,
-      },
-      warnings: [],
-    });
-  });
-
   it("keeps a stdin JSON syntax error in the machine-readable details", async () => {
     const readStdout = captureStdout();
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -1577,7 +1358,7 @@ describe("CLI protocol discovery", () => {
       Readable.from(["{ not json"]) as unknown as typeof process.stdin,
     );
 
-    await runCli(["node", "rvw", "structure", "preview", "--stdin", "--json"]);
+    await runCli(["node", "rvw", "walkthrough", "publish", "--stdin", "--json"]);
 
     expect(process.exitCode).toBe(2);
     const output = readStdout() as {
@@ -1593,180 +1374,18 @@ describe("CLI protocol discovery", () => {
     expect(parse).not.toBe(output.error?.message);
   });
 
-  it("returns a machine-readable error for invalid Structure preview stdin", async () => {
+  it("returns a machine-readable error for invalid Walkthrough publish stdin", async () => {
     const readStdout = captureStdout();
     vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     provideStdin({ sourceOid: "not-an-oid" });
 
-    await runCli(["node", "rvw", "structure", "preview", "--stdin", "--json"]);
+    await runCli(["node", "rvw", "walkthrough", "publish", "--stdin", "--json"]);
 
     expect(process.exitCode).toBe(2);
     expect(readStdout()).toMatchObject({
       ok: false,
       error: { code: "INVALID_INPUT", message: "入力がCLI schemaに適合しません。" },
     });
-  });
-
-  it("omits additive publish warnings when the persisted origin has an outgoing link", async () => {
-    const input = {
-      idempotencyKey: "structure-publish-forward-flow",
-      pullRequest: pullRequest.url,
-      sourceOid: "b".repeat(40),
-      title: "Forward flow",
-      scope: "A normal entrypoint flow.",
-      originNodeId: "entry",
-      presentation: {
-        thesis: "Follow the forward flow.",
-        startNodeId: "entry",
-        primaryBackbone: { edgeIds: ["entry-next"] },
-      },
-      nodes: [
-        {
-          id: "entry",
-          label: "Entry",
-          anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-        },
-        { id: "next", label: "Next" },
-      ],
-      edges: [
-        {
-          id: "entry-next",
-          from: "entry",
-          to: "next",
-          label: "calls",
-          directed: true,
-        },
-      ],
-    };
-    const published = structurePublishInputSchema.parse(input);
-    const publishStructure = vi.fn().mockResolvedValue({
-      id: "70000000-0000-4000-8000-000000000003",
-      ref: "rvw://structure/70000000-0000-4000-8000-000000000003",
-      pullRequestId: pullRequest.id,
-      ...published,
-      createdAt: "2026-09-02T00:00:00.000Z",
-      updatedAt: "2026-09-02T00:00:00.000Z",
-    });
-    const { runtime } = mockRuntime({ publishStructure });
-    const readStdout = captureStdout();
-    provideStdin(input);
-
-    await createProgram(() => runtime).parseAsync([
-      "node",
-      "rvw",
-      "structure",
-      "publish",
-      "--stdin",
-      "--json",
-    ]);
-
-    expect(readStdout()).toMatchObject({
-      ok: true,
-      structure: {
-        originNodeId: "entry",
-        presentation: {
-          thesis: "Follow the forward flow.",
-          startNodeId: "entry",
-          primaryBackbone: { edgeIds: ["entry-next"] },
-        },
-      },
-    });
-    expect(readStdout()).not.toHaveProperty("warnings");
-  });
-
-  it("passes a complete Structure replacement and requires delete confirmation", async () => {
-    const uri = "rvw://structure/70000000-0000-4000-8000-000000000002";
-    const input = {
-      expectedUpdatedAt: "2026-08-30T00:00:00.000Z",
-      sourceOid: "b".repeat(40),
-      title: "Updated boundary",
-      scope: "The same declared subject.",
-      originNodeId: "entry",
-      presentation: null,
-      nodes: [
-        {
-          id: "entry",
-          label: "Updated entry",
-          anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-        },
-      ],
-      edges: [],
-    };
-    const updateStructure = vi.fn().mockResolvedValue({ ref: uri, ...input });
-    const getStructureDeletePreview = vi.fn().mockReturnValue({
-      structure: { ref: uri, ...input, updatedAt: input.expectedUpdatedAt },
-      counts: { nodes: 1, edges: 0, anchors: 0 },
-      confirmationRequired: true,
-    });
-    const deleteStructureByUri = vi.fn();
-    const { runtime } = mockRuntime({
-      updateStructure,
-      getStructureDeletePreview,
-      deleteStructureByUri,
-    });
-    const readUpdate = captureStdout();
-    provideStdin(input);
-    await createProgram(() => runtime).parseAsync([
-      "node",
-      "rvw",
-      "structure",
-      "update",
-      uri,
-      "--stdin",
-      "--json",
-    ]);
-    expect(updateStructure).toHaveBeenCalledWith(
-      uri,
-      expect.objectContaining({ nodes: [expect.objectContaining({ id: "entry" })] }),
-    );
-    expect(readUpdate()).toMatchObject({
-      ok: true,
-      structure: { ref: uri, presentation: null },
-      warnings: [{ code: "STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION" }],
-    });
-
-    vi.restoreAllMocks();
-    const readDeletePreview = captureStdout();
-    await createProgram(() => runtime).parseAsync([
-      "node",
-      "rvw",
-      "structure",
-      "delete",
-      uri,
-      "--json",
-    ]);
-    expect(getStructureDeletePreview).toHaveBeenCalledWith(uri);
-    expect(deleteStructureByUri).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(2);
-    const deletePreviewOutput = readDeletePreview() as {
-      error: { suggestions: string[] };
-    };
-    expect(deletePreviewOutput).toMatchObject({
-      ok: false,
-      error: { code: "STRUCTURE_DELETE_CONFIRMATION_REQUIRED" },
-      counts: { nodes: 1, edges: 0, anchors: 0 },
-    });
-    expect(deletePreviewOutput.error.suggestions[0]).toContain(
-      `--expected-updated-at '${input.expectedUpdatedAt}'`,
-    );
-
-    vi.restoreAllMocks();
-    process.exitCode = undefined;
-    deleteStructureByUri.mockReturnValue({ ref: uri });
-    const readConfirmedDelete = captureStdout();
-    await createProgram(() => runtime).parseAsync([
-      "node",
-      "rvw",
-      "structure",
-      "delete",
-      uri,
-      "--yes",
-      "--expected-updated-at",
-      input.expectedUpdatedAt,
-      "--json",
-    ]);
-    expect(deleteStructureByUri).toHaveBeenCalledWith(uri, input.expectedUpdatedAt);
-    expect(readConfirmedDelete()).toMatchObject({ ok: true, deleted: { ref: uri } });
   });
 });
 
