@@ -144,23 +144,35 @@ if (args[0] === "protocol") {
   if (gone.includes(args[2])) {
     json({ ok: false, error: { code: "COMMENT_NOT_FOUND", message: "gone" } }, 2);
   } else {
-    json({ ok: true, pullRequest: { url: "https://github.com/acme/repo/pull/1" }, comment: { ref: args[2], resolved: resolved.includes(args[2]), posts: JSON.parse(process.env.FAKE_RVW_POSTS ?? "[]") } });
+    const posts = JSON.parse(process.env.FAKE_RVW_POSTS ?? '[{"id":"human-post","allowChanges":false}]');
+    json({
+      ok: true, pullRequest: { url: "https://github.com/acme/repo/pull/1" },
+      comment: { ref: args[2], resolved: resolved.includes(args[2]), posts },
+      ...(process.env.FAKE_RVW_ACK_GUARD ? { investigationContext: "current" } : {}),
+    });
   }
 } else if (args[0] === "comment" && args[1] === "reply") {
   if (process.env.FAKE_RVW_REPLY_SUPERSEDED === "1") {
     json({ ok: false, error: { code: "WATCH_TASK_SUPERSEDED", message: "superseded" } }, 2);
   } else if (process.env.FAKE_RVW_REPLY_NON_ACTIONABLE === "1") {
     json({ ok: false, error: { code: "COMMENT_NOT_ACTIONABLE", message: "resolved" } }, 2);
+  } else if (process.env.FAKE_RVW_REPLY_DELETED === "1") {
+    json({ ok: false, error: { code: "IDEMPOTENCY_RESULT_DELETED" } }, 2);
   } else {
   const priorReplies = priorCalls.filter((call) => call.args[0] === "comment" && call.args[1] === "reply");
   const replayIndex = priorReplies.findIndex(
     (call) => call.input?.idempotencyKey === parsedInput?.idempotencyKey
   );
   const replyNumber = replayIndex >= 0 ? replayIndex + 1 : priorReplies.length + 1;
-  json({ ok: true, post: { id: "status-post-" + replyNumber, body: parsedInput.body } });
+  json({ ok: true, post: {
+    ...${JSON.stringify(pendingAcknowledgement(""))},
+    id: "status-post-" + replyNumber, body: parsedInput.body,
+    ...JSON.parse(process.env.FAKE_RVW_REPLAY_POST ?? "{}"),
+  } });
   }
 } else if (args[0] === "comment" && args[1] === "edit") {
-  json({ ok: true, post: { id: args[4], body: parsedInput.body } });
+  if (process.env.FAKE_RVW_EDIT_ERROR) json({ ok: false, error: { code: process.env.FAKE_RVW_EDIT_ERROR } }, 2);
+  else json({ ok: true, post: { id: args[4], body: parsedInput.body } });
 } else if (args[0] === "comment" && args[1] === "watch") {
   const afterIndex = args.indexOf("--after");
   const startCursor = afterIndex < 0 ? "cursor-0" : args[afterIndex + 1];
@@ -200,6 +212,19 @@ function fakeEnvironment(fake: { script: string; log: string }) {
   };
 }
 
+function pendingAcknowledgement(id: string) {
+  return {
+    id,
+    body: "🔎 確認中です…",
+    lastModifiedBy: "agent",
+    isRoot: false,
+    allowChanges: false,
+    relatedCommitOid: null,
+    references: [],
+    updatedAt: "2026-08-20T00:00:02.000Z",
+  };
+}
+
 function activateState(state: string, fake: { script: string; log: string }) {
   const result = spawnSync(process.execPath, [stateScript, "activate", "--state", state], {
     encoding: "utf8",
@@ -208,7 +233,11 @@ function activateState(state: string, fake: { script: string; log: string }) {
   if (result.status !== 0) throw new Error(result.stderr);
 }
 
-function initializeQueuedState(state: string, fake: { script: string; log: string }) {
+function initializeQueuedState(
+  state: string,
+  fake: { script: string; log: string },
+  allowChanges = false,
+) {
   runState(state, "init");
   activateState(state, fake);
   runState(state, "ingest", [], {
@@ -224,11 +253,42 @@ function initializeQueuedState(state: string, fake: { script: string; log: strin
       sequence: 1,
       postId: "human-post",
       commentRef: "rvw://comment/comment-1",
+      allowChanges,
       pullRequestUrl: "https://github.com/acme/repo/pull/1",
       createdAt: "2026-08-20T00:00:00.000Z",
       deleted: false,
     },
   });
+}
+
+function recoveryFixture(allowChanges = false) {
+  const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-ack-recovery-"));
+  const fake = createFakeRvw(directory);
+  const state = path.join(directory, "task.db");
+  const pullRequest = "https://github.com/acme/repo/pull/1";
+  const claimArgs = [
+    "--pull-request",
+    pullRequest,
+    "--lane",
+    allowChanges ? "change" : "investigate",
+  ];
+  const env = fakeEnvironment(fake);
+  initializeQueuedState(state, fake, allowChanges);
+  function run(command: string, args: string[] = [], input?: unknown) {
+    return runState(state, command, args, input, env);
+  }
+  function acknowledge(posts: unknown[], overrides: Record<string, string> = {}) {
+    const result = spawnSync(process.execPath, [autoAckScript, "--state", state, ...claimArgs], {
+      encoding: "utf8",
+      env: { ...env, FAKE_RVW_POSTS: JSON.stringify(posts), ...overrides },
+    });
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+    return JSON.parse(result.stdout) as { leaseId: string };
+  }
+  function writes() {
+    return readFakeCalls(fake.log).filter((call) => ["reply", "edit"].includes(call.args[1]!));
+  }
+  return { state, run, acknowledge, writes, pullRequest, claimArgs };
 }
 
 function collectJsonLines(child: ChildProcessWithoutNullStreams) {
@@ -403,7 +463,13 @@ describe("rvw-watch-comments bundled scripts", () => {
         "--author-label",
         "Codex",
       ],
-      { encoding: "utf8", env: fakeEnvironment(fake) },
+      {
+        encoding: "utf8",
+        env: {
+          ...fakeEnvironment(fake),
+          FAKE_RVW_POSTS: JSON.stringify([{ id: "human-follow-up", allowChanges: false }]),
+        },
+      },
     );
     expect(followUpAcknowledgement.status).toBe(0);
     const followUp = JSON.parse(followUpAcknowledgement.stdout) as {
@@ -526,6 +592,7 @@ describe("rvw-watch-comments bundled scripts", () => {
         env: {
           ...fakeEnvironment(fake),
           FAKE_RVW_RESOLVED_REFS: JSON.stringify([resolvedRef]),
+          FAKE_RVW_POSTS: JSON.stringify([{ id: "historical-post-2", allowChanges: false }]),
         },
       },
     );
@@ -554,6 +621,160 @@ describe("rvw-watch-comments bundled scripts", () => {
     );
     expect(runState(state, "list")).toMatchObject({ pending: [] });
   });
+
+  it("recovers only the surviving requests in a partially delivered batch without rewriting any replies", () => {
+    const { run, acknowledge, writes, pullRequest } = recoveryFixture();
+    const requests = [{ id: "human-post", allowChanges: false }];
+    for (let sequence = 2; sequence <= 6; sequence++) {
+      const postId = `human-${sequence}`;
+      requests.push({ id: postId, allowChanges: false });
+      run("ingest", [], {
+        type: "comment-posted",
+        cursor: `cursor-${sequence}`,
+        event: {
+          sequence,
+          postId,
+          commentRef: `rvw://comment/comment-${Math.min(sequence, 5)}`,
+          pullRequestUrl: pullRequest,
+          deleted: false,
+        },
+      });
+    }
+    acknowledge(requests);
+    expect(writes()).toHaveLength(5);
+    run("recover");
+    // 1 was answered before the crash. 2 was edited by a person, 3 was
+    // deleted, 4 lost its only trigger, and 5 retained one of two triggers.
+    const resumed = acknowledge([
+      requests[0],
+      requests[1],
+      requests[2],
+      requests[5],
+      { ...pendingAcknowledgement("status-post-1"), body: "📝 調査結果\\nDelivered." },
+      { ...pendingAcknowledgement("status-post-2"), lastModifiedBy: "human" },
+      pendingAcknowledgement("status-post-4"),
+      pendingAcknowledgement("status-post-5"),
+    ]);
+    expect(resumed).toMatchObject({
+      type: "acknowledged",
+      events: [{ postId: "human-6" }],
+      operations: [{ statusPostId: "status-post-5", acknowledgement: "reused" }],
+      skippedOperations: [
+        { statusPostId: "status-post-1", skipReason: "status-changed" },
+        { statusPostId: "status-post-2", skipReason: "status-changed" },
+        { statusPostId: "status-post-3", skipReason: "gone" },
+        { statusPostId: "status-post-4", skipReason: "gone" },
+      ],
+    });
+    expect(writes()).toHaveLength(5);
+    run("recover");
+    expect(run("list")).toMatchObject({
+      pending: [{ eventCount: 1, commentRefs: ["rvw://comment/comment-5"] }],
+    });
+  });
+
+  it("skips a human edit on a due retry without reusing the reply for a new worker", () => {
+    const { state, run, acknowledge, writes } = recoveryFixture();
+    const question = { id: "human-post", allowChanges: false };
+    const first = acknowledge([question]);
+    run("fail", ["--lease", first.leaseId], { error: "interrupted", retryable: true });
+    const database = new DatabaseSync(state);
+    database.exec("UPDATE batches SET next_attempt_at = NULL");
+    database.close();
+    expect(
+      acknowledge([
+        question,
+        {
+          ...pendingAcknowledgement("status-post-1"),
+          body: "Keep this edit",
+          lastModifiedBy: "human",
+        },
+      ]),
+    ).toMatchObject({
+      type: "skipped",
+      skippedOperations: [{ skipReason: "status-changed" }],
+    });
+    expect(writes()).toHaveLength(1);
+    expect(run("status")).toMatchObject({ batches: { completed: 1, inFlight: 0 } });
+  });
+
+  it.each([
+    { reason: "gone", env: { FAKE_RVW_REPLY_DELETED: "1" } },
+    {
+      reason: "status-changed",
+      env: { FAKE_RVW_REPLAY_POST: JSON.stringify({ body: "Edited", lastModifiedBy: "human" }) },
+    },
+  ])(
+    "skips a $reason idempotent reply replay after a crash before recording the post ID",
+    ({ reason, env }) => {
+      const { run, acknowledge, claimArgs, pullRequest } = recoveryFixture();
+      run("claim", claimArgs);
+      run("recover");
+      expect(acknowledge([{ id: "human-post", allowChanges: false }], env)).toMatchObject({
+        type: "skipped",
+        skippedOperations: [{ skipReason: reason }],
+      });
+      if (reason === "status-changed") {
+        expect(
+          run("ingest", [], {
+            type: "comment-posted",
+            cursor: "cursor-2",
+            event: {
+              sequence: 2,
+              postId: "status-post-1",
+              commentRef: "rvw://comment/comment-1",
+              pullRequestUrl: pullRequest,
+              deleted: false,
+            },
+          }),
+        ).toMatchObject({ status: "suppressed" });
+      }
+      expect(run("status")).toMatchObject({ batches: { completed: 1, inFlight: 0 } });
+    },
+  );
+
+  it("skips a deleted change request without claiming that permission was revoked", () => {
+    const { run, acknowledge, writes } = recoveryFixture(true);
+    acknowledge([{ id: "human-post", allowChanges: true }]);
+    run("recover");
+    const result = acknowledge([pendingAcknowledgement("status-post-1")], {
+      FAKE_RVW_ACK_GUARD: "1",
+    });
+    expect(result).toMatchObject({ type: "skipped", skippedOperations: [{ skipReason: "gone" }] });
+    expect(writes()).toHaveLength(1);
+  });
+
+  it.each([
+    { guarded: false, error: "", reason: "permission-revoked" },
+    { guarded: true, error: "", reason: "permission-revoked" },
+    { guarded: true, error: "STALE_CONTENT", reason: "status-changed" },
+    { guarded: true, error: "COMMENT_POST_NOT_FOUND", reason: "gone" },
+  ])(
+    "protects a revoked change acknowledgement with guard=$guarded and error=$error",
+    ({ guarded, error, reason }) => {
+      const { run, acknowledge, writes } = recoveryFixture(true);
+      acknowledge([{ id: "human-post", allowChanges: true }]);
+      run("recover");
+      const post = pendingAcknowledgement("status-post-1");
+      const resumed = acknowledge([{ id: "human-post", allowChanges: false }, post], {
+        FAKE_RVW_ACK_GUARD: guarded ? "1" : "",
+        FAKE_RVW_EDIT_ERROR: error,
+      });
+      expect(resumed).toMatchObject({
+        type: "skipped",
+        skippedOperations: [{ skipReason: reason }],
+      });
+      expect(writes()).toHaveLength(guarded ? 2 : 1);
+      if (guarded) {
+        expect(writes()[1]?.input).toMatchObject({
+          body: "📝 調査結果\n変更許可が取り消されたため、この変更作業を停止しました。",
+          expectedAcknowledgementAt: post.updatedAt,
+          watchTask: { generation: 1 },
+        });
+      }
+      expect(run("status")).toMatchObject({ batches: { completed: 1, inFlight: 0 } });
+    },
+  );
 
   it("turns a resolve race at the fenced acknowledgement write into a durable skip", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-auto-ack-resolve-race-"));
@@ -1028,7 +1249,7 @@ describe("rvw-watch-comments bundled scripts", () => {
     );
   });
 
-  it("drives RFC 7464 intake and auto-ack without an Agent shell round trip", async () => {
+  it("keeps inline delivery and second-based intake when optional capabilities are absent", async () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "rvw-watch-driver-"));
     const fake = createFakeRvw(directory);
     const state = path.join(directory, "task.db");
@@ -1036,7 +1257,7 @@ describe("rvw-watch-comments bundled scripts", () => {
     activateState(state, fake);
     const child = spawn(
       process.execPath,
-      [driverScript, state, "--auto-ack", "--author-label", "Codex"],
+      [driverScript, state, "--auto-ack", "--auto-finish", "--author-label", "Codex"],
       {
         env: fakeEnvironment(fake),
         stdio: ["ignore", "pipe", "pipe"],
@@ -1081,6 +1302,8 @@ describe("rvw-watch-comments bundled scripts", () => {
           type: "watch-ready",
           cursor: "cursor-0",
           autoAck: true,
+          autoFinish: false,
+          intervalMs: 1000,
           authorLabel: "Codex",
         }),
         expect.objectContaining({
@@ -1293,7 +1516,7 @@ describe("rvw-watch-comments bundled scripts", () => {
     const env = {
       ...fakeEnvironment(fake),
       FAKE_RVW_POSTS: JSON.stringify(
-        [1, 2, 3].map((n) => ({ id: `post-${n}`, allowChanges: true })),
+        [1, 2, 3, 4].map((n) => ({ id: `post-${n}`, allowChanges: n !== 4 })),
       ),
       RVW_WATCH_AUTO_ACK_POLL_MS: "10",
     };
@@ -1363,7 +1586,13 @@ describe("rvw-watch-comments bundled scripts", () => {
         "--lane",
         "change",
       ],
-      { encoding: "utf8", env: fakeEnvironment(fake) },
+      {
+        encoding: "utf8",
+        env: {
+          ...fakeEnvironment(fake),
+          FAKE_RVW_POSTS: JSON.stringify([{ id: "post-1", allowChanges: false }]),
+        },
+      },
     );
     expect(skipped.status).toBe(0);
     expect(JSON.parse(skipped.stdout)).toMatchObject({
@@ -1423,7 +1652,13 @@ describe("rvw-watch-comments bundled scripts", () => {
       process.execPath,
       [driverScript, state, "--auto-ack", "--max-in-flight", "1", "--author-label", "Codex"],
       {
-        env: { ...fakeEnvironment(fake), RVW_WATCH_AUTO_ACK_POLL_MS: "10" },
+        env: {
+          ...fakeEnvironment(fake),
+          RVW_WATCH_AUTO_ACK_POLL_MS: "10",
+          FAKE_RVW_POSTS: JSON.stringify(
+            [1, 2].map((n) => ({ id: `human-post-${n}`, allowChanges: false })),
+          ),
+        },
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
@@ -1480,7 +1715,13 @@ describe("rvw-watch-comments bundled scripts", () => {
       process.execPath,
       [driverScript, state, "--auto-ack", "--max-in-flight", "2"],
       {
-        env: { ...fakeEnvironment(fake), RVW_WATCH_AUTO_ACK_POLL_MS: "10" },
+        env: {
+          ...fakeEnvironment(fake),
+          RVW_WATCH_AUTO_ACK_POLL_MS: "10",
+          FAKE_RVW_POSTS: JSON.stringify(
+            ["human-post", "human-follow-up"].map((id) => ({ id, allowChanges: false })),
+          ),
+        },
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
@@ -1557,7 +1798,14 @@ describe("rvw-watch-comments bundled scripts", () => {
       process.execPath,
       [driverScript, state, "--auto-ack", "--max-in-flight", "1"],
       {
-        env: { ...fakeEnvironment(fake), RVW_WATCH_AUTO_ACK_POLL_MS: "10" },
+        env: {
+          ...fakeEnvironment(fake),
+          RVW_WATCH_AUTO_ACK_POLL_MS: "10",
+          FAKE_RVW_POSTS: JSON.stringify([
+            { id: "human-post", allowChanges: false },
+            pendingAcknowledgement("status-post-1"),
+          ]),
+        },
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
@@ -1596,16 +1844,18 @@ describe("rvw-watch-comments bundled scripts", () => {
     );
     expect(retried).toMatchObject({
       batchId: first.batchId,
-      operations: [expect.objectContaining({ acknowledgement: "restored" })],
+      operations: [
+        expect.objectContaining({
+          acknowledgement: "reused",
+          statusPostId: "status-post-1",
+          statusUpdatedAt: "2026-08-20T00:00:02.000Z",
+        }),
+      ],
     });
-    const editCall = readFakeCalls(fake.log).find(
-      (call) => call.args[0] === "comment" && call.args[1] === "edit",
+    const writes = readFakeCalls(fake.log).filter((call) =>
+      ["edit", "reply"].includes(call.args[1]!),
     );
-    expect(editCall?.input).toMatchObject({
-      body: "🔎 確認中です…",
-      relatedCommitOid: null,
-      watchTask: { generation: 1 },
-    });
+    expect(writes.map((call) => call.args[1])).toEqual(["reply"]);
 
     child.kill("SIGTERM");
     const code = await new Promise<number | null>((resolve, reject) => {

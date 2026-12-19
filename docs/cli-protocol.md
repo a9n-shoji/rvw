@@ -128,7 +128,7 @@ rvw pr attach <PULL_REQUEST> --repository <PATH> --json
 ```bash
 rvw comment create --stdin --json
 rvw comment list <PULL_REQUEST> --state unresolved --limit 50 --offset 0 --json
-rvw comment watch [--after <CURSOR>] [--interval 10] --json-seq
+rvw comment watch [--after <CURSOR>] [--interval <SECONDS> | --interval-ms <MILLISECONDS>] --json-seq
 rvw comment watch-task activate --task-id <UUID> --json
 rvw comment watch-task verify --task-id <UUID> --generation <N> --json
 rvw comment watch-task reserve-write --task-id <UUID> --generation <N> --lease-id <UUID> --write-key <OWNER/REPOSITORY[#ENCODED_BRANCH]> --json
@@ -281,6 +281,12 @@ authoritative derived placement at the latest head. Consumers must not treat une
 OIDs as Outdated: rvw accounts for unchanged lines, renames, deletion, and PR-Markdown quoted-text
 placement.
 
+With a current server, `comment get` also supplies `investigationContext`, a lowercase 64-digit
+hex fingerprint of the cached PR and current target. It covers the synchronized title and body even
+when the body is omitted, and tracks the current GitHub Artifact or Walkthrough for those targets.
+Re-reading unchanged content after a fetch preserves the fingerprint. When the field is absent,
+use parent review and skip automatic delivery.
+
 `comment get --live` performs a read-only GitHub lookup without updating the SQLite snapshot. Its
 `githubState` contains `liveCheckedAt`, `staleAgainstGitHub`, and current live metadata including the
 author login. Without
@@ -352,6 +358,49 @@ The bundled watcher supplies an optional `{taskId,generation}` `watchTask` fence
 reply/edit requests. Only those fenced mutations require the task to remain the active logical watcher,
 and they atomically reject resolved threads with `COMMENT_NOT_ACTIONABLE`.
 
+With the `comment.investigationGuard` capability, a watcher can include `expectedInvestigation`
+on `comment edit` to finish an investigation against the snapshot it read. The `--post` argument
+identifies the acknowledgement reply. Copy the initial `investigationContext` into `contextHash`.
+Exclude this acknowledgement from the thread, and keep the count of posts seen during investigation.
+After validating the thread, hash that many leading posts in returned order using SHA-256 on the
+UTF-8 bytes of `JSON.stringify(posts.map(p => [p.id, p.updatedAt]))`. Use the latest verified
+versions for sibling acknowledgements that the same driver successfully replaced. Later questions
+are outside this prefix.
+
+```json
+{
+  "body": "調査結果を確認しました。",
+  "watchTask": { "taskId": "11111111-1111-4111-8111-111111111111", "generation": 3 },
+  "expectedInvestigation": {
+    "headOid": "0123456789abcdef0123456789abcdef01234567",
+    "contextHash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "history": {
+      "count": 1,
+      "hash": "e4842019d6b148e8a434cde460f090529da6ce511b2cb2e8548144508c8aad1a"
+    },
+    "statusUpdatedAt": "2026-12-19T10:00:01.000Z",
+    "triggers": [
+      { "postId": "33333333-3333-4333-8333-333333333333", "updatedAt": "2026-12-19T10:00:00.000Z" }
+    ]
+  }
+}
+```
+
+This field requires `watchTask` and at least one trigger. The optional `expiresAtMs` inside
+`expectedInvestigation` is an exclusive Unix millisecond deadline. It rejects a late socket
+write with `STALE_CONTENT` even after the CLI caller times out. The same database transaction checks
+the active task, unresolved thread, cached head, current evidence, history prefix and all supplied posts. Each trigger must still
+belong to the thread, be unchanged, and have `allowChanges: false`. The target must be a separate
+reply containing exactly `🔎 確認中です…` with the supplied `statusUpdatedAt`. A stale head,
+trigger or acknowledgement fails with `STALE_CONTENT` and leaves the thread untouched. Existing
+missing-comment, missing-post, resolved-thread and superseded-task errors still apply. Re-read the
+thread before deciding how to handle a failed edit. Do not retry without the guard.
+
+For a parent-applied outcome or a terminal warning on a current server, use `watchTask` and
+`expectedAcknowledgementAt` with the intact acknowledgement's exact `updatedAt`. This checks
+that the post is still the pending reply with that version and has no human edits. This option
+is mutually exclusive with `expectedInvestigation`. Never use it to bypass an investigation failure.
+
 ### Continuous watch
 
 `rvw comment watch --json-seq` watches new root comments and replies across all PRs saved in the
@@ -362,10 +411,15 @@ contains an opaque database-scoped cursor plus `sequence`, `postId`, `commentRef
 run `comment get` for complete context. Edits, deletions, resolve, and reopen do not create new events.
 An existing event survives post deletion and is then returned with `deleted: true`.
 
-Persist the `ready` or event cursor outside the reviewed repository. Resume with `--after <CURSOR>`;
-a cursor from another database, beyond the current event sequence, or otherwise invalid fails. The default poll interval is 10 seconds
-and accepts 1 through 300 seconds. `--once` drains the currently available page and exits, primarily
-for protocol tests and recovery tools. Independent tasks may consume the log with separate cursors.
+Persist the `ready` or event cursor outside the reviewed repository. Resume with `--after <CURSOR>`.
+A cursor from another database, beyond the current event sequence, or otherwise invalid fails.
+Independent tasks may consume the log with separate cursors.
+
+The CLI waits 10 seconds between polls by default. `--interval` accepts whole seconds from 1 to 300.
+When `rvw protocol --json` advertises `comment.watchIntervalMs`, callers can instead pass
+`--interval-ms` with an integer from 100 to 300000. Specifying both options returns `INVALID_INPUT`.
+The CLI reads subsequent pages immediately while more events are available. `--once` reads one page
+and exits.
 
 `comment watch-task activate` is separate from event streaming. It registers a new UUID as the sole
 active logical watcher in the selected rvw database and returns its monotonically increasing
@@ -392,8 +446,8 @@ thread read, it immediately creates
 `🔎 確認中です…`, suppresses that reply's watch event, and edits the same post to the final outcome.
 A fresh resolved or missing thread is durably skipped before acknowledgement. Mixed batches delegate
 only their actionable operations, and an all-skipped batch emits no dispatchable acknowledgement.
-A retry of the same batch restores that post; a later batch for the same thread creates a new one and
-leaves the earlier outcome unchanged. Each returned post exposes `allowChanges` (default false).
+A retry reuses the intact acknowledgement without editing it. It skips a deleted, human-edited
+or finalized reply and continues other operations. Later batches create their own replies. Each returned post exposes `allowChanges` (default false).
 Human UI submissions may set it; Agent create/reply/edit inputs cannot grant it. The UI permission
 endpoint emits another `comment-posted` envelope with the same post ID, new sequence, and
 `kind: "permission-changed"`; creation events use `kind: "posted"`. Events carry `allowChanges` as
@@ -411,7 +465,8 @@ separate explicit authorization. This is a Skill policy and additive task-script
 and socket request schemas are unchanged.
 
 The Skill also bundles one aggregate preflight, a cursor-resolving RFC 7464 driver, an empty-to-non-empty
-pending waiter, and an auto-ack command. The normal driver polls once per second and invokes auto-ack
+pending waiter, and an auto-ack command. The normal driver uses `--auto-finish` and polls every 100 ms when the CLI supports
+`comment.watchIntervalMs`, or once per second otherwise. It invokes auto-ack
 immediately after durable ingestion, so the status marker needs no Agent shell round trip. Unexpected
 watch exits reconnect from the state cursor with bounded exponential backoff; protocol frames, ingest,
 and acknowledgement failures have distinct nonzero driver exits. These helpers remain external Skill
@@ -708,8 +763,12 @@ recommendation alone never authorizes a write.
 `rvw-watch-comments` documents the complete state-script stdin/stdout contract. Its driver derives
 `--after` from task state, its auto-ack reuses each batch operation's idempotency key and status post
 only when that batch is retried, accepts the current runtime's accurate `--author-label` for the
-acknowledgement/final post, and hands every acknowledged lease to one fresh subagent in the
-same parent scheduling turn. The parent never substitutes direct processing. Each subagent handoff uses
+acknowledgement/final post, and hands every acknowledged lease to one subagent in the
+same parent scheduling turn. The parent never substitutes direct processing. For a verified
+follow-up it can resume the idle investigation worker from the previous lease. With
+`comment.investigationGuard`, the driver can deliver a single read-only investigation by validating
+its result file, re-reading the thread and issuing a guarded edit. Changes, Artifact writes,
+multi-thread batches and older compatible CLIs keep parent-applied results. Each subagent handoff uses
 an absolute JSON result path rather than relying on relayed completion text. Subagent outcomes carry
 `body`, `relatedCommitOid`, a complete `references` array, `pushStatus`, and nullable
 `pushedHeadOid` and `synchronizedHeadOid`. The pushed OID is retained after a sync failure and passed
@@ -747,11 +806,13 @@ agent.transport
 comment.create
 comment.list
 comment.watch
+comment.watchIntervalMs
 comment.watchOwnership
 comment.changePermission
 comment.read
 comment.reply
 comment.edit
+comment.investigationGuard
 comment.codeReferences
 comment.githubArtifact
 comment.resolve

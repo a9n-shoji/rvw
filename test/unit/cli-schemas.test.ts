@@ -186,6 +186,59 @@ describe("CLI input schemas", () => {
     ).toMatchObject({ commentUpdates: [{ references: [{ id: "source" }] }] });
   });
 
+  it("requires a watch task and triggering posts for guarded investigation edits only", () => {
+    const expectedInvestigation = {
+      headOid: "a".repeat(40),
+      contextHash: "d".repeat(64),
+      history: { count: 1, hash: "e".repeat(64) },
+      statusUpdatedAt: "2026-08-10T00:03:00.000Z",
+      triggers: [
+        { postId: "33333333-3333-4333-8333-333333333333", updatedAt: "2026-08-10T00:02:00.000Z" },
+      ],
+    };
+    const edit = { body: "Result", expectedInvestigation };
+    expect(commentPostEditInputSchema.safeParse(edit).success).toBe(false);
+    const watchTask = { taskId: "11111111-1111-4111-8111-111111111111", generation: 1 };
+    expect(commentPostEditInputSchema.parse({ ...edit, watchTask })).toEqual({
+      ...edit,
+      watchTask,
+    });
+    expect(commentReplyInputSchema.safeParse({ ...edit, watchTask }).success).toBe(false);
+    for (const invalid of [
+      { contextHash: undefined },
+      { contextHash: "xyz" },
+      { history: undefined },
+      { history: { count: 0, hash: "e".repeat(64) } },
+    ]) {
+      expect(
+        commentPostEditInputSchema.safeParse({
+          ...edit,
+          watchTask,
+          expectedInvestigation: { ...expectedInvestigation, ...invalid },
+        }).success,
+      ).toBe(false);
+    }
+    const final = {
+      body: "Stopped",
+      expectedAcknowledgementAt: expectedInvestigation.statusUpdatedAt,
+    };
+    expect(commentPostEditInputSchema.safeParse(final).success).toBe(false);
+    expect(commentPostEditInputSchema.parse({ ...final, watchTask })).toEqual({
+      ...final,
+      watchTask,
+    });
+    expect(commentPostEditInputSchema.safeParse({ ...final, ...edit, watchTask }).success).toBe(
+      false,
+    );
+    expect(
+      commentPostEditInputSchema.safeParse({
+        ...edit,
+        watchTask,
+        expectedInvestigation: { ...expectedInvestigation, triggers: [] },
+      }).success,
+    ).toBe(false);
+  });
+
   it("rejects malformed protocol input", () => {
     expect(
       pullRequestSyncInputSchema.safeParse({ pullRequest: "", commentUpdates: [] }).success,
@@ -205,7 +258,7 @@ describe("CLI input schemas", () => {
       commentReplyInputSchema.safeParse({ body: "Reply", idempotencyKey: "x".repeat(201) }).success,
     ).toBe(false);
     expect(commentWatchOptionsSchema.parse({ jsonSeq: true, once: true })).toMatchObject({
-      interval: 10,
+      intervalMs: 10_000,
       limit: 100,
     });
   });

@@ -1,5 +1,70 @@
 # Architecture decisions
 
+## 2026-12-19 — Preserve completed replies and validate current evidence on delivery
+
+Retrying a batch used to restore the acknowledgement body. A crash after the comment edit and
+before the queue commit could erase a delivered answer. Recovery now reuses only an intact
+acknowledgement. A missing, edited or completed post retires that operation, leaving other work
+eligible. The same rule applies if an idempotent reply is replayed before its ID was recorded.
+
+The original target hash describes the document at comment creation. It cannot distinguish two
+later versions. A digest of the synchronized PR and the current target accompanies each
+investigation, including the current Artifact summary or Walkthrough where applicable. The write
+transaction checks this digest and the previously observed prefix of post IDs and versions.
+This closes the interval between the last CLI read and the edit without retaining document bodies
+in the queue. Older servers without this digest use parent review.
+
+Several investigations can overlap in one thread. Only delivery is serialized there. A confirmed
+edit advances the expected version of that exact acknowledgement for pending siblings whose
+history still matches. The original history stays unchanged when deciding whether a worker can
+answer a follow-up from its prior context. A worker may never have seen its sibling's answer.
+
+## 2026-12-19 — Continue a verified conversation in the comment watcher
+
+Investigating even a small clarification used to require a new worker and another parent turn
+after the answer was ready. Polling faster alone saves little of that time. A separate model
+client would add credentials and an agent runtime to the product.
+
+The external watch Skill keeps one worker per active lease. It may resume the previous idle
+investigator for a verified continuation in the same thread. This supersedes the requirement
+for a fresh investigation worker on every lease. The driver keeps a bounded history of lease IDs
+and post fingerprints in memory. Workers check the evidence in depth and answer the current
+question briefly. One optional local read after submission may prepare for a related question.
+It consumes the current agent's budget and must never delay the answer or occupy another slot.
+
+For one read-only investigation the driver can apply the worker's atomic result file directly.
+This replaces the parent's final model turn with a guarded CLI edit. It preserves shared watcher
+authority, the active local lease and the original acknowledgement. A changed request or uncertain
+write needs parent review. The parent still handles changes, local Artifact writes, multiple threads
+and older CLIs. Neither rvw nor the driver starts an agent.
+
+The 100 ms intake interval adds local reads. A private directory beside the external task database
+contains the request and result only until delivery, handback or shutdown. A crash can leave files
+there. Restart uses a new private directory and ignores abandoned results. The task database keeps
+no comment bodies or source. No separate model API, new comment state or in-app chat is involved.
+
+### Local timing observations
+
+We compared v0.19.0 with this change using separate temporary databases, one available worker
+and a running watcher. The same three questions targeted `src/cli/main.ts` lines 1456–1465 at
+`8b1ae92`. They asked why `hasMore` skips the delay, whether 100 events cost 100 seconds, and
+whether the next poll keeps the same cursor. We ran the sequence twice per version, reversing
+the order for the second run. Each cell is time in seconds from posting to the saved answer.
+
+| Codex trial         | Initial | 100 events | Cursor |
+| ------------------- | ------: | ---------: | -----: |
+| v0.19.0, first run  |   24.92 |      19.65 |  19.54 |
+| Updated, first run  |   17.16 |       9.44 |   8.37 |
+| Updated, second run |   17.41 |      14.22 |   8.58 |
+| v0.19.0, second run |   20.68 |      21.88 |  20.78 |
+
+The harness dispatched real Codex workers with scripted instructions. It used a fresh worker and
+parent-triggered validation and delivery for each baseline answer. The updated driver handled
+delivery and the same worker answered both follow-ups from verified context. These small samples
+include scheduling and tool time. They exclude viewer refresh, startup and contention. We did
+not measure Claude Code. Run `pnpm build` and `pnpm exec playwright test test/e2e/comment-watch-latency.spec.ts`
+for the independent local delivery check with deterministic answers and no model calls.
+
 ## 2026-12-19 — Retire Structure and make review explanations optional
 
 This decision supersedes the Structure contracts and the mandatory PR file map recorded below.

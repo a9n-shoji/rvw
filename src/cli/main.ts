@@ -995,11 +995,13 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           "comment.create",
           "comment.list",
           "comment.watch",
+          "comment.watchIntervalMs",
           "comment.watchOwnership",
           "comment.changePermission",
           "comment.read",
           "comment.reply",
           "comment.edit",
+          "comment.investigationGuard",
           "comment.codeReferences",
           "comment.githubArtifact",
           "comment.resolve",
@@ -1411,11 +1413,8 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
     .command("watch")
     .description("全登録PRで起動後に作成されたroot commentとreplyを監視")
     .option("--after <cursor>", "以前のwatch cursorから再開")
-    .option(
-      "--interval <seconds>",
-      `poll間隔（既定: ${DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS}秒）`,
-      String(DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS),
-    )
+    .option("--interval <seconds>", `poll間隔（既定: ${DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS}秒）`)
+    .option("--interval-ms <milliseconds>", "poll間隔（100〜300000ミリ秒、--interval と併用不可）")
     .option(
       "--limit <limit>",
       `一度に取得する最大event数（既定: ${DEFAULT_COMMENT_WATCH_LIMIT}）`,
@@ -1460,7 +1459,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           first = false;
           if (options.once || stopping) break;
           if (!result.hasMore) {
-            await waitForCommentWatchInterval(options.interval * 1_000, stopController.signal);
+            await waitForCommentWatchInterval(options.intervalMs, stopController.signal);
           }
         } while (!stopping);
         writeJsonSequence({ type: "stopped", cursor });
@@ -1678,6 +1677,12 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           : { relatedCommitOid: input.relatedCommitOid }),
         ...(input.references === undefined ? {} : { references: input.references }),
         ...(input.watchTask === undefined ? {} : { watchTask: input.watchTask }),
+        ...(input.expectedAcknowledgementAt === undefined
+          ? {}
+          : { expectedAcknowledgementAt: input.expectedAcknowledgementAt }),
+        ...(input.expectedInvestigation === undefined
+          ? {}
+          : { expectedInvestigation: input.expectedInvestigation }),
       };
       const post = await callService(
         "comment.edit",

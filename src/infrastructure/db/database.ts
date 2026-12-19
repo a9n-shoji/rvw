@@ -88,6 +88,15 @@ export interface CommentWatchTaskAuthority {
 
 export type CommentWatchTaskFence = Pick<CommentWatchTaskAuthority, "taskId" | "generation">;
 
+export interface ExpectedInvestigation {
+  headOid: string;
+  contextHash: string;
+  history: { count: number; hash: string };
+  statusUpdatedAt: string;
+  expiresAtMs?: number | undefined;
+  triggers: Array<{ postId: string; updatedAt: string }>;
+}
+
 export interface CommentWatchWriteReservation extends CommentWatchTaskFence {
   databaseId: string;
   leaseId: string;
@@ -240,7 +249,12 @@ function mapCommentPost(row: DbRow, references: CodeReference[] = []): CommentPo
   };
 }
 
-function hashIdempotencyKey(value: string): string {
+function nextPostUpdatedAt(previous: string): string {
+  // A watch edit compares updatedAt even when two writes land in the same millisecond.
+  return new Date(Math.max(Date.now(), Date.parse(previous) + 1)).toISOString();
+}
+
+function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
@@ -2224,12 +2238,12 @@ export class RvwDatabase {
       const relatedCommitOid = input.relatedCommitOid ?? null;
       const authorLabel = input.authorLabel ?? null;
       const idempotencyKeyHash =
-        input.idempotencyKey === undefined ? null : hashIdempotencyKey(input.idempotencyKey);
+        input.idempotencyKey === undefined ? null : sha256(input.idempotencyKey);
       const idempotencyRequestHash =
         idempotencyKeyHash === null
           ? null
           : (input.idempotencyRequestHash ??
-            hashIdempotencyKey(
+            sha256(
               JSON.stringify({
                 operation: "comment.reply",
                 ...(input.allowChanges ? { allowChanges: true } : {}),
@@ -2332,7 +2346,7 @@ export class RvwDatabase {
         });
       }
       if (post.allowChanges === allowChanges) return;
-      const now = new Date().toISOString();
+      const now = nextPostUpdatedAt(post.updatedAt);
       this.database
         .prepare("UPDATE comment_posts SET allow_changes = ?, updated_at = ? WHERE id = ?")
         .run(allowChanges ? 1 : 0, now, postId);
@@ -2349,6 +2363,87 @@ export class RvwDatabase {
     return this.getComment(commentId)!;
   }
 
+  // Use the same document versions when assembling a worker request and when committing its answer.
+  // The stored comment target only describes the version on which the comment was created.
+  getInvestigationSource(pr: PullRequest, target: CommentTarget) {
+    const walkthrough =
+      target.kind === "walkthrough" ? this.getWalkthrough(target.walkthroughId) : null;
+    const artifact =
+      target.kind === "github-artifact" ? this.findGitHubArtifact(pr.id, target.artifactId) : null;
+    const investigationContext = sha256(
+      JSON.stringify([
+        pr.id,
+        pr.latestAuthorLogin,
+        pr.latestHeadRepositoryOwner,
+        pr.latestHeadRepositoryName,
+        pr.latestHeadRefName,
+        pr.latestBaseRefName,
+        pr.latestHeadOid,
+        pr.latestBaseOid,
+        pr.latestComparisonBaseOid,
+        pr.githubUpdatedAt,
+        pr.latestTitle,
+        pr.latestBody,
+        target,
+        walkthrough,
+        artifact,
+      ]),
+    );
+    return { investigationContext, walkthrough };
+  }
+
+  private assertCurrentInvestigation(
+    comment: ReviewComment,
+    statusPostId: string,
+    expected: ExpectedInvestigation,
+  ): void {
+    if (expected.expiresAtMs !== undefined && Date.now() >= expected.expiresAtMs) {
+      throw new RvwError("STALE_CONTENT", "調査回答の書き込み期限が過ぎています。", {
+        status: 409,
+      });
+    }
+    const pr = this.getPullRequest(comment.pullRequestId);
+    if (!pr || pr.latestHeadOid.toLowerCase() !== expected.headOid.toLowerCase()) {
+      throw new RvwError("STALE_CONTENT", "調査対象のPRのheadが変更されています。", {
+        status: 409,
+        details: { commentRef: comment.ref, headOid: pr?.latestHeadOid },
+      });
+    }
+    if (
+      this.getInvestigationSource(pr, comment.target).investigationContext !== expected.contextHash
+    ) {
+      throw new RvwError("STALE_CONTENT", "調査対象の資料が変更されています。", { status: 409 });
+    }
+    // Match the prefix the driver just checked. Appended questions have independent leases.
+    const { count, hash } = expected.history;
+    const history = comment.posts.filter((post) => post.id !== statusPostId).slice(0, count);
+    if (
+      history.length !== count ||
+      sha256(JSON.stringify(history.map((p) => [p.id, p.updatedAt]))) !== hash
+    ) {
+      throw new RvwError("STALE_CONTENT", "調査時の会話履歴が変更されています。", { status: 409 });
+    }
+    const posts = new Map(comment.posts.map((post) => [post.id, post]));
+    for (const { postId, updatedAt } of expected.triggers) {
+      const trigger = posts.get(postId);
+      if (
+        !trigger ||
+        postId === statusPostId ||
+        trigger.updatedAt !== updatedAt ||
+        trigger.allowChanges
+      ) {
+        throw new RvwError(
+          "STALE_CONTENT",
+          "調査依頼が削除されたか、内容または変更許可が変わりました。",
+          {
+            status: 409,
+            details: { commentRef: comment.ref, postId },
+          },
+        );
+      }
+    }
+  }
+
   updateCommentPost(
     commentId: string,
     postId: string,
@@ -2357,9 +2452,23 @@ export class RvwDatabase {
     references: CodeReference[],
     lastModifiedBy: CommentPostModifier | null,
     watchTask?: CommentWatchTaskFence,
+    expectedInvestigation?: ExpectedInvestigation,
+    expectedAcknowledgementAt?: string,
   ): CommentPost {
-    const now = new Date().toISOString();
-    this.immediateTransaction(() => {
+    return this.immediateTransaction(() => {
+      if (expectedAcknowledgementAt !== undefined && (!watchTask || expectedInvestigation)) {
+        throw new RvwError(
+          "INVALID_INPUT",
+          "受付投稿の照合にはwatchTaskと単一の照合条件が必要です。",
+        );
+      }
+      if (expectedInvestigation && (!watchTask || expectedInvestigation.triggers.length === 0)) {
+        throw new RvwError(
+          "INVALID_INPUT",
+          "調査結果の反映にはwatchTaskと調査対象の投稿が必要です。",
+        );
+      }
+      let post: CommentPost | null | undefined;
       if (watchTask) {
         this.assertCommentWatchTaskAuthority(watchTask.taskId, watchTask.generation);
         const comment = this.getComment(commentId);
@@ -2369,35 +2478,50 @@ export class RvwDatabase {
         if (comment.resolvedAt !== null) {
           throw new RvwError(
             "COMMENT_NOT_ACTIONABLE",
-            "解決済みcommentのwatch acknowledgementは復元できません。",
+            "解決済みcommentのwatch返信は編集できません。",
             { details: { commentRef: comment.ref } },
           );
         }
+        post = comment.posts.find((candidate) => candidate.id === postId);
+        const expectedAt = expectedInvestigation?.statusUpdatedAt ?? expectedAcknowledgementAt;
+        if (
+          expectedAt !== undefined &&
+          (!post ||
+            post.isRoot ||
+            post.lastModifiedBy === "human" ||
+            post.body !== "🔎 確認中です…" ||
+            post.updatedAt !== expectedAt)
+        ) {
+          throw new RvwError("STALE_CONTENT", "受付投稿が見つからないか、変更されています。", {
+            status: 409,
+            details: { commentRef: comment.ref, statusPostId: postId },
+          });
+        }
+        if (expectedInvestigation) {
+          this.assertCurrentInvestigation(comment, postId, expectedInvestigation);
+        }
+      } else {
+        post = this.getCommentPost(postId);
       }
-      const result = this.database
+      if (!post || post.commentId !== commentId) {
+        throw new RvwError("COMMENT_POST_NOT_FOUND", "コメント投稿が見つかりません。", {
+          status: 404,
+        });
+      }
+      const now = nextPostUpdatedAt(post.updatedAt);
+      this.database
         .prepare(
           `UPDATE comment_posts
            SET body = ?, related_commit_oid = ?, last_modified_by = ?, updated_at = ?
            WHERE id = ? AND comment_id = ?`,
         )
         .run(body, relatedCommitOid, lastModifiedBy, now, postId, commentId);
-      if (Number(result.changes) === 0) {
-        throw new RvwError("COMMENT_POST_NOT_FOUND", "コメント投稿が見つかりません。", {
-          status: 404,
-        });
-      }
       this.database.prepare("DELETE FROM comment_post_references WHERE post_id = ?").run(postId);
       this.insertCodeReferences("comment-post", postId, references);
       this.database.prepare("UPDATE comments SET updated_at = ? WHERE id = ?").run(now, commentId);
       this.incrementDomainRevisions(["comments"]);
+      return { ...post, body, relatedCommitOid, lastModifiedBy, references, updatedAt: now };
     });
-    const post = this.getCommentPost(postId);
-    if (!post) {
-      throw new RvwError("COMMENT_POST_NOT_FOUND", "コメント投稿が見つかりません。", {
-        status: 404,
-      });
-    }
-    return post;
   }
 
   deleteReply(commentId: string, postId: string): { commentId: string; postId: string } {

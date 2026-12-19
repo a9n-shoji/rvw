@@ -194,8 +194,41 @@ export const commentPostEditInputSchema = z
     relatedCommitOid: z.string().regex(GIT_OBJECT_ID_PATTERN).nullable().optional(),
     references: optionalCodeReferences,
     watchTask: commentWatchTaskFenceSchema.optional(),
+    expectedAcknowledgementAt: nonEmptyString.optional(),
+    expectedInvestigation: z
+      .object({
+        headOid: z.string().regex(GIT_OBJECT_ID_PATTERN),
+        contextHash: z.string().regex(CONTENT_FINGERPRINT_PATTERN),
+        history: z
+          .object({
+            count: z.number().int().positive(),
+            hash: z.string().regex(CONTENT_FINGERPRINT_PATTERN),
+          })
+          .strict(),
+        statusUpdatedAt: nonEmptyString,
+        expiresAtMs: z.number().int().positive().optional(),
+        triggers: z
+          .array(z.object({ postId: z.uuid(), updatedAt: nonEmptyString }).strict())
+          .min(1),
+      })
+      .strict()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) =>
+      input.expectedAcknowledgementAt === undefined ||
+      (input.watchTask !== undefined && input.expectedInvestigation === undefined),
+    {
+      path: ["expectedAcknowledgementAt"],
+      message:
+        "expectedAcknowledgementAtにはwatchTaskが必要です。expectedInvestigationとは併用できません。",
+    },
+  )
+  .refine((input) => !input.expectedInvestigation || input.watchTask !== undefined, {
+    path: ["watchTask"],
+    message: "expectedInvestigationにはwatchTaskが必要です。",
+  });
 
 export const pullRequestSyncInputSchema = z
   .object({

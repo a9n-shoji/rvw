@@ -50,6 +50,7 @@ function positiveIntegerOption(options, key, defaultValue) {
 
 async function readInput() {
   let value = "";
+  process.stdin.setEncoding("utf8");
   for await (const chunk of process.stdin) value += chunk;
   if (!value.trim()) fail("stdin JSON is required");
   return JSON.parse(value);
@@ -617,23 +618,8 @@ function ingestEvent(database, frame) {
         lane,
         event.kind ?? "posted",
       );
-    if (event.deleted) {
-      const operations = database
-        .prepare("SELECT batch_id, comment_ref FROM operations WHERE post_id = ?")
-        .all(event.postId);
-      for (const operation of operations) {
-        database
-          .prepare(
-            `UPDATE operations SET post_id = NULL, idempotency_key = ?
-            WHERE batch_id = ? AND comment_ref = ?`,
-          )
-          .run(
-            `${getMeta(database, "task_id")}:${operation.batch_id}:${randomUUID()}`,
-            operation.batch_id,
-            operation.comment_ref,
-          );
-      }
-    }
+    // Keep the original status post ID even on a deleted replay. A retry must
+    // recognize a removed reply and skip it instead of creating a replacement.
     setMeta(database, "last_sequence", String(event.sequence));
     setMeta(database, "cursor", frame.cursor);
     return {
@@ -712,6 +698,7 @@ function listWork(database) {
     .get();
   return {
     inFlight: Number(inFlight.count),
+    activeLeases: inFlightLeaseIds(database),
     changeInFlight: Number(
       database
         .prepare(
@@ -981,18 +968,33 @@ function acknowledge(database, leaseId, input) {
     fail("commentRef is required");
   }
   if (typeof input.postId !== "string" || input.postId.length === 0) fail("postId is required");
+  const withdrawn = input.withdrawnPostIds ?? [];
+  if (!Array.isArray(withdrawn) || withdrawn.some((id) => typeof id !== "string" || !id)) {
+    fail("withdrawnPostIds must contain post IDs");
+  }
   return transaction(database, () => {
     const batch = database
       .prepare("SELECT * FROM batches WHERE lease_id = ? AND status = 'in_flight'")
       .get(leaseId);
     if (!batch) fail("Active lease was not found");
     const operation = database
-      .prepare("SELECT post_id FROM operations WHERE batch_id = ? AND comment_ref = ?")
+      .prepare("SELECT post_id, status FROM operations WHERE batch_id = ? AND comment_ref = ?")
       .get(batch.id, input.commentRef);
     if (!operation) fail("Comment is not part of the active lease");
+    if (operation.status === "skipped") fail("Batch operation was already skipped");
     const now = new Date().toISOString();
     if (operation.post_id !== null && operation.post_id !== input.postId) {
       fail("Batch operation already has another status post");
+    }
+    // Keep the pending triggers used by guarded delivery identical to the
+    // surviving requests dispatched for this thread.
+    for (const postId of withdrawn) {
+      database
+        .prepare(
+          `UPDATE events SET status = 'completed', updated_at = ?
+          WHERE batch_id = ? AND comment_ref = ? AND post_id = ? AND status = 'pending'`,
+        )
+        .run(now, batch.id, input.commentRef, postId);
     }
     database
       .prepare(
@@ -1021,8 +1023,8 @@ function skipOperation(database, leaseId, input) {
   if (typeof input.commentRef !== "string" || input.commentRef.length === 0) {
     fail("commentRef is required");
   }
-  if (!["resolved", "gone", "permission-revoked"].includes(input.reason)) {
-    fail("reason must be resolved, gone, or permission-revoked");
+  if (!["resolved", "gone", "permission-revoked", "status-changed"].includes(input.reason)) {
+    fail("reason must be resolved, gone, permission-revoked, or status-changed");
   }
   return transaction(database, () => {
     const batch = database
@@ -1080,34 +1082,108 @@ function completePostIds(input) {
 function complete(database, leaseId, input) {
   const postIds = completePostIds(input);
   return transaction(database, () => {
+    const batch = assertActiveLease(database, leaseId);
+    return markCompleted(database, batch.id, postIds);
+  });
+}
+
+function markCompleted(database, batchId, postIds) {
+  const now = new Date().toISOString();
+  for (const postId of postIds) {
+    database
+      .prepare("INSERT OR IGNORE INTO suppressed_posts(post_id, created_at) VALUES (?, ?)")
+      .run(postId, now);
+    database
+      .prepare(
+        "UPDATE events SET status = 'completed', updated_at = ? WHERE post_id = ? AND status = 'pending' AND event_kind = 'posted'",
+      )
+      .run(now, postId);
+  }
+  database
+    .prepare(
+      "UPDATE events SET status = 'completed', updated_at = ? WHERE batch_id = ? AND status = 'pending'",
+    )
+    .run(now, batchId);
+  database
+    .prepare(
+      `UPDATE batches SET status = 'completed', lease_id = NULL, write_key = NULL,
+          next_attempt_at = NULL, updated_at = ? WHERE id = ?`,
+    )
+    .run(now, batchId);
+  return { batchId, status: "completed", suppressedPostIds: postIds };
+}
+
+// The local lease must not be failed, recovered or upgraded to an Artifact writer between
+// validation and delivery. Only the short guarded edit runs under the state lock. The CLI
+// separately checks the shared watcher generation and source versions in the rvw DB.
+async function finishInvestigation(database, leaseId, input) {
+  const { commentRef, statusPostId, expectedInvestigation, body, relatedCommitOid, references } =
+    input;
+  const { taskId, generation } = localAuthority(database);
+  database.exec("BEGIN IMMEDIATE");
+  try {
     const batch = database
       .prepare("SELECT * FROM batches WHERE lease_id = ? AND status = 'in_flight'")
       .get(leaseId);
-    if (!batch) fail("Active lease was not found");
-    const now = new Date().toISOString();
-    for (const postId of postIds) {
-      database
-        .prepare("INSERT OR IGNORE INTO suppressed_posts(post_id, created_at) VALUES (?, ?)")
-        .run(postId, now);
-      database
-        .prepare(
-          "UPDATE events SET status = 'completed', updated_at = ? WHERE post_id = ? AND status = 'pending' AND event_kind = 'posted'",
-        )
-        .run(now, postId);
+    if (
+      !batch ||
+      batch.lane !== "investigate" ||
+      batch.write_key !== null ||
+      batch.pull_request_url !== input.pullRequest
+    )
+      fail("Not a live read-only investigation");
+    const operations = batchStatusOperations(database, batch.id).filter(
+      (op) => op.status !== "skipped",
+    );
+    const [op] = operations;
+    if (
+      operations.length !== 1 ||
+      op.status !== "acknowledged" ||
+      op.commentRef !== commentRef ||
+      op.statusPostId !== statusPostId
+    )
+      fail("Investigation status post mismatch");
+    const events = database
+      .prepare(
+        "SELECT post_id FROM events WHERE batch_id = ? AND status = 'pending' ORDER BY sequence",
+      )
+      .all(batch.id);
+    if (
+      !events.length ||
+      events.length !== expectedInvestigation?.triggers?.length ||
+      events.some((event, index) => event.post_id !== expectedInvestigation.triggers[index].postId)
+    )
+      fail("Investigation trigger mismatch");
+    // Leave headroom under the 5 s task DB busy timeout. Expire at the server too:
+    // terminating a CLI cannot cancel a request already accepted by the socket.
+    const timeoutMs = 3500;
+    const edit = await runRvw(
+      ["comment", "edit", commentRef, "--post", statusPostId, "--stdin", "--json"],
+      {
+        timeoutMs,
+        input: {
+          body,
+          relatedCommitOid,
+          references,
+          expectedInvestigation: { ...expectedInvestigation, expiresAtMs: Date.now() + timeoutMs },
+          watchTask: { taskId, generation },
+        },
+      },
+    );
+    if (!successfulJson(edit) || edit.json.post?.id !== statusPostId) {
+      const code = edit.json?.error?.code;
+      fail(
+        "Guarded investigation edit failed: " + (code ?? "no confirmation"),
+        code === "WATCH_TASK_SUPERSEDED" ? "authority" : undefined,
+      );
     }
-    database
-      .prepare(
-        "UPDATE events SET status = 'completed', updated_at = ? WHERE batch_id = ? AND status = 'pending'",
-      )
-      .run(now, batch.id);
-    database
-      .prepare(
-        `UPDATE batches SET status = 'completed', lease_id = NULL, write_key = NULL,
-          next_attempt_at = NULL, updated_at = ? WHERE id = ?`,
-      )
-      .run(now, batch.id);
-    return { batchId: batch.id, status: "completed", suppressedPostIds: postIds };
-  });
+    const result = markCompleted(database, batch.id, []);
+    database.exec("COMMIT");
+    return { ...result, updatedAt: edit.json.post.updatedAt };
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 function validateFailureInput(input) {
@@ -1158,6 +1234,13 @@ function recover(database) {
     let pending = 0;
     let quarantined = 0;
     for (const batch of batches) {
+      // A crash after the last skip but before complete leaves no pending
+      // events, so this batch can never be picked up by the pending queue.
+      const operations = batchStatusOperations(database, batch.id);
+      if (operations.length && operations.every((operation) => operation.status === "skipped")) {
+        markCompleted(database, batch.id, []);
+        continue;
+      }
       const quarantine = Number(batch.attempts) >= 3;
       database
         .prepare(
@@ -1290,7 +1373,8 @@ async function main() {
       return;
     }
     if (command === "claim") {
-      await verifyOwnership(database);
+      const { taskId, generation } = await verifyOwnership(database);
+      const watchTask = { taskId, generation };
       if (options["author-label"] !== undefined && options["no-author-label"] === true) {
         fail("Pass either --author-label or --no-author-label, not both");
       }
@@ -1311,12 +1395,12 @@ async function main() {
         options.lane,
       );
       if (options["write-key"] === undefined) {
-        write({ ok: true, ...claimed });
+        write({ ok: true, ...claimed, watchTask });
         return;
       }
       try {
         const reservation = await reserveWrite(database, claimed.leaseId, options["write-key"]);
-        write({ ok: true, ...claimed, writeKey: reservation.writeKey });
+        write({ ok: true, ...claimed, watchTask, writeKey: reservation.writeKey });
       } catch (error) {
         abandonClaim(database, claimed.leaseId);
         throw error;
@@ -1332,6 +1416,14 @@ async function main() {
           required(options, "write-key"),
           options.purpose,
         )),
+      });
+      return;
+    }
+    if (command === "finish-investigation") {
+      const input = await readInput();
+      write({
+        ok: true,
+        ...(await finishInvestigation(database, required(options, "lease"), input)),
       });
       return;
     }

@@ -24,12 +24,13 @@ export function spawnRvw(args, options = {}) {
   const { binary, prefix } = commandPrefix();
   return spawn(binary, [...prefix, ...args], {
     stdio: options.stdio ?? ["pipe", "pipe", "pipe"],
+    timeout: options.timeoutMs,
     env: process.env,
   });
 }
 
 export async function runRvw(args, options = {}) {
-  const child = spawnRvw(args);
+  const child = spawnRvw(args, options);
   const stdout = [];
   const stderr = [];
   let stdoutBytes = 0;

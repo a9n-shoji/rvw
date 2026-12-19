@@ -215,6 +215,18 @@ describe("Agent socket", () => {
           taskId: "11111111-1111-4111-8111-111111111111",
           generation: 3,
         },
+        expectedInvestigation: {
+          headOid: "a".repeat(40),
+          contextHash: "d".repeat(64),
+          history: { count: 1, hash: "e".repeat(64) },
+          statusUpdatedAt: "2026-08-10T00:03:00.000Z",
+          triggers: [
+            {
+              postId: "33333333-3333-4333-8333-333333333333",
+              updatedAt: "2026-08-10T00:02:00.000Z",
+            },
+          ],
+        },
       },
     };
 
