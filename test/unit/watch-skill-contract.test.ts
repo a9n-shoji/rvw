@@ -4,6 +4,17 @@ import { describe, expect, it } from "vitest";
 const skill = readFileSync("skills/rvw-watch-comments/SKILL.md", "utf8");
 
 describe("rvw-watch-comments delegation contract", () => {
+  it("continues verified questions without delegating permission or posting twice", () => {
+    expect(skill).toContain("--auto-ack --auto-finish");
+    expect(skill).toContain("investigation.continuation.previousLeaseId");
+    expect(skill).toContain("one to three sentences");
+    expect(skill).toContain("Never guess to meet a latency target");
+    expect(skill).toContain("investigation.mjs");
+    expect(skill).toContain("investigation-completed");
+    expect(skill).toContain("investigation-needs-review");
+    expect(skill).toMatch(/never resubmit a stale result or bypass a failed guard/i);
+  });
+
   it("requires immediate dispatch for every acknowledged lease", () => {
     expect(skill).toContain("Delegate every acknowledged batch immediately");
     expect(skill).toContain("same parent scheduling turn");

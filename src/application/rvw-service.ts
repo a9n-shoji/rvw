@@ -105,6 +105,7 @@ import {
   RvwDatabase,
   type CommentUpdateInput,
   type CommentWatchTaskFence,
+  type ExpectedInvestigation,
   type RevisionSnapshot,
 } from "../infrastructure/db/database.js";
 import { GitClient, type RepositoryContext } from "../infrastructure/git/git-client.js";
@@ -185,6 +186,7 @@ export interface CommentExactSource {
 }
 
 export interface CommentReviewContext {
+  investigationContext: string;
   pullRequest: PullRequest;
   comment: ReviewComment;
   latestPlacement: CommentPlacement;
@@ -1846,10 +1848,7 @@ export class RvwService {
       this.placeCommentAtCommit(result.comment, result.pullRequest.latestHeadOid),
       this.getCommentExactSource(result.comment),
     ]);
-    const walkthrough =
-      result.comment.target.kind === "walkthrough"
-        ? this.database.getWalkthrough(result.comment.target.walkthroughId)
-        : null;
+    const source = this.database.getInvestigationSource(result.pullRequest, result.comment.target);
     const live = options.live
       ? await this.github.getPullRequest(
           result.pullRequest.url,
@@ -1871,7 +1870,7 @@ export class RvwService {
       ...result,
       latestPlacement,
       exactSource,
-      walkthrough,
+      ...source,
       githubState: {
         liveCheckedAt: live ? new Date().toISOString() : null,
         staleAgainstGitHub,
@@ -2528,6 +2527,8 @@ export class RvwService {
       references?: CodeReference[];
       lastModifiedBy?: CommentPostModifier;
       watchTask?: CommentWatchTaskFence;
+      expectedInvestigation?: ExpectedInvestigation;
+      expectedAcknowledgementAt?: string;
     },
   ): Promise<CommentPost> {
     const commentId = uriOrId.startsWith("rvw://") ? parseCommentUri(uriOrId) : uriOrId;
@@ -2561,6 +2562,8 @@ export class RvwService {
         references,
         input.lastModifiedBy ?? post.lastModifiedBy,
         input.watchTask,
+        input.expectedInvestigation,
+        input.expectedAcknowledgementAt,
       );
     return relatedCommitOid
       ? await this.writeWithRetainedCommit(pullRequest, relatedCommitOid, "comment", write)

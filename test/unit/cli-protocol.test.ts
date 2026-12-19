@@ -116,6 +116,7 @@ const formattedPullRequestWithBody = {
 };
 
 const commentReviewContext = {
+  investigationContext: "d".repeat(64),
   pullRequest,
   comment: {
     ...reviewCommentWithoutPosts,
@@ -202,17 +203,19 @@ describe("CLI protocol discovery", () => {
 
     expect(readStdout()).toEqual({
       protocolVersion: 9,
-      appVersion: "0.19.0",
+      appVersion: "0.20.0",
       capabilities: [
         "agent.transport",
         "comment.create",
         "comment.list",
         "comment.watch",
+        "comment.watchIntervalMs",
         "comment.watchOwnership",
         "comment.changePermission",
         "comment.read",
         "comment.reply",
         "comment.edit",
+        "comment.investigationGuard",
         "comment.codeReferences",
         "comment.githubArtifact",
         "comment.resolve",
@@ -338,6 +341,59 @@ describe("CLI protocol discovery", () => {
       },
       { type: "stopped", cursor: "next-cursor" },
     ]);
+  });
+
+  it.each([
+    { args: [], delay: 10_000 },
+    { args: ["--interval", "1"], delay: 1_000 },
+    { args: ["--interval-ms", "100"], delay: 100 },
+    { args: ["--interval-ms", "300000"], delay: 300_000 },
+  ])("polls again after $delay ms with $args", async ({ args, delay }) => {
+    vi.useFakeTimers();
+    const listCommentPostEvents = vi.fn().mockReturnValue({
+      databaseId: "0123456789abcdef0123456789abcdef",
+      startCursor: "previous-cursor",
+      cursor: "next-cursor",
+      anchoredAtCurrent: true,
+      hasMore: false,
+      events: [],
+    });
+    const { runtime } = mockRuntime({ listCommentPostEvents });
+    captureJsonSequence();
+    const pending = createProgram(() => runtime).parseAsync([
+      "node",
+      "rvw",
+      "comment",
+      "watch",
+      ...args,
+      "--json-seq",
+    ]);
+    try {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(listCommentPostEvents).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(listCommentPostEvents).toHaveBeenNthCalledWith(2, "next-cursor", 100);
+    } finally {
+      process.emit("SIGINT");
+      vi.useRealTimers();
+      await pending;
+    }
+  });
+
+  it.each([
+    ["--interval", "0"],
+    ["--interval", "301"],
+    ["--interval-ms", "99"],
+    ["--interval-ms", "300001"],
+    ["--interval-ms", "100.5"],
+    ["--interval-ms", "1e2"],
+    ["--interval-ms", "0100"],
+    ["--interval", "10", "--interval-ms", "100"],
+  ])("rejects an invalid watch interval %s %s with an error frame", async (...args) => {
+    const readStdout = captureJsonSequence();
+    await runCli(["node", "rvw", "comment", "watch", ...args, "--once", "--json-seq"]);
+    expect(process.exitCode).toBe(2);
+    expect(readStdout()).toMatchObject([{ type: "error", error: { code: "INVALID_INPUT" } }]);
   });
 
   it("ends a comment watch poll when SIGINT arrives and keeps the listener until stopped", async () => {
@@ -646,7 +702,7 @@ describe("CLI protocol discovery", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("replaces one recorded comment post through the Agent CLI", async () => {
+  it("passes the investigation snapshot through a comment edit", async () => {
     const watchTask = {
       taskId: "11111111-1111-4111-8111-111111111111",
       generation: 7,
@@ -665,8 +721,25 @@ describe("CLI protocol discovery", () => {
         },
       ],
       watchTask,
+      expectedInvestigation: {
+        headOid: pullRequest.latestHeadOid,
+        contextHash: "d".repeat(64),
+        history: { count: 1, hash: "e".repeat(64) },
+        statusUpdatedAt: "2026-08-10T00:03:00.000Z",
+        triggers: [
+          { postId: "33333333-3333-4333-8333-333333333333", updatedAt: rootPost.updatedAt },
+        ],
+      },
     };
-    const edited = { ...rootPost, ...input, updatedAt: "2026-08-20T00:00:00.000Z" };
+    const edited = {
+      ...rootPost,
+      id: "reply-1",
+      isRoot: false,
+      body: input.body,
+      relatedCommitOid: input.relatedCommitOid,
+      references: input.references,
+      updatedAt: "2026-08-20T00:00:00.000Z",
+    };
     const editCommentPost = vi.fn().mockResolvedValue(edited);
     const { runtime, close } = mockRuntime({ editCommentPost });
     const readStdout = captureStdout();
@@ -679,12 +752,12 @@ describe("CLI protocol discovery", () => {
       "edit",
       commentRef,
       "--post",
-      rootPost.id,
+      edited.id,
       "--stdin",
       "--json",
     ]);
 
-    expect(editCommentPost).toHaveBeenCalledWith(commentRef, rootPost.id, {
+    expect(editCommentPost).toHaveBeenCalledWith(commentRef, edited.id, {
       ...input,
       lastModifiedBy: "agent",
     });
@@ -958,6 +1031,7 @@ describe("CLI protocol discovery", () => {
         resolved: false,
       },
       latestHeadOid: "c".repeat(40),
+      investigationContext: commentReviewContext.investigationContext,
       latestPlacement: {
         outdated: false,
         range: { startLine: 12, endLine: 12 },

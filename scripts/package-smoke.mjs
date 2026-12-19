@@ -285,6 +285,8 @@ try {
     "skills/rvw-watch-comments/SKILL.md",
     "skills/rvw-watch-comments/agents/openai.yaml",
     "skills/rvw-watch-comments/scripts/auto-ack.mjs",
+    "skills/rvw-watch-comments/scripts/investigation.mjs",
+    "skills/rvw-watch-comments/scripts/investigation-queue.mjs",
     "skills/rvw-watch-comments/scripts/preflight.mjs",
     "skills/rvw-watch-comments/scripts/rvw-command.mjs",
     "skills/rvw-watch-comments/scripts/watch-driver.mjs",

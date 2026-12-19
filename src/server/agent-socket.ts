@@ -414,6 +414,12 @@ export async function dispatchAgentSocketRequest(
           : { relatedCommitOid: input.edit.relatedCommitOid }),
         ...(input.edit.references === undefined ? {} : { references: input.edit.references }),
         ...(input.edit.watchTask === undefined ? {} : { watchTask: input.edit.watchTask }),
+        ...(input.edit.expectedAcknowledgementAt === undefined
+          ? {}
+          : { expectedAcknowledgementAt: input.edit.expectedAcknowledgementAt }),
+        ...(input.edit.expectedInvestigation === undefined
+          ? {}
+          : { expectedInvestigation: input.edit.expectedInvestigation }),
         lastModifiedBy: "agent",
       });
     }

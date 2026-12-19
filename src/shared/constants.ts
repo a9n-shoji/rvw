@@ -1,4 +1,4 @@
-export const APP_VERSION = "0.19.0";
+export const APP_VERSION = "0.20.0";
 export const PROTOCOL_VERSION = 9;
 export const DEFAULT_VIEWER_PORT = 43_117;
 

@@ -914,7 +914,7 @@ rvw walkthrough delete <WALKTHROUGH_URI> --json
 rvw walkthrough delete <WALKTHROUGH_URI> --yes --json
 rvw comment create --stdin --json
 rvw comment list <PR_REF> --state unresolved --limit 50 --offset 0 --json
-rvw comment watch [--after <CURSOR>] [--interval 10] --json-seq
+rvw comment watch [--after <CURSOR>] [--interval <SECONDS> | --interval-ms <MILLISECONDS>] --json-seq
 rvw comment get <COMMENT_URI> --json
 rvw comment get <COMMENT_URI> --include-pr-body --json
 rvw comment get <COMMENT_URI> --live --json
@@ -933,11 +933,13 @@ agent.transport
 comment.create
 comment.list
 comment.watch
+comment.watchIntervalMs
 comment.watchOwnership
 comment.changePermission
 comment.read
 comment.reply
 comment.edit
+comment.investigationGuard
 comment.codeReferences
 comment.githubArtifact
 comment.resolve
@@ -1077,7 +1079,7 @@ sequenceとして出力する。cursor省略時は現在の最新event位置へa
 current threadを読み直し、resolvedまたは削除済みならoperation単位でdurableにskipする。
 
 `--after`は同じdatabaseのcursorから再生し、別database、最新sequenceより先、破損、未知versionのcursorを拒否する。poll間隔は
-既定10秒、1〜300秒とする。SIGINT / SIGTERMはpoll待ちを直ちに終え、`stopped` frameを書いてからlistenerを外す。
+既定10秒とする。`--interval` は1〜300秒、`--interval-ms` は100〜300000ミリ秒の整数を受け取り、併用は拒否する。SIGINT / SIGTERMはpoll待ちを直ちに終え、`stopped` frameを書いてからlistenerを外す。
 poll待ちは停止用`AbortSignal`へlistenerを一つ付け、timerかabortで待ちが終わった時点で外す。長時間watchはintervalごとにstop reactionを保持しない。
 その終了処理中の追加signalも`stopped` frameを省略しない。event rowはcomment/post削除と独立して保持し、削除後の再生は`deleted: true`
 として返す。汎用event APIでは複数consumerが別cursorで同じlogを読める。cursorはevent-stream position
@@ -1088,11 +1090,14 @@ cursor、pending queue、retry、authorization、Agentが作成したpost IDは�
 batch内のcomment URIごとのstatus post mapping、自己post抑制をtransaction化する。batch claim直後にthreadを
 確認して冪等なack replyを即時作成する。最初のauto-ack claimはack投稿より前に、表示用Agent名または
 意図的な無名をtaskのimmutable metaへ固定する。再開時は同じ値だけを使い、異なる指定はrvw commentのread/write前に
-拒否する。同じbatchのretryでstatus postがあればそのpostをack本文へ戻すが、
+拒否する。同じbatchのretryは未変更の受付投稿だけを再利用し、受付本文を書き戻さない。
+削除された投稿、手動編集や回答反映が済んだ投稿はoperation単位でskipし、他の依頼の監視を続ける。
 後続replyの新しいbatchは新しいpostを作る。完了時は現在のbatchのpostを最終結果へ編集する。同梱preflightは
 protocol、capability、transport、Nodeを一括検査し、watch driverは
 stateのcursorを自動解決してRFC 7464 frameをatomicにingestする。driverのauto-ack modeは新規batchを
-LLM往復なしにclaim、thread再読込、ack投稿まで進め、leaseとthread contextを一行JSONで通知する。
+LLM往復なしにclaim、thread再読込、ack投稿まで進める。leaseとthread context、またはその受け渡し用の
+絶対pathを一行JSONで通知する。通常のSkillは `--auto-ack --auto-finish` を使う。CLIが
+`comment.watchIntervalMs` を持つ場合は100ms間隔で新着を取り込み、未対応なら1秒間隔を使う。
 親taskは起動前にsubagent slot数を予約する。`max-in-flight`は8を目標とし、runtimeが8枠を保証できれば8、
 それ未満なら保証できる最大の正数、複数枠を保証できなければ1を指定し、予約数を超えない。driverはlimit
 未満だけauto-ackし、task stateを短周期で再確認する。投稿・返信ごとの`allowChanges`（既定false）で
@@ -1129,11 +1134,11 @@ acknowledgement、delegation、write reservationを停止するが、activation�
 対象postの変更許可があり、live PR authorと起動時GitHub loginが一致し、live head repository、branch、
 OIDとpush先が一致する場合だけコード/GitHubを変更できる。他人・不明なPRでも、依頼に応じたrvw内のArtifact作成・更新と調査・返信を扱う。
 親taskはacknowledge済みleaseをbatchの大きさ、mode、変更有無にかかわらず同じscheduling turn内で一つの
-subagentへ必ず委譲し、直接調査・実装しない。changeは同じPR担当を再利用し、investigateは独立workerへ渡す。subagentを速やかに起動できない場合はleaseをretryable
+subagentへ必ず委譲し、直接調査・実装しない。changeは同じPR担当を再利用し、investigateは変更担当から独立したworkerへ渡す。subagentを速やかに起動できない場合はleaseをretryable
 failureへ戻し、親taskが代行しない。subagent結果は、最終bodyに加えて`relatedCommitOid`、完全な
 `references`配列、`pushStatus`を持つ。
 code変更がない調査結果でも、具体的なcode上の結論を支える利用可能なPR commitとtyped referenceを返せる。
-parentはthreadを再取得してbody、commit、referenceを検証し、同じstatus postの完全置換へすべて渡す。
+親taskまたはそのdriverはthreadを再取得してbody、commit、referenceを検証し、同じstatus postの完全置換へすべて渡す。
 fix-and-push後のreferenceは同期済みGitHub headへ固定する。referenceがない結果は空配列を明示し、以前の
 retryやacknowledgementから宣言を引き継がない。
 各outcomeはnullableな`pushedHeadOid`と`synchronizedHeadOid`も返す。前者は実際にpushしたOIDで、
@@ -1142,6 +1147,32 @@ retryやacknowledgementから宣言を引き継がない。
 comment getのrepositoryで両OIDの祖先関係を検証する。このread-onlyなGit metadata照合はresult validationに含み、
 親によるsource調査や同期を許可するものではない。workerは同期・包含確認失敗を成功結果にせず、既存のlease
 failure/retry手順へ進む。実装やpushを無条件に繰り返さない。
+
+#### 調査の継続と自動返信
+
+一つのスレッドに対する変更許可なしの調査は、前回の担当が空いていれば再利用できる。driverは
+PR、コメントURI、head、対象、直前の回答とそれまでの投稿のID・更新時刻が一致し、新しい投稿が1件のときだけ
+前回のlease IDを通知する。短い追加質問（UTF-8で2048 bytes以下）は全文も渡し、切り詰めた質問には回答しない。
+履歴の照合情報は実行中のdriverが同時実行枠の数を上限にメモリーに保持する。対応が不明な場合や
+前回の担当が処理中の場合は新規に委譲する。調査は必要な根拠を確かめ、原則1〜3文で回答する。
+余力があれば提出後に同じcommitの関連箇所を1件だけ読み、追加投稿は行わない。
+
+`--auto-finish` かつCLIに `comment.investigationGuard` がある場合、単一スレッドの調査用に
+task DBの隣にlease専用の非公開ディレクトリを作る。元の依頼を `request.json` へ書き出し、調査担当は
+`investigation.mjs` で最終回答を `result.json` へ一度だけ公開する。本文やソースをtask DBに保存しない。
+driverは親の再開を待たず、lease、PR、comment URI、結果形式、対象と最新のthreadを照合する。
+書き込み予約がなく、有効な調査leaseの受付投稿と起点の投稿が一致する場合だけ、状態更新を排他して
+`comment edit` に `watchTask` と `expectedInvestigation` を渡す。rvw DBの更新transaction内でも
+generation、書き込み期限（指定時）、未解決状態、head、受付投稿の本文と更新時刻、各依頼投稿の所属・更新時刻・変更許可なしを確認する。
+`comment get` の `investigationContext` は保存済みPRの本文とタイトル、対象の現在の資料を含む版を表す。
+同じheadや更新時刻でも、資料の変更・削除後は前回の調査を引き継がず、古い回答の自動反映を止める。
+同じスレッドに対する調査は並列で進め、回答の反映だけを直列化する。履歴の照合では、先行する受付投稿をこのdriverが
+同じ対象の回答に置き換えたと確認できたときだけ、対応する後続処理の期待値を更新する。回答の保存時にも、再読込した
+履歴の該当範囲を照合する。後から追加された質問はこの範囲に含めない。
+成功時だけleaseを完了し、結果を確定できない場合は未完了のまま親に再確認を依頼する。
+複数スレッド、変更、成果物更新、非対応CLIでは親が結果を検証して投稿する。driverは通常終了時、処理完了時と
+親への引き戻し時に一時ファイルを削除する。通常停止時は最初の停止要求までに提出済みの有効な結果だけを
+同じ照合手順で反映する。停止信号の重複で反映を中断せず、異常終了で残った結果を再開時に取り込まない。
 
 ### 7.4 Walkthrough lifecycle
 
@@ -2076,7 +2107,7 @@ watcher起動時に実行中Agentを正確に識別できる場合は、その�
 `authorLabel`へ保存し、最終結果への編集後も維持する。識別できない場合だけ省略を許す。
 同じthreadへの後続replyは新しいbatchで新しいstatus postを作り、以前の最終回答を保持する。
 親taskはintake、dispatch、task state、最終replyだけを所有し、batchの大きさ、mode、変更有無にかかわらず、
-acknowledge済みleaseを同じscheduling turn内で一つのsubagentへ必ず委譲する。changeはPRごとの担当を再利用し、investigateは独立workerを使う。親taskによる直接調査・
+acknowledge済みleaseを同じscheduling turn内で一つのsubagentへ必ず委譲する。changeはPRごとの担当を再利用し、investigateは7.3に従い同じスレッドの担当を再利用できる。親taskによる直接調査・
 実装と、複数leaseの後回しの一括委譲を認めない。親taskは起動前にsubagent slot数を予約し、driverの
 `max-in-flight`は8を目標に、8枠を保証できれば8、それ未満なら保証できる最大の正数、複数枠を保証できなければ
 1を指定する。予約数を超えてはならない。driverはlimit未満だけauto-ackし、task stateを短周期で再確認する。

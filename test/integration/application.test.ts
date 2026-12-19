@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { hashDocument } from "../../src/domain/pr-markdown.js";
 import { spawnSync } from "node:child_process";
 import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -18,6 +19,15 @@ import { RvwDatabase } from "../../src/infrastructure/db/database.js";
 import { GitClient } from "../../src/infrastructure/git/git-client.js";
 import type { GitHubPort } from "../../src/infrastructure/github/github-client.js";
 import { commitFile, createGitRepository, git } from "../fixtures/git-repository.js";
+
+function historyOf(posts: { id: string; updatedAt: string }[]) {
+  return {
+    count: posts.length,
+    hash: createHash("sha256")
+      .update(JSON.stringify(posts.map((p) => [p.id, p.updatedAt])))
+      .digest("hex"),
+  };
+}
 
 class FakeGitHub implements GitHubPort {
   artifacts: GitHubArtifact[] = [];
@@ -951,6 +961,159 @@ describe("RvwService commit workflow", () => {
         },
       ],
     });
+  });
+
+  it.each([
+    "PR body",
+    "base branch",
+    "artifact replacement",
+    "artifact removal",
+    "walkthrough",
+    "earlier post",
+  ] as const)(
+    "rejects changed %s between the last read and the guarded write",
+    async (mutation) => {
+      const { database, repository, fake, service, firstHead } = setup();
+      const { pullRequest: pr } = await service.openPullRequest(undefined, repository);
+      const task = database.activateCommentWatchTask("11111111-1111-4111-8111-111111111111");
+      const guide = {
+        sourceOid: firstHead,
+        title: "Delivery",
+        body: "Disabled",
+        diagramBindings: {},
+        references: [],
+      };
+      const page = database.createWalkthrough({ pullRequestId: pr.id, ...guide });
+      const artifact = githubArtifact.githubArtifactDetail({
+        number: 1,
+        name: "Report",
+        type: "markdown",
+        body: "Disabled",
+        commitOid: firstHead,
+        creator: null,
+        updatedAt: null,
+      });
+      database.replaceGitHubArtifacts(pr.id, [], [artifact]);
+      const thread = database.createComment({
+        pullRequestId: pr.id,
+        createdHeadOid: firstHead,
+        body: "Initial question",
+        target:
+          mutation === "walkthrough"
+            ? {
+                kind: "walkthrough",
+                walkthroughId: page.id,
+                walkthroughTitle: page.title,
+                quotedText: null,
+                sourceDocumentHash: null,
+                startLine: null,
+                endLine: null,
+              }
+            : mutation.startsWith("artifact")
+              ? {
+                  kind: "github-artifact",
+                  artifactId: artifact.id,
+                  artifactName: artifact.name,
+                  sourceDocumentHash: artifact.hash,
+                }
+              : { kind: "pull-request" },
+      });
+      const question = database.insertReply(thread.id, { body: "Is delivery still disabled?" });
+      const snapshot = formatCommentGetOutput(await service.getCommentReviewContext(thread.ref));
+      const status = await service.replyToComment(thread.ref, {
+        body: "🔎 確認中です…",
+        watchTask: task,
+        lastModifiedBy: "agent",
+      });
+      const pending = service.editCommentPost(thread.ref, status.id, {
+        body: "Still disabled.",
+        watchTask: task,
+        expectedInvestigation: {
+          headOid: firstHead,
+          contextHash: snapshot.investigationContext!,
+          history: historyOf(snapshot.comment.posts),
+          statusUpdatedAt: status.updatedAt,
+          triggers: [{ postId: question.id, updatedAt: question.updatedAt }],
+        },
+      });
+      if (mutation === "PR body" || mutation === "base branch")
+        database.upsertPullRequest(
+          mutation === "PR body"
+            ? { ...fake.pullRequest, body: "Enabled" }
+            : { ...fake.pullRequest, baseRefName: "other-base" },
+          pr,
+          pr.latestComparisonBaseOid,
+        );
+      else if (mutation === "walkthrough")
+        database.updateWalkthrough(page.id, { ...guide, body: "Enabled" });
+      else if (mutation === "earlier post")
+        database.updateCommentPost(
+          thread.id,
+          thread.posts[0]!.id,
+          "Actually, a different question.",
+          null,
+          [],
+          "human",
+        );
+      else
+        database.replaceGitHubArtifacts(
+          pr.id,
+          [artifact],
+          mutation === "artifact removal"
+            ? []
+            : [githubArtifact.githubArtifactDetail({ ...artifact, number: 1, body: "Enabled" })],
+        );
+      await expect(pending).rejects.toMatchObject({ code: "STALE_CONTENT" });
+      expect(database.listCommentPosts(thread.id)).toContainEqual(status);
+      const fresh = await service.getCommentReviewContext(thread.ref);
+      if (mutation !== "earlier post")
+        expect(fresh.investigationContext).not.toBe(snapshot.investigationContext);
+    },
+  );
+
+  it("rechecks the investigation head after validation before replacing the acknowledgement", async () => {
+    const { database, repository, fake, service, firstHead, base } = setup();
+    const { pullRequest } = await service.openPullRequest(undefined, repository);
+    const watchTask = database.activateCommentWatchTask("11111111-1111-4111-8111-111111111111");
+    const thread = await service.createCommentForReference({
+      pullRequest: pullRequest.url,
+      target: { kind: "pull-request" },
+      body: "What changed?",
+    });
+    const root = thread.posts[0]!;
+    const status = await service.replyToComment(thread.ref, { body: "🔎 確認中です…", watchTask });
+    const edit = {
+      body: "The investigation is complete.",
+      watchTask,
+      expectedInvestigation: {
+        headOid: firstHead,
+        contextHash: (await service.getCommentReviewContext(thread.ref)).investigationContext,
+        history: historyOf([root]),
+        statusUpdatedAt: status.updatedAt,
+        triggers: [{ postId: root.id, updatedAt: root.updatedAt }],
+      },
+    };
+
+    const pending = service.editCommentPost(thread.ref, status.id, edit);
+    database.upsertPullRequest({ ...fake.pullRequest, headOid: base }, pullRequest, base);
+    const revisions = database.getRevisionSnapshot();
+    await expect(pending).rejects.toMatchObject({ code: "STALE_CONTENT" });
+    expect(database.getRevisionSnapshot()).toEqual(revisions);
+    expect(database.listCommentPosts(thread.id)).toEqual([root, status]);
+
+    const current = {
+      ...edit.expectedInvestigation,
+      headOid: base,
+      contextHash: (await service.getCommentReviewContext(thread.ref)).investigationContext,
+    };
+    database.insertReply(thread.id, { body: "One more question" });
+    await expect(
+      service.editCommentPost(thread.ref, status.id, { ...edit, expectedInvestigation: current }),
+    ).resolves.toMatchObject({ id: status.id, body: edit.body });
+    expect(database.listCommentPosts(thread.id)).toHaveLength(3);
+    await expect(
+      service.editCommentPost(thread.ref, status.id, { ...edit, expectedInvestigation: current }),
+    ).rejects.toMatchObject({ code: "STALE_CONTENT" });
   });
 
   it("persists, validates, edits, and synchronizes post-level code references", async () => {

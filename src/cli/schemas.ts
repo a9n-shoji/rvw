@@ -21,6 +21,7 @@ import { z } from "zod";
 import { canonicalInteger } from "../shared/canonical-integer.js";
 import { githubArtifactCommentTargetSchema } from "../application/agent-command-schemas.js";
 import {
+  CONTENT_FINGERPRINT_PATTERN,
   DEFAULT_COMMENT_LIST_LIMIT,
   DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS,
   DEFAULT_COMMENT_WATCH_LIMIT,
@@ -58,21 +59,29 @@ export const walkthroughListOptionsSchema = z.object({
   offset: canonicalInteger({ min: 0, max: Number.MAX_SAFE_INTEGER, fallback: 0 }),
 });
 
-export const commentWatchOptionsSchema = z.object({
-  after: z.string().min(1).max(512).optional(),
-  interval: canonicalInteger({
-    min: 1,
-    max: MAX_COMMENT_WATCH_INTERVAL_SECONDS,
-    fallback: DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS,
-  }),
-  limit: canonicalInteger({
-    min: 1,
-    max: MAX_COMMENT_WATCH_LIMIT,
-    fallback: DEFAULT_COMMENT_WATCH_LIMIT,
-  }),
-  once: z.boolean().optional().default(false),
-  jsonSeq: z.literal(true),
-});
+export const commentWatchOptionsSchema = z
+  .object({
+    after: z.string().min(1).max(512).optional(),
+    interval: canonicalInteger({ min: 1, max: MAX_COMMENT_WATCH_INTERVAL_SECONDS }).optional(),
+    intervalMs: canonicalInteger({
+      min: 100,
+      max: MAX_COMMENT_WATCH_INTERVAL_SECONDS * 1_000,
+    }).optional(),
+    limit: canonicalInteger({
+      min: 1,
+      max: MAX_COMMENT_WATCH_LIMIT,
+      fallback: DEFAULT_COMMENT_WATCH_LIMIT,
+    }),
+    once: z.boolean().optional().default(false),
+    jsonSeq: z.literal(true),
+  })
+  .refine(({ interval, intervalMs }) => interval === undefined || intervalMs === undefined, {
+    message: "--interval と --interval-ms は同時に指定できません。",
+  })
+  .transform(({ interval = DEFAULT_COMMENT_WATCH_INTERVAL_SECONDS, intervalMs, ...options }) => ({
+    ...options,
+    intervalMs: intervalMs ?? interval * 1_000,
+  }));
 
 export const commentPullRequestOutputSchema = z
   .object({
@@ -288,6 +297,7 @@ export const commentGetOutputSchema = z
     pullRequest: commentPullRequestOutputSchema,
     comment: reviewCommentOutputSchema,
     latestHeadOid: z.string(),
+    investigationContext: z.string().regex(CONTENT_FINGERPRINT_PATTERN).optional(),
     latestPlacement: commentPlacementOutputSchema,
     exactSource: exactSourceOutputSchema.nullable(),
     walkthrough: walkthroughOutputSchema.nullable(),

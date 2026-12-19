@@ -103,6 +103,7 @@ export function formatCommentGetOutput(
       resolved: result.comment.resolvedAt !== null,
     },
     latestHeadOid: result.pullRequest.latestHeadOid,
+    investigationContext: result.investigationContext,
     latestPlacement: result.latestPlacement,
     exactSource: result.exactSource,
     walkthrough: result.walkthrough,

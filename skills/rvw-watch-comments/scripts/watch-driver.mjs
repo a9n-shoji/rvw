@@ -14,7 +14,8 @@ import {
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
-import { spawnRvw } from "./rvw-command.mjs";
+import { investigationQueue } from "./investigation-queue.mjs";
+import { runRvw, spawnRvw, successfulJson } from "./rvw-command.mjs";
 
 const EXIT_WATCH = 20;
 const EXIT_SEQUENCE = 21;
@@ -41,11 +42,16 @@ class DriverError extends Error {
 function parseArguments(values) {
   let state = null;
   let autoAck = false;
+  let autoFinish = false;
   let maxInFlight = DEFAULT_MAX_IN_FLIGHT;
   let maxInFlightProvided = false;
   let authorLabel = null;
   for (let index = 0; index < values.length; index += 1) {
     const value = values[index];
+    if (value === "--auto-finish") {
+      autoFinish = true;
+      continue;
+    }
     if (value === "--auto-ack") {
       autoAck = true;
       continue;
@@ -97,7 +103,9 @@ function parseArguments(values) {
   if (!autoAck && authorLabel !== null) {
     throw new DriverError("--author-label requires --auto-ack", EXIT_WATCH);
   }
-  return { state: path.resolve(state), autoAck, maxInFlight, authorLabel };
+  if (autoFinish && !autoAck)
+    throw new DriverError("--auto-finish requires --auto-ack", EXIT_WATCH);
+  return { state: path.resolve(state), autoAck, autoFinish, maxInFlight, authorLabel };
 }
 
 async function runNodeScript(script, args, input) {
@@ -237,7 +245,7 @@ function releaseDriverLock(lock) {
   unlinkIfOwned(lock.path, lock.identity);
 }
 
-async function dispatchAutoAck(state, pullRequest, authorLabel, lane) {
+async function dispatchAutoAck({ state, authorLabel, investigations }, pullRequest, lane) {
   const args = ["--state", state, "--pull-request", pullRequest];
   if (lane) args.push("--lane", lane);
   if (authorLabel !== null) args.push("--author-label", authorLabel);
@@ -251,7 +259,8 @@ async function dispatchAutoAck(state, pullRequest, authorLabel, lane) {
     throw new DriverError(`auto-ack failed for ${pullRequest}`, EXIT_AUTO_ACK, result);
   }
   if (result.json.type === "acknowledged") {
-    write({ ...result.json, type: "batch-acknowledged" });
+    const dispatch = investigations?.offer(result.json) ?? result.json;
+    write({ ...dispatch, type: "batch-acknowledged" });
     return;
   }
   if (result.json.type === "skipped") {
@@ -265,13 +274,15 @@ async function dispatchAutoAck(state, pullRequest, authorLabel, lane) {
   );
 }
 
-async function dispatchPendingAutoAcks(state, maxInFlight, authorLabel) {
+async function dispatchPendingAutoAcks(config, stopping) {
+  const { state, maxInFlight, investigations } = config;
   await stateCommand(state, "verify");
   const work = await stateCommand(state, "list");
   const inFlight = Number(work.inFlight);
   if (!Number.isSafeInteger(inFlight) || inFlight < 0 || !Array.isArray(work.pending)) {
     throw new DriverError("watch-state list returned invalid work capacity", EXIT_INGEST, work);
   }
+  await investigations?.drain(work.activeLeases);
   let available = Math.max(0, maxInFlight - inFlight);
   let changes = Number(work.changeInFlight ?? 0);
   // Keep one guaranteed slot for investigation whenever there is parallel capacity.
@@ -280,9 +291,9 @@ async function dispatchPendingAutoAcks(state, maxInFlight, authorLabel) {
     (a, b) => Number(a.lane === "change") - Number(b.lane === "change"),
   );
   for (const batch of pending) {
-    if (available === 0) break;
+    if (stopping.requested || available === 0) break;
     if (batch.lane === "change" && changes >= changeLimit) continue;
-    await dispatchAutoAck(state, batch.pullRequest, authorLabel, batch.lane);
+    await dispatchAutoAck(config, batch.pullRequest, batch.lane);
     available -= 1;
     if (batch.lane === "change") changes += 1;
   }
@@ -302,7 +313,8 @@ async function assertTaskAuthorLabel(state, authorLabel) {
   );
 }
 
-async function processFrame(state, frame, autoAck, maxInFlight, authorLabel) {
+async function processFrame(config, frame) {
+  const { state, autoAck, maxInFlight, authorLabel, investigations, intervalMs } = config;
   if (!frame || typeof frame !== "object" || typeof frame.type !== "string") {
     throw new DriverError("Invalid RFC 7464 frame", EXIT_SEQUENCE, frame);
   }
@@ -318,6 +330,8 @@ async function processFrame(state, frame, autoAck, maxInFlight, authorLabel) {
       databaseId: frame.databaseId,
       anchoredAtCurrent: frame.anchoredAtCurrent,
       autoAck,
+      autoFinish: Boolean(investigations),
+      intervalMs,
       maxInFlight: autoAck ? maxInFlight : null,
       authorLabel: autoAck ? authorLabel : null,
     });
@@ -352,12 +366,17 @@ function authorityPollMilliseconds() {
     : DEFAULT_AUTHORITY_POLL_MS;
 }
 
-async function runWatchOnce(state, autoAck, maxInFlight, authorLabel, stopping) {
+async function runWatchOnce(config, stopping) {
+  const { state, autoAck, intervalMs } = config;
   await stateCommand(state, "verify");
   const current = await stateCommand(state, "status");
+  // A stop during recovery can arrive before we have a child to signal.
+  if (stopping.requested) return;
   const args = ["comment", "watch"];
   if (current.cursor) args.push("--after", current.cursor);
-  args.push("--interval", "1", "--json-seq");
+  if (intervalMs < 1000) args.push("--interval-ms", String(intervalMs));
+  else args.push("--interval", "1");
+  args.push("--json-seq");
   const child = spawnRvw(args);
   stopping.child = child;
   let stderr = "";
@@ -378,7 +397,7 @@ async function runWatchOnce(state, autoAck, maxInFlight, authorLabel, stopping) 
   const pumpAutoAcks = async () => {
     if (!autoAck || stopping.requested) return;
     if (autoAckPump) return autoAckPump;
-    autoAckPump = dispatchPendingAutoAcks(state, maxInFlight, authorLabel);
+    autoAckPump = dispatchPendingAutoAcks(config, stopping);
     try {
       await autoAckPump;
     } catch (error) {
@@ -430,7 +449,7 @@ async function runWatchOnce(state, autoAck, maxInFlight, authorLabel, stopping) 
         }
         readySeen ||= frame.type === "ready";
         stoppedSeen ||= frame.type === "stopped";
-        await processFrame(state, frame, autoAck, maxInFlight, authorLabel);
+        await processFrame(config, frame);
       }
       await pumpAutoAcks();
     }
@@ -471,26 +490,60 @@ function delay(milliseconds) {
 }
 
 async function main() {
-  const { state, autoAck, maxInFlight, authorLabel } = parseArguments(process.argv.slice(2));
+  const options = parseArguments(process.argv.slice(2));
+  const { state, autoAck, autoFinish, authorLabel } = options;
   const driverLock = acquireDriverLock(state);
   try {
     await stateCommand(state, "verify");
     if (autoAck) await assertTaskAuthorLabel(state, authorLabel);
+    const protocol = autoFinish ? await runRvw(["protocol", "--json"]) : null;
+    if (protocol && !successfulJson(protocol))
+      throw new DriverError("rvw protocol failed", EXIT_WATCH);
+    const capabilities = protocol?.json?.capabilities ?? [];
+    const config = {
+      ...options,
+      intervalMs: capabilities.includes("comment.watchIntervalMs") ? 100 : 1000,
+      investigations: capabilities.includes("comment.investigationGuard")
+        ? investigationQueue(state, options.maxInFlight, write, async (leaseId, input) => {
+            const result = await runNodeScript(
+              stateScript,
+              ["finish-investigation", "--state", state, "--lease", leaseId],
+              input,
+            );
+            if (result.code === 0 && result.json?.status === "completed") return result.json;
+            let failure;
+            try {
+              failure = JSON.parse(result.stderr);
+            } catch {
+              /* Unknown edit outcome. */
+            }
+            if (failure?.domain === "authority") {
+              const error = new DriverError("watch-state verify failed", EXIT_INGEST, failure);
+              error.domain = "authority";
+              throw error;
+            }
+            throw new Error("Investigation delivery failed");
+          })
+        : null,
+    };
     const stopping = { requested: false, child: null };
     const stop = () => {
+      if (stopping.requested) return;
       stopping.requested = true;
+      config.investigations?.stopIntake();
       stopping.child?.kill("SIGTERM");
     };
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
     const maxRestarts = Number(process.env.RVW_WATCH_DRIVER_MAX_RESTARTS ?? "5");
     let restarts = 0;
     try {
       while (!stopping.requested) {
         const startedAt = Date.now();
-        if (autoAck) await dispatchPendingAutoAcks(state, maxInFlight, authorLabel);
-        const result = await runWatchOnce(state, autoAck, maxInFlight, authorLabel, stopping);
-        if (stopping.requested) return;
+        if (autoAck) await dispatchPendingAutoAcks(config, stopping);
+        if (stopping.requested) break;
+        const result = await runWatchOnce(config, stopping);
+        if (stopping.requested) break;
         if (Date.now() - startedAt >= 30_000) restarts = 0;
         restarts += 1;
         if (restarts > maxRestarts) {
@@ -512,7 +565,12 @@ async function main() {
         });
         await delay(delayMs);
       }
+      if (config.investigations) {
+        const work = await stateCommand(state, "list");
+        await config.investigations.drain(work.activeLeases);
+      }
     } finally {
+      config.investigations?.close();
       process.off("SIGINT", stop);
       process.off("SIGTERM", stop);
     }

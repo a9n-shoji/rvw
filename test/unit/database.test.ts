@@ -1,11 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { githubArtifactDetail } from "../../src/domain/github-artifact.js";
 import { RvwDatabase } from "../../src/infrastructure/db/database.js";
 
@@ -646,6 +646,155 @@ describe("RvwDatabase", () => {
     ).toThrow("解決済みcomment");
     expect(database.getComment(comment.id)?.posts).toHaveLength(2);
     database.close();
+  });
+
+  it("guards the exact status reply and every unchecked trigger even within one millisecond", () => {
+    const database = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const task = database.activateCommentWatchTask(randomUUID());
+      const pr = database.upsertPullRequest(
+        github,
+        { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
+        github.baseOid,
+      );
+      const thread = database.createComment({
+        pullRequestId: pr.id,
+        createdHeadOid: github.headOid,
+        target: { kind: "pull-request" },
+        body: "🔎 確認中です…",
+      });
+      const root = thread.posts[0]!;
+      const reply = database.insertReply(thread.id, { body: "Please investigate too." });
+      const status = database.insertReply(thread.id, { body: "🔎 確認中です…", watchTask: task });
+      const expected = {
+        headOid: github.headOid,
+        contextHash: database.getInvestigationSource(pr, thread.target).investigationContext,
+        history: {
+          count: 2,
+          hash: createHash("sha256")
+            .update(
+              JSON.stringify([
+                [root.id, root.updatedAt],
+                [reply.id, reply.updatedAt],
+              ]),
+            )
+            .digest("hex"),
+        },
+        statusUpdatedAt: status.updatedAt,
+        triggers: [root, reply].map(({ id, updatedAt }) => ({ postId: id, updatedAt })),
+      };
+      const finish = (snapshot = expected, id = status.id) =>
+        database.updateCommentPost(thread.id, id, "Result", null, [], "agent", task, snapshot);
+      const expectStale = (operation: () => unknown) =>
+        expect(operation).toThrow(expect.objectContaining({ code: "STALE_CONTENT" }));
+      const expired = { ...expected, expiresAtMs: Date.now() };
+      expectStale(() => finish(expired));
+      const rootOnly = { ...expected, triggers: expected.triggers.slice(0, 1) };
+      expectStale(() => finish({ ...expected, triggers: expected.triggers.slice(1) }, root.id));
+      expectStale(() => finish(rootOnly, reply.id));
+      expectStale(() => finish({ ...expected, statusUpdatedAt: "stale" }));
+      expectStale(() =>
+        finish({ ...expected, triggers: [{ postId: status.id, updatedAt: status.updatedAt }] }),
+      );
+
+      const checked = database.setCommentPostPermission(thread.id, reply.id, true);
+      const checkedReply = checked.posts.find((post) => post.id === reply.id)!;
+      expectStale(() =>
+        finish({
+          ...expected,
+          triggers: [{ postId: reply.id, updatedAt: checkedReply.updatedAt }],
+        }),
+      );
+      database.setCommentPostPermission(thread.id, reply.id, false);
+      expectStale(() => finish());
+
+      const edited = database.updateCommentPost(
+        thread.id,
+        reply.id,
+        "New question",
+        null,
+        [],
+        "human",
+      );
+      const current = {
+        ...expected,
+        triggers: [{ postId: edited.id, updatedAt: edited.updatedAt }],
+      };
+      database.updateCommentPost(thread.id, reply.id, "Revised again", null, [], "human");
+      expectStale(() => finish(current));
+      database.deleteReply(thread.id, reply.id);
+      expectStale(() => finish(current));
+      database.setCommentResolved(thread.id, true);
+      expect(() => finish(rootOnly)).toThrow(
+        expect.objectContaining({ code: "COMMENT_NOT_ACTIONABLE" }),
+      );
+      database.setCommentResolved(thread.id, false);
+      database.activateCommentWatchTask(randomUUID());
+      expect(() => finish(rootOnly)).toThrow(
+        expect.objectContaining({ code: "WATCH_TASK_SUPERSEDED" }),
+      );
+      expect(database.listCommentPosts(thread.id)).toEqual([root, status]);
+    } finally {
+      vi.useRealTimers();
+      database.close();
+    }
+  });
+
+  it("never overwrites an edited or already delivered acknowledgement on a watcher retry", () => {
+    const database = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
+    try {
+      const task = database.activateCommentWatchTask(randomUUID());
+      const pr = database.upsertPullRequest(
+        github,
+        { localRepositoryPath: "/repo", gitCommonDir: "/repo/.git" },
+        github.baseOid,
+      );
+      const thread = database.createComment({
+        pullRequestId: pr.id,
+        createdHeadOid: pr.latestHeadOid,
+        target: { kind: "pull-request" },
+        body: "Question",
+      });
+      const ack = () =>
+        database.insertReply(thread.id, {
+          body: "🔎 確認中です…",
+          watchTask: task,
+          lastModifiedBy: "agent",
+        });
+      const finish = (post: { id: string; updatedAt: string }) =>
+        database.updateCommentPost(
+          thread.id,
+          post.id,
+          "Stopped",
+          null,
+          [],
+          "agent",
+          task,
+          undefined,
+          post.updatedAt,
+        );
+      const first = ack();
+      const done = finish(first);
+      expect(done.body).toBe("Stopped");
+      expect(() => finish(done)).toThrow(expect.objectContaining({ code: "STALE_CONTENT" }));
+      const second = ack();
+      const human = database.updateCommentPost(
+        thread.id,
+        second.id,
+        second.body,
+        null,
+        [],
+        "human",
+      );
+      expect(() => finish(second)).toThrow(expect.objectContaining({ code: "STALE_CONTENT" }));
+      expect(() => finish(human)).toThrow(expect.objectContaining({ code: "STALE_CONTENT" }));
+      expect(database.listCommentPosts(thread.id)).toEqual(
+        expect.arrayContaining([thread.posts[0], done, human]),
+      );
+    } finally {
+      database.close();
+    }
   });
 
   it("lists Pull Request summaries by GitHub update time with aggregate counts and pagination", () => {

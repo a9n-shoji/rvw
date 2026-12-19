@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -52,7 +52,7 @@ function ingest(state: string, frame: unknown) {
 }
 
 describe("rvw-watch-comments task state", () => {
-  function permissionLease(allowChanges = false) {
+  function permissionLease(allowChanges = false, eventCount = 1) {
     const state = path.join(mkdtempSync(path.join(os.tmpdir(), "rvw-artifact-")), "task.db");
     const pr = "https://github.com/acme/repo/pull/1";
     run(state, "init");
@@ -76,7 +76,7 @@ describe("rvw-watch-comments task state", () => {
           allowChanges,
         },
       });
-    enqueue(1);
+    for (let sequence = 1; sequence <= eventCount; sequence++) enqueue(sequence);
     const lease = run(state, "claim", [
       "--pull-request",
       pr,
@@ -86,6 +86,101 @@ describe("rvw-watch-comments task state", () => {
     const args = ["--lease", String(lease.leaseId), "--write-key", "acme/repo#feature"];
     return { state, pr, lease, args, enqueue };
   }
+
+  describe("finish-investigation", () => {
+    const expectedInvestigation = {
+      headOid: "a".repeat(40),
+      statusUpdatedAt: "2026-08-20T00:00:01.000Z",
+      triggers: [{ postId: "post-1", updatedAt: "2026-08-20T00:00:00.000Z" }],
+    };
+
+    function acknowledgedLease({ allowChanges = false, eventCount = 1 } = {}) {
+      const { state, pr, lease, args } = permissionLease(allowChanges, eventCount);
+      const leaseArgs = ["--lease", String(lease.leaseId)];
+      const input = {
+        pullRequest: pr,
+        commentRef: "rvw://comment/1",
+        statusPostId: "ack-1",
+        expectedInvestigation,
+        body: "📝 調査結果\n\nAnswer",
+        relatedCommitOid: null,
+        references: [],
+      };
+      run(state, "ack", leaseArgs, { commentRef: input.commentRef, postId: input.statusPostId });
+
+      function expectRejected(reason: string, changes: Partial<typeof input> = {}) {
+        const before = run(state, "status");
+        expect(before).toMatchObject({ batches: { inFlight: 1 } });
+        const editMarker = state + ".edit";
+        const environment = {
+          RVW_BIN_ARGS_JSON: JSON.stringify([
+            "-e",
+            "require('node:fs').writeFileSync(process.argv[1], 'attempted')",
+            "--",
+            editMarker,
+          ]),
+        };
+        expect(() =>
+          run(state, "finish-investigation", leaseArgs, { ...input, ...changes }, environment),
+        ).toThrow(reason);
+        expect(existsSync(editMarker)).toBe(false);
+        expect(run(state, "status")).toEqual(before);
+      }
+      return { state, pr, lease, leaseArgs, args, expectRejected };
+    }
+
+    it("rejects a failed lease even when its retry owns the same status post", () => {
+      const { state, pr, lease, leaseArgs, expectRejected } = acknowledgedLease();
+      run(state, "fail", leaseArgs, { error: "worker interrupted", retryable: true });
+      const database = new DatabaseSync(state);
+      database
+        .prepare("UPDATE batches SET next_attempt_at = NULL WHERE id = ?")
+        .run(String(lease.batchId));
+      database.close();
+      const retry = run(state, "claim", ["--pull-request", pr]);
+      expect(retry.leaseId).not.toBe(lease.leaseId);
+      expect(retry).toMatchObject({
+        batchId: lease.batchId,
+        operations: [{ status: "acknowledged", statusPostId: "ack-1" }],
+      });
+      expectRejected("Not a live read-only investigation");
+    });
+
+    it("rejects a different PR, comment or acknowledgement before editing", () => {
+      const { expectRejected } = acknowledgedLease();
+      expectRejected("Not a live read-only investigation", {
+        pullRequest: "https://github.com/acme/repo/pull/2",
+      });
+      expectRejected("Investigation status post mismatch", { commentRef: "rvw://comment/2" });
+      expectRejected("Investigation status post mismatch", { statusPostId: "ack-2" });
+    });
+
+    it("cannot complete a second operation by answering just the first thread", () => {
+      acknowledgedLease({ eventCount: 2 }).expectRejected("Investigation status post mismatch");
+    });
+
+    it("rejects a change lease even before it reserves a writer", () => {
+      acknowledgedLease({ allowChanges: true }).expectRejected(
+        "Not a live read-only investigation",
+      );
+    });
+
+    it("keeps the Artifact write reservation on a rejected investigation", () => {
+      const { state, args, expectRejected } = acknowledgedLease();
+      run(state, "reserve-write", [...args, "--purpose", "artifact"]);
+      expectRejected("Not a live read-only investigation");
+    });
+
+    it("rejects missing, replaced or additional triggers before editing", () => {
+      const { expectRejected } = acknowledgedLease();
+      const other = { postId: "post-2", updatedAt: "2026-08-20T00:00:02.000Z" };
+      for (const triggers of [[], [other], [...expectedInvestigation.triggers, other]]) {
+        expectRejected("Investigation trigger mismatch", {
+          expectedInvestigation: { ...expectedInvestigation, triggers },
+        });
+      }
+    });
+  });
 
   it("reserves unchecked Artifact work without granting code permission and serializes writers", () => {
     const { state, pr, args, enqueue } = permissionLease();
@@ -369,6 +464,19 @@ describe("rvw-watch-comments task state", () => {
     expect(run(state, "list")).toMatchObject({ inFlight: 0, pending: [] });
     expect(run(state, "status")).toMatchObject({
       batches: { completed: 1, inFlight: 0, unbatchedEvents: 0 },
+    });
+  });
+
+  it("finishes a batch interrupted after the last durable skip", () => {
+    const { state, lease } = permissionLease();
+    const args = ["--lease", String(lease.leaseId)];
+    const post = { commentRef: "rvw://comment/1", postId: "ack-1" };
+    run(state, "ack", args, post);
+    run(state, "skip", args, { commentRef: post.commentRef, reason: "status-changed" });
+    expect(() => run(state, "ack", args, post)).toThrow("already skipped");
+    expect(run(state, "recover")).toMatchObject({ recovered: 1, pending: 0, quarantined: 0 });
+    expect(run(state, "status")).toMatchObject({
+      batches: { completed: 1, pending: 0, inFlight: 0 },
     });
   });
 
@@ -721,14 +829,9 @@ describe("rvw-watch-comments task state", () => {
       "--pull-request",
       "https://github.com/acme/repo/pull/1",
     ]);
-    const replacement = (
-      afterDeletion.operations as Array<{
-        idempotencyKey: string;
-        statusPostId: string | null;
-      }>
-    )[0]!;
-    expect(replacement.statusPostId).toBeNull();
-    expect(replacement.idempotencyKey).not.toBe(followUpKey);
+    expect(afterDeletion.operations).toMatchObject([
+      { statusPostId: "agent-follow-up", idempotencyKey: followUpKey },
+    ]);
   });
 
   it("recovers a lease with the same idempotency key and serializes repository writers", () => {
