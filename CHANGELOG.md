@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-19
+
 ### Removed
 
 - Structureの閲覧、作成、ファイルからの逆引き、エクスポート、CLI・API、同梱の `rvw-structure` Skillを廃止しました。CLIプロトコルは9、内部ソケットは11です。

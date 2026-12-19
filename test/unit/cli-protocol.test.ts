@@ -202,7 +202,7 @@ describe("CLI protocol discovery", () => {
 
     expect(readStdout()).toEqual({
       protocolVersion: 9,
-      appVersion: "0.18.1",
+      appVersion: "0.19.0",
       capabilities: [
         "agent.transport",
         "comment.create",
