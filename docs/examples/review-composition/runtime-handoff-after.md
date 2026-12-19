@@ -1,6 +1,6 @@
 # runtime startup handoff の読書構成案
 
-> Regions 撤去前の比較評価記録です。本文の旧 presentation 案は評価時点の記録として残しています。現行の生成契約は protocol 6 と `rvw-structure` Skill を参照してください。
+> 過去の比較評価記録です。現行の生成契約は [review composition](../../../skills/rvw-review-compose/SKILL.md) を参照してください。
 
 対象は `c45bc91f4a0cfd071c3be3622eb6418059e236ff..a2f016c5e90886cce769aa0990c6a05c7ce02ae9` 全体。参照座標は変更後の `a2f016c5e90886cce769aa0990c6a05c7ce02ae9` とする。読者はプログラミング、TypeScript、Promise、HTTP、ローカルプロセスを理解しているが、rvw 固有の用語や状態は知らない。
 

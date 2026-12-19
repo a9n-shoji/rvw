@@ -48,6 +48,6 @@ PRのCIではLinux、main更新時とリリース時はmacOS / Linux / Windows�
 意図的な設計変更は[判断記録](docs/decisions.md)へ残します。
 
 Agent向けコマンドやJSONは[CLI protocol](docs/cli-protocol.md)、説明作成の評価は
-[Walkthrough](docs/walkthrough-producer-evaluation.md)、[Structure](docs/structure-producer-evaluation.md)、
+[Walkthrough](docs/walkthrough-producer-evaluation.md)、
 [説明の構成](docs/review-composition-evaluation.md)を参照してください。
 保守担当者向けのバージョン、タグ、npm公開、障害対応は[リリース手順](docs/releasing.md)にまとめています。

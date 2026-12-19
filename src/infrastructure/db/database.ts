@@ -6,7 +6,6 @@ import {
 import { canonicalCommentWatchWriteKey } from "../../shared/comment-watch-write-key.js";
 import { htmlCommentAnchorSchema } from "../../shared/html-comment-anchor.js";
 import { createHash, randomUUID } from "node:crypto";
-import { STRUCTURE_NODE_NOTATIONS } from "../../domain/models.js";
 import { storedCommentTargetKind, storedDocumentKind } from "../../domain/stored-comment-target.js";
 import {
   chmodSync,
@@ -30,7 +29,6 @@ import type {
   CommentPostModifier,
   CommentPostEvent,
   CommentTarget,
-  DeletedStructure,
   DeletedWalkthrough,
   GitHubArtifactDetail,
   GitHubArtifactSummary,
@@ -40,13 +38,6 @@ import type {
   PullRequestSummary,
   ResetCounts,
   ReviewComment,
-  SourceAnchor,
-  Structure,
-  StructureDeleteCounts,
-  StructureEdge,
-  StructureNode,
-  StructurePresentation,
-  StructureSummary,
   Walkthrough,
   WalkthroughDeleteCounts,
   WalkthroughListItem,
@@ -55,21 +46,7 @@ import type {
 } from "../../domain/models.js";
 import { artifactSummary, pullRequestAttachments } from "../../domain/github-artifact.js";
 import { formatCommentUri } from "../../domain/comment-uri.js";
-import { formatStructureUri } from "../../domain/structure-uri.js";
-import {
-  canonicalStructureBackboneEdgeIds,
-  isStructureBackboneWeaklyConnected,
-  structureBackboneNodeIds,
-} from "../../domain/structure-presentation.js";
 import { formatWalkthroughUri } from "../../domain/walkthrough-uri.js";
-import {
-  MAX_STRUCTURE_NODES,
-  MAX_STRUCTURE_PAYLOAD_BYTES,
-  MAX_STRUCTURE_PRIMARY_BACKBONE_EDGES,
-  MAX_STRUCTURE_PRIMARY_BACKBONE_NODES,
-  MAX_STRUCTURE_PRESENTATION_THESIS_CHARACTERS,
-  STRUCTURE_ID_PATTERN,
-} from "../../shared/constants.js";
 import { RvwError } from "../../shared/errors.js";
 import { isThemePreference, type ThemePreference } from "../../shared/preferences.js";
 
@@ -201,196 +178,6 @@ function stringRecordValue(row: DbRow, key: string): Record<string, string> {
     return value as Record<string, string>;
   } catch (error) {
     throw new RvwError("DATABASE_ERROR", `DB列 ${key} が不正です。`, { cause: error });
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNullableString(value: unknown): value is string | null {
-  return value === null || typeof value === "string";
-}
-
-function isSourceAnchor(value: unknown): value is SourceAnchor {
-  return (
-    isRecord(value) &&
-    typeof value.path === "string" &&
-    (value.startLine === null || typeof value.startLine === "number") &&
-    (value.endLine === null || typeof value.endLine === "number")
-  );
-}
-
-function isStructureNode(value: unknown): value is StructureNode {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.label === "string" &&
-    isNullableString(value.description) &&
-    isNullableString(value.kind) &&
-    (value.notation === undefined ||
-      STRUCTURE_NODE_NOTATIONS.some((notation) => notation === value.notation)) &&
-    (value.anchor === null || isSourceAnchor(value.anchor))
-  );
-}
-
-function isStructureEdge(value: unknown): value is StructureEdge {
-  return (
-    isRecord(value) &&
-    typeof value.id === "string" &&
-    typeof value.from === "string" &&
-    typeof value.to === "string" &&
-    typeof value.label === "string" &&
-    typeof value.directed === "boolean" &&
-    Array.isArray(value.anchors) &&
-    value.anchors.every(isSourceAnchor)
-  );
-}
-
-function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actualKeys = Object.keys(value);
-  return actualKeys.length === keys.length && actualKeys.every((key) => keys.includes(key));
-}
-
-function isCanonicalPresentationText(value: unknown, maximum: number): value is string {
-  return (
-    typeof value === "string" &&
-    value === value.trim() &&
-    value.length >= 1 &&
-    value.length <= maximum
-  );
-}
-
-function isStructurePresentation(
-  value: unknown,
-  nodes: StructureNode[],
-  edges: StructureEdge[],
-): value is StructurePresentation {
-  if (
-    !isRecord(value) ||
-    !hasExactKeys(value, ["thesis", "startNodeId", "primaryBackbone"]) ||
-    !isCanonicalPresentationText(value.thesis, MAX_STRUCTURE_PRESENTATION_THESIS_CHARACTERS) ||
-    typeof value.startNodeId !== "string"
-  ) {
-    return false;
-  }
-
-  const nodeIds = new Set(nodes.map((node) => node.id));
-  if (!STRUCTURE_ID_PATTERN.test(value.startNodeId) || !nodeIds.has(value.startNodeId)) {
-    return false;
-  }
-  if (value.primaryBackbone !== null) {
-    if (
-      !isRecord(value.primaryBackbone) ||
-      !hasExactKeys(value.primaryBackbone, ["edgeIds"]) ||
-      !Array.isArray(value.primaryBackbone.edgeIds) ||
-      value.primaryBackbone.edgeIds.length < 1 ||
-      value.primaryBackbone.edgeIds.length > MAX_STRUCTURE_PRIMARY_BACKBONE_EDGES
-    ) {
-      return false;
-    }
-    const edgeById = new Map(edges.map((edge) => [edge.id, edge]));
-    const selectedEdgeIds = new Set<string>();
-    const selectedEdges: StructureEdge[] = [];
-    for (const edgeId of value.primaryBackbone.edgeIds) {
-      if (
-        typeof edgeId !== "string" ||
-        !STRUCTURE_ID_PATTERN.test(edgeId) ||
-        selectedEdgeIds.has(edgeId)
-      ) {
-        return false;
-      }
-      selectedEdgeIds.add(edgeId);
-      const edge = edgeById.get(edgeId);
-      if (edge === undefined) return false;
-      selectedEdges.push(edge);
-    }
-    const primaryBackboneNodeIds = structureBackboneNodeIds(selectedEdges);
-    if (
-      primaryBackboneNodeIds.size < 2 ||
-      primaryBackboneNodeIds.size > MAX_STRUCTURE_PRIMARY_BACKBONE_NODES ||
-      !primaryBackboneNodeIds.has(value.startNodeId) ||
-      !isStructureBackboneWeaklyConnected(selectedEdges, value.startNodeId)
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-function structureGraphValue(
-  row: DbRow,
-): Pick<Structure, "originNodeId" | "nodes" | "edges" | "presentation"> {
-  try {
-    const serializedGraph = stringValue(row, "graph_json");
-    if (Buffer.byteLength(serializedGraph, "utf8") > MAX_STRUCTURE_PAYLOAD_BYTES) {
-      throw new Error("invalid Structure graph size");
-    }
-    const value: unknown = JSON.parse(serializedGraph);
-    if (!isRecord(value)) throw new Error("invalid Structure graph");
-    const originNodeId = typeof value.originNodeId === "string" ? value.originNodeId : null;
-    const presentation = value.presentation === undefined ? null : value.presentation;
-    if (
-      originNodeId === null ||
-      !Array.isArray(value.nodes) ||
-      !value.nodes.every(isStructureNode) ||
-      !Array.isArray(value.edges) ||
-      !value.edges.every(isStructureEdge)
-    ) {
-      throw new Error("invalid Structure graph");
-    }
-    const nodes = value.nodes;
-    const edges = value.edges;
-    if (nodes.length < 1 || nodes.length > MAX_STRUCTURE_NODES) {
-      throw new Error("invalid Structure Node count");
-    }
-    const nodeIds = new Set<string>();
-    for (const node of nodes) {
-      if (!STRUCTURE_ID_PATTERN.test(node.id) || nodeIds.has(node.id)) {
-        throw new Error("invalid Structure Node identity");
-      }
-      nodeIds.add(node.id);
-    }
-    const originNode = nodes.find((node) => node.id === originNodeId);
-    if (originNode === undefined || originNode.anchor === null) {
-      throw new Error("invalid Structure origin");
-    }
-    const edgeIds = new Set<string>();
-    for (const edge of edges) {
-      if (!STRUCTURE_ID_PATTERN.test(edge.id) || edgeIds.has(edge.id)) {
-        throw new Error("invalid Structure Edge identity");
-      }
-      edgeIds.add(edge.id);
-      if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) {
-        throw new Error("invalid Structure Edge endpoint");
-      }
-    }
-    if (presentation !== null && !isStructurePresentation(presentation, nodes, edges)) {
-      throw new Error("invalid Structure presentation");
-    }
-    const normalizedPresentation =
-      presentation === null
-        ? null
-        : {
-            ...presentation,
-            primaryBackbone:
-              presentation.primaryBackbone === null
-                ? null
-                : {
-                    edgeIds: canonicalStructureBackboneEdgeIds(
-                      presentation.primaryBackbone.edgeIds,
-                    ),
-                  },
-          };
-    return {
-      originNodeId,
-      nodes: nodes.map((node) => ({ ...node, notation: node.notation ?? "plain" })),
-      edges,
-      presentation: normalizedPresentation,
-    };
-  } catch (error) {
-    throw new RvwError("DATABASE_ERROR", "Structure graph_jsonが不正です。", { cause: error });
   }
 }
 
@@ -623,26 +410,11 @@ export interface NewWalkthroughInput {
   references: WalkthroughReference[];
 }
 
-export interface NewStructureInput {
-  pullRequestId: string;
-  sourceOid: string;
-  title: string;
-  scope: string;
-  originNodeId: string;
-  nodes: StructureNode[];
-  edges: StructureEdge[];
-  presentation: StructurePresentation | null;
-  idempotencyKey: string;
-  idempotencyRequestHash: string;
-  legacyNullPresentationIdempotencyRequestHash?: string;
-}
-
 export interface DomainRevisions {
   pullRequests: number;
   pullRequestContent: number;
   comments: number;
   walkthroughs: number;
-  structures: number;
   githubArtifacts: number;
 }
 
@@ -658,7 +430,6 @@ const domainRevisionMetaKeys: Record<DomainRevision, string> = {
   pullRequestContent: "revision_pull_request_content",
   comments: "revision_comments",
   walkthroughs: "revision_walkthroughs",
-  structures: "revision_structures",
   githubArtifacts: "revision_github_artifacts",
 };
 
@@ -901,7 +672,6 @@ export class RvwDatabase {
            'revision_pull_request_content',
            'revision_comments',
            'revision_walkthroughs',
-           'revision_structures',
            'revision_github_artifacts'
          )`,
       )
@@ -919,7 +689,6 @@ export class RvwDatabase {
         pullRequestContent: value(domainRevisionMetaKeys.pullRequestContent),
         comments: value(domainRevisionMetaKeys.comments),
         walkthroughs: value(domainRevisionMetaKeys.walkthroughs),
-        structures: value(domainRevisionMetaKeys.structures),
         githubArtifacts: value(domainRevisionMetaKeys.githubArtifacts),
       },
     };
@@ -1387,11 +1156,6 @@ export class RvwDatabase {
            FROM walkthroughs
            JOIN page ON page.id = walkthroughs.pull_request_id
            GROUP BY walkthroughs.pull_request_id
-         ), structure_counts AS (
-           SELECT structures.pull_request_id, COUNT(*) AS structure_count
-           FROM structures
-           JOIN page ON page.id = structures.pull_request_id
-           GROUP BY structures.pull_request_id
          )
          SELECT
            pr.id AS pull_request_id,
@@ -1407,12 +1171,10 @@ export class RvwDatabase {
            pr.archived_at,
            COALESCE(comment_counts.unresolved_count, 0) AS unresolved_comment_count,
            COALESCE(comment_counts.resolved_count, 0) AS resolved_comment_count,
-           COALESCE(walkthrough_counts.walkthrough_count, 0) AS walkthrough_count,
-           COALESCE(structure_counts.structure_count, 0) AS structure_count
+           COALESCE(walkthrough_counts.walkthrough_count, 0) AS walkthrough_count
          FROM page AS pr
          LEFT JOIN comment_counts ON comment_counts.pull_request_id = pr.id
          LEFT JOIN walkthrough_counts ON walkthrough_counts.pull_request_id = pr.id
-         LEFT JOIN structure_counts ON structure_counts.pull_request_id = pr.id
          ORDER BY pr.github_updated_at DESC, pr.id DESC`,
       )
       .all(hideClosedOrMergedValue, hideArchived ? 1 : 0, limit, offset) as DbRow[];
@@ -1438,7 +1200,6 @@ export class RvwDatabase {
         unresolvedCommentCount: numberValue(row, "unresolved_comment_count"),
         resolvedCommentCount: numberValue(row, "resolved_comment_count"),
         walkthroughCount: numberValue(row, "walkthrough_count"),
-        structureCount: numberValue(row, "structure_count"),
       })),
       total: numberValue(totalRow, "total"),
     };
@@ -1680,7 +1441,6 @@ export class RvwDatabase {
         "pullRequestContent",
         "comments",
         "walkthroughs",
-        "structures",
         "githubArtifacts",
       ]);
       return { id: write.id, deleted };
@@ -1725,9 +1485,6 @@ export class RvwDatabase {
         "SELECT count(*) AS count FROM walkthrough_references WHERE walkthrough_id IN (SELECT id FROM walkthroughs WHERE pull_request_id = ?)",
       )
       .get(pullRequestId) as DbRow;
-    const structures = this.database
-      .prepare("SELECT count(*) AS count FROM structures WHERE pull_request_id = ?")
-      .get(pullRequestId) as DbRow;
     const githubArtifacts = this.database
       .prepare("SELECT count(*) AS count FROM github_artifacts WHERE pull_request_id = ?")
       .get(pullRequestId) as DbRow;
@@ -1738,7 +1495,6 @@ export class RvwDatabase {
       targets: numberValue(targets, "count"),
       walkthroughs: numberValue(walkthroughs, "count"),
       walkthroughReferences: numberValue(walkthroughReferences, "count"),
-      structures: numberValue(structures, "count"),
       githubArtifacts: numberValue(githubArtifacts, "count"),
       gitRefs,
     };
@@ -1750,288 +1506,6 @@ export class RvwDatabase {
       .run(pullRequestId);
     this.database.prepare("DELETE FROM comments WHERE pull_request_id = ?").run(pullRequestId);
     this.database.prepare("DELETE FROM walkthroughs WHERE pull_request_id = ?").run(pullRequestId);
-    this.database
-      .prepare(
-        `DELETE FROM structure_publish_idempotency
-         WHERE structure_id IN (SELECT id FROM structures WHERE pull_request_id = ?)`,
-      )
-      .run(pullRequestId);
-    this.database.prepare("DELETE FROM structures WHERE pull_request_id = ?").run(pullRequestId);
-  }
-
-  private mapStructure(row: DbRow): Structure {
-    const id = stringValue(row, "id");
-    return {
-      id,
-      ref: formatStructureUri(id),
-      pullRequestId: stringValue(row, "pull_request_id"),
-      sourceOid: stringValue(row, "source_oid"),
-      title: stringValue(row, "title"),
-      scope: stringValue(row, "scope"),
-      ...structureGraphValue(row),
-      createdAt: stringValue(row, "created_at"),
-      updatedAt: stringValue(row, "updated_at"),
-    };
-  }
-
-  getStructure(id: string): Structure | null {
-    const row = this.database.prepare("SELECT * FROM structures WHERE id = ?").get(id) as
-      DbRow | undefined;
-    return row ? this.mapStructure(row) : null;
-  }
-
-  listStructures(pullRequestId: string): StructureSummary[] {
-    return (
-      this.database
-        .prepare(
-          `SELECT id, pull_request_id, source_oid, title, scope, created_at, updated_at
-           FROM structures
-           WHERE pull_request_id = ?
-           ORDER BY created_at DESC, id DESC`,
-        )
-        .all(pullRequestId) as DbRow[]
-    ).map((row) => ({
-      id: stringValue(row, "id"),
-      ref: formatStructureUri(stringValue(row, "id")),
-      pullRequestId: stringValue(row, "pull_request_id"),
-      sourceOid: stringValue(row, "source_oid"),
-      title: stringValue(row, "title"),
-      scope: stringValue(row, "scope"),
-      createdAt: stringValue(row, "created_at"),
-      updatedAt: stringValue(row, "updated_at"),
-    }));
-  }
-
-  createStructure(input: NewStructureInput): Structure {
-    let structureId: string | undefined;
-    const graphJson = JSON.stringify({
-      originNodeId: input.originNodeId,
-      nodes: input.nodes,
-      edges: input.edges,
-      presentation: input.presentation,
-    });
-    this.immediateTransaction(() => {
-      const keyHash = hashIdempotencyKey(input.idempotencyKey);
-      const existingRow = this.database
-        .prepare("SELECT * FROM structure_publish_idempotency WHERE key_hash = ?")
-        .get(keyHash) as DbRow | undefined;
-      if (existingRow) {
-        const existingRequestHash = stringValue(existingRow, "request_hash");
-        if (
-          existingRequestHash !== input.idempotencyRequestHash &&
-          (input.presentation !== null ||
-            existingRequestHash !== input.legacyNullPresentationIdempotencyRequestHash)
-        ) {
-          throw new RvwError(
-            "IDEMPOTENCY_CONFLICT",
-            "同じidempotencyKeyが別のStructure publishに使用されています。",
-          );
-        }
-        const existingId = stringValue(existingRow, "structure_id");
-        if (!this.getStructure(existingId)) {
-          throw new RvwError(
-            "IDEMPOTENCY_RESULT_DELETED",
-            "このidempotencyKeyで作成したStructureは既に削除されています。",
-            { details: { structureId: existingId } },
-          );
-        }
-        structureId = existingId;
-        return;
-      }
-      const id = randomUUID();
-      const now = new Date().toISOString();
-      this.database
-        .prepare(
-          `INSERT INTO structures(
-             id, pull_request_id, source_oid, title, scope, graph_json, created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          input.pullRequestId,
-          input.sourceOid,
-          input.title,
-          input.scope,
-          graphJson,
-          now,
-          now,
-        );
-      if (!this.getStructure(id)) {
-        throw new RvwError("DATABASE_ERROR", "保存したStructureを読み出せません。");
-      }
-      this.database
-        .prepare(
-          `INSERT INTO structure_publish_idempotency(
-             key_hash, request_hash, structure_id, created_at
-           ) VALUES (?, ?, ?, ?)`,
-        )
-        .run(keyHash, input.idempotencyRequestHash, id, now);
-      this.incrementDomainRevisions(["structures"]);
-      structureId = id;
-    });
-    if (!structureId) {
-      throw new RvwError("DATABASE_ERROR", "保存したStructure IDを確定できません。");
-    }
-    const structure = this.getStructure(structureId);
-    if (!structure) throw new RvwError("DATABASE_ERROR", "保存したStructureを読み出せません。");
-    return structure;
-  }
-
-  updateStructure(
-    id: string,
-    expectedUpdatedAt: string,
-    input: Omit<
-      NewStructureInput,
-      | "pullRequestId"
-      | "idempotencyKey"
-      | "idempotencyRequestHash"
-      | "legacyNullPresentationIdempotencyRequestHash"
-    >,
-  ): Structure {
-    const currentUpdatedAt = Date.parse(expectedUpdatedAt);
-    const observedNow = Date.now();
-    const now = new Date(
-      Number.isNaN(currentUpdatedAt) ? observedNow : Math.max(observedNow, currentUpdatedAt + 1),
-    ).toISOString();
-    const graphJson = JSON.stringify({
-      originNodeId: input.originNodeId,
-      nodes: input.nodes,
-      edges: input.edges,
-      presentation: input.presentation,
-    });
-    this.immediateTransaction(() => {
-      const current = this.getStructure(id);
-      if (!current) {
-        throw new RvwError("NOT_FOUND", "Structureが見つかりません。", { status: 404 });
-      }
-      if (current.updatedAt !== expectedUpdatedAt) {
-        throw new RvwError(
-          "STRUCTURE_CONFLICT",
-          "Structureが取得後に更新されています。現在値を読み直してください。",
-          {
-            status: 409,
-            details: { expectedUpdatedAt, currentUpdatedAt: current.updatedAt },
-          },
-        );
-      }
-      const retiredNodeIds = new Set(
-        (
-          this.database
-            .prepare("SELECT node_id FROM structure_retired_node_ids WHERE structure_id = ?")
-            .all(id) as DbRow[]
-        ).map((row) => stringValue(row, "node_id")),
-      );
-      const retiredEdgeIds = new Set(
-        (
-          this.database
-            .prepare("SELECT edge_id FROM structure_retired_edge_ids WHERE structure_id = ?")
-            .all(id) as DbRow[]
-        ).map((row) => stringValue(row, "edge_id")),
-      );
-      const reusedNode = input.nodes.find((node) => retiredNodeIds.has(node.id));
-      if (reusedNode) {
-        throw new RvwError(
-          "INVALID_INPUT",
-          `削除済みのStructure Node IDは再利用できません: ${reusedNode.id}`,
-        );
-      }
-      const reusedEdge = input.edges.find((edge) => retiredEdgeIds.has(edge.id));
-      if (reusedEdge) {
-        throw new RvwError(
-          "INVALID_INPUT",
-          `削除済みのStructure Edge IDは再利用できません: ${reusedEdge.id}`,
-        );
-      }
-      const nextNodeIds = new Set(input.nodes.map((node) => node.id));
-      const nextEdgeIds = new Set(input.edges.map((edge) => edge.id));
-      const retiredAtThisUpdate = current.nodes
-        .map((node) => node.id)
-        .filter((nodeId) => !nextNodeIds.has(nodeId));
-      const retiredEdgesAtThisUpdate = current.edges
-        .map((edge) => edge.id)
-        .filter((edgeId) => !nextEdgeIds.has(edgeId));
-      const result = this.database
-        .prepare(
-          `UPDATE structures
-           SET source_oid = ?, title = ?, scope = ?, graph_json = ?, updated_at = ?
-           WHERE id = ? AND updated_at = ?`,
-        )
-        .run(input.sourceOid, input.title, input.scope, graphJson, now, id, expectedUpdatedAt);
-      if (Number(result.changes) === 0) {
-        throw new RvwError(
-          "STRUCTURE_CONFLICT",
-          "Structureが取得後に更新されています。現在値を読み直してください。",
-          {
-            status: 409,
-            details: { expectedUpdatedAt, currentUpdatedAt: current.updatedAt },
-          },
-        );
-      }
-      if (!this.getStructure(id)) {
-        throw new RvwError("DATABASE_ERROR", "更新したStructureを読み出せません。");
-      }
-      const retireNode = this.database.prepare(
-        "INSERT OR IGNORE INTO structure_retired_node_ids(structure_id, node_id, retired_at) VALUES (?, ?, ?)",
-      );
-      for (const nodeId of retiredAtThisUpdate) retireNode.run(id, nodeId, now);
-      const retireEdge = this.database.prepare(
-        "INSERT OR IGNORE INTO structure_retired_edge_ids(structure_id, edge_id, retired_at) VALUES (?, ?, ?)",
-      );
-      for (const edgeId of retiredEdgesAtThisUpdate) retireEdge.run(id, edgeId, now);
-      this.incrementDomainRevisions(["structures"]);
-    });
-    const structure = this.getStructure(id);
-    if (!structure) throw new RvwError("DATABASE_ERROR", "更新したStructureを読み出せません。");
-    return structure;
-  }
-
-  getStructureDeleteCounts(id: string): StructureDeleteCounts {
-    const structure = this.getStructure(id);
-    if (!structure) throw new RvwError("NOT_FOUND", "Structureが見つかりません。", { status: 404 });
-    return {
-      nodes: structure.nodes.length,
-      edges: structure.edges.length,
-      anchors:
-        structure.nodes.filter((node) => node.anchor !== null).length +
-        structure.edges.reduce((count, edge) => count + edge.anchors.length, 0),
-    };
-  }
-
-  deleteStructure(id: string, expectedUpdatedAt: string): DeletedStructure {
-    return this.immediateTransaction(() => {
-      const structure = this.getStructure(id);
-      if (!structure) {
-        throw new RvwError("NOT_FOUND", "Structureが見つかりません。", { status: 404 });
-      }
-      if (structure.updatedAt !== expectedUpdatedAt) {
-        throw new RvwError(
-          "STRUCTURE_CONFLICT",
-          "Structureがpreview後に更新されています。現在値を読み直してください。",
-          {
-            status: 409,
-            details: { expectedUpdatedAt, currentUpdatedAt: structure.updatedAt },
-          },
-        );
-      }
-      const counts = this.getStructureDeleteCounts(id);
-      const result = this.database
-        .prepare("DELETE FROM structures WHERE id = ? AND updated_at = ?")
-        .run(id, expectedUpdatedAt);
-      if (Number(result.changes) === 0) {
-        throw new RvwError(
-          "STRUCTURE_CONFLICT",
-          "Structureがpreview後に更新されています。現在値を読み直してください。",
-          { status: 409, details: { expectedUpdatedAt } },
-        );
-      }
-      this.incrementDomainRevisions(["structures"]);
-      return {
-        id: structure.id,
-        ref: structure.ref,
-        pullRequestId: structure.pullRequestId,
-        counts,
-      };
-    });
   }
 
   private codeReferenceStorage(kind: "comment-post" | "walkthrough"): {

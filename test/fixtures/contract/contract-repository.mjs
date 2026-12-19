@@ -3,25 +3,6 @@ import {
   walkthroughRepositorySources as orderServiceSources,
 } from "../order-service/order-service-sources.mjs";
 
-const fullStackPlaceholderPaths = [
-  "migrations/021_order_detail_view.sql",
-  "src/application/orders/get-order-detail.ts",
-  "src/frontend/api/orders.ts",
-  "src/frontend/orders/OrderDetailError.tsx",
-  "src/frontend/orders/OrderDetailPage.tsx",
-  "src/frontend/orders/OrderLineItems.tsx",
-  "src/frontend/orders/OrderStatusBadge.tsx",
-  "src/frontend/orders/OrderSummaryCard.tsx",
-  "src/frontend/orders/use-order-detail.ts",
-  "src/frontend/query/query-client.ts",
-  "src/http/controllers/order-detail.ts",
-  "src/http/presenters/order-detail.ts",
-  "src/http/routes/order-detail.ts",
-  "src/http/schemas/order-detail.ts",
-  "src/infrastructure/db/order-read-repository.ts",
-  "src/shared/contracts/order-detail.ts",
-];
-
 const supportingSources = {
   ".github/workflows/ci.yml": "name: CI\non: [push]\njobs: {}\n",
   ".github/workflows/deploy.yml": "name: Deploy\non: [workflow_dispatch]\njobs: {}\n",
@@ -93,20 +74,6 @@ describe("pricing", () => {
 export default { server: { port: 3000 } };
   `),
 };
-
-const fullStackPlaceholders = Object.fromEntries(
-  fullStackPlaceholderPaths.map((filePath) => [
-    filePath,
-    [
-      `// Full-stack Structure demonstration source: ${filePath}`,
-      ...Array.from(
-        { length: 47 },
-        (_, index) => `export const demonstrationLine${index + 2} = ${index + 2};`,
-      ),
-      "",
-    ].join("\n"),
-  ]),
-);
 
 const coherentSupportingSources = {
   "src/application/errors.ts": source(`
@@ -271,15 +238,11 @@ export const orderMetrics = {
   recordOutboxLag(seconds: number) { this.measurements.push(seconds); },
 } as const;
   `),
-  "src/edge-only-evidence.ts": source(`
-export const edgeOnlyEvidence = true;
-  `),
 };
 
 /** @type {Readonly<Record<string, string>>} */
 export const contractRepositorySources = {
   ...supportingSources,
-  ...fullStackPlaceholders,
   ...orderServiceSources,
   ...coherentSupportingSources,
 };

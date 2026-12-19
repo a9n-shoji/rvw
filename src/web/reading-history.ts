@@ -1,9 +1,5 @@
 import { GITHUB_ARTIFACT_ID_PATTERN } from "../shared/constants.js";
-import type {
-  SourceAnchor,
-  SourceReferenceFileTarget,
-  StructureSourceLocator,
-} from "../domain/models.js";
+import type { SourceReferenceFileTarget } from "../domain/models.js";
 import {
   currentCommitDocument,
   type ActiveDocument,
@@ -11,37 +7,11 @@ import {
   type ReferenceDocumentContext,
   type SourceReferenceOrigin,
 } from "./document-workspace.js";
-import type { StructureCameraFrame, StructureViewport } from "./structure-session.js";
-import type { StructureNeighborhoodDepth, StructurePoint } from "./structure-graph.js";
 
 export const READING_HISTORY_STATE_KEY = "rvwReading";
 
-export interface StructureReadingSnapshot {
-  /** Artifact revision whose derived geometry the snapshot was captured against. */
-  artifactUpdatedAt: string;
-  focusId: string | null;
-  /** Optional for compatibility with history entries captured before local centers were separate. */
-  localCenterId?: string | null;
-  selectedEdgeId: string | null;
-  depth: StructureNeighborhoodDepth;
-  cameraFrame: StructureCameraFrame | null;
-  viewport: StructureViewport;
-  surfaceSize: { width: number; height: number };
-  /** Complete-map state. Optional fields preserve old browser-history entries. */
-  allCameraFrame?: StructureCameraFrame | null;
-  allViewport?: StructureViewport;
-  allSurfaceSize?: { width: number; height: number };
-  positions?: Record<string, StructurePoint>;
-  localPositions?: Record<string, StructurePoint> | null;
-  localLayoutBasisKey?: string | null;
-  layoutBasisKey: string;
-  positionsKey: string;
-}
-
 export type ReadingLocator =
-  | { kind: "line"; line: number | null; endLine?: number }
-  | { kind: "scroll"; top: number }
-  | { kind: "structure"; snapshot: StructureReadingSnapshot };
+  { kind: "line"; line: number | null; endLine?: number } | { kind: "scroll"; top: number };
 
 export interface ReadingHistoryEntry {
   version: 1;
@@ -124,39 +94,6 @@ function parseReferenceFileTarget(value: unknown): SourceReferenceFileTarget | n
   };
 }
 
-function parseSourceAnchor(value: unknown): SourceAnchor | null {
-  if (!isRecord(value) || typeof value.path !== "string") return null;
-  const startLine = value.startLine;
-  const endLine = value.endLine;
-  const fileLevel = startLine === null && endLine === null;
-  const lineRange =
-    Number.isInteger(startLine) &&
-    Number(startLine) > 0 &&
-    Number.isInteger(endLine) &&
-    Number(endLine) >= Number(startLine);
-  if (!fileLevel && !lineRange) return null;
-  return {
-    path: value.path,
-    startLine: startLine as number | null,
-    endLine: endLine as number | null,
-  };
-}
-
-function parseStructureSourceLocator(value: unknown): StructureSourceLocator | null {
-  if (!isRecord(value)) return null;
-  if (value.kind === "node") {
-    return typeof value.nodeId === "string" ? { kind: "node", nodeId: value.nodeId } : null;
-  }
-  if (value.kind === "edge") {
-    return typeof value.edgeId === "string" &&
-      Number.isInteger(value.anchorIndex) &&
-      Number(value.anchorIndex) >= 0
-      ? { kind: "edge", edgeId: value.edgeId, anchorIndex: Number(value.anchorIndex) }
-      : null;
-  }
-  return null;
-}
-
 function parseReferenceOrigin(value: unknown): SourceReferenceOrigin | null {
   if (!isRecord(value)) return null;
   if (value.kind === "walkthrough") {
@@ -166,13 +103,6 @@ function parseReferenceOrigin(value: unknown): SourceReferenceOrigin | null {
           walkthroughId: value.walkthroughId,
           referenceId: value.referenceId,
         }
-      : null;
-  }
-  if (value.kind === "structure") {
-    const locator = parseStructureSourceLocator(value.locator);
-    const resolvedAnchor = parseSourceAnchor(value.resolvedAnchor);
-    return typeof value.structureId === "string" && locator && resolvedAnchor
-      ? { kind: "structure", structureId: value.structureId, locator, resolvedAnchor }
       : null;
   }
   return null;
@@ -237,13 +167,6 @@ function parseDocument(value: unknown): ActiveDocument | null {
         }
       : null;
   }
-  if (value.kind === "structure") {
-    return typeof value.id === "string" &&
-      typeof value.title === "string" &&
-      typeof value.sourceOid === "string"
-      ? { kind: "structure", id: value.id, title: value.title, sourceOid: value.sourceOid }
-      : null;
-  }
   if (
     value.kind !== "repository-file" ||
     typeof value.path !== "string" ||
@@ -277,10 +200,6 @@ function parseLocator(value: unknown): ReadingLocator | null {
       ? { kind: "scroll", top: value.top }
       : null;
   }
-  if (value.kind === "structure") {
-    const snapshot = parseStructureReadingSnapshot(value.snapshot);
-    return snapshot ? { kind: "structure", snapshot } : null;
-  }
   if (value.kind !== "line") return null;
   const lineValid = value.line === null || (Number.isInteger(value.line) && Number(value.line) > 0);
   const endLineValid =
@@ -297,174 +216,6 @@ function parseLocator(value: unknown): ReadingLocator | null {
   };
 }
 
-function parseViewport(value: unknown): StructureViewport | null {
-  if (
-    !isRecord(value) ||
-    typeof value.x !== "number" ||
-    !Number.isFinite(value.x) ||
-    typeof value.y !== "number" ||
-    !Number.isFinite(value.y) ||
-    typeof value.scale !== "number" ||
-    !Number.isFinite(value.scale) ||
-    value.scale <= 0
-  ) {
-    return null;
-  }
-  return { x: value.x, y: value.y, scale: value.scale };
-}
-
-function parseSurfaceSize(value: unknown): { width: number; height: number } | null {
-  if (
-    !isRecord(value) ||
-    typeof value.width !== "number" ||
-    !Number.isFinite(value.width) ||
-    value.width < 0 ||
-    typeof value.height !== "number" ||
-    !Number.isFinite(value.height) ||
-    value.height < 0
-  ) {
-    return null;
-  }
-  return { width: value.width, height: value.height };
-}
-
-function parseStructurePositions(
-  value: unknown,
-): Record<string, StructurePoint> | null | undefined {
-  if (value === null) return null;
-  if (!isRecord(value)) return undefined;
-  const entries = Object.entries(value);
-  if (entries.length > 10_000) return undefined;
-  const positions: Array<[string, StructurePoint]> = [];
-  for (const [nodeId, point] of entries) {
-    if (
-      !isRecord(point) ||
-      typeof point.x !== "number" ||
-      !Number.isFinite(point.x) ||
-      typeof point.y !== "number" ||
-      !Number.isFinite(point.y)
-    ) {
-      return undefined;
-    }
-    positions.push([nodeId, { x: point.x, y: point.y }]);
-  }
-  return Object.fromEntries(positions);
-}
-
-function parseCameraFrame(value: unknown): StructureCameraFrame | null | undefined {
-  if (value === null) return null;
-  if (!isRecord(value)) return undefined;
-  if (value.kind === "nodes") {
-    if (!Array.isArray(value.nodeIds) || !value.nodeIds.every((id) => typeof id === "string")) {
-      return undefined;
-    }
-    if (
-      value.maxScale !== undefined &&
-      (typeof value.maxScale !== "number" ||
-        !Number.isFinite(value.maxScale) ||
-        value.maxScale <= 0)
-    ) {
-      return undefined;
-    }
-    return {
-      kind: "nodes",
-      nodeIds: [...value.nodeIds],
-      ...(typeof value.maxScale === "number" &&
-      Number.isFinite(value.maxScale) &&
-      value.maxScale > 0
-        ? { maxScale: value.maxScale }
-        : {}),
-    };
-  }
-  if (
-    value.kind === "center-node" &&
-    typeof value.nodeId === "string" &&
-    typeof value.scale === "number" &&
-    Number.isFinite(value.scale) &&
-    value.scale > 0
-  ) {
-    return { kind: "center-node", nodeId: value.nodeId, scale: value.scale };
-  }
-  if (value.kind === "bounds" && isRecord(value.bounds)) {
-    const { left, top, right, bottom } = value.bounds;
-    if (
-      [left, top, right, bottom].every(
-        (part) => typeof part === "number" && Number.isFinite(part),
-      ) &&
-      (right as number) >= (left as number) &&
-      (bottom as number) >= (top as number)
-    ) {
-      return {
-        kind: "bounds",
-        bounds: {
-          left: left as number,
-          top: top as number,
-          right: right as number,
-          bottom: bottom as number,
-        },
-      };
-    }
-  }
-  return undefined;
-}
-
-function parseStructureReadingSnapshot(value: unknown): StructureReadingSnapshot | null {
-  if (!isRecord(value)) return null;
-  const viewport = parseViewport(value.viewport);
-  const surfaceSize = parseSurfaceSize(value.surfaceSize);
-  const cameraFrame = parseCameraFrame(value.cameraFrame);
-  const allCameraFrame =
-    value.allCameraFrame === undefined ? undefined : parseCameraFrame(value.allCameraFrame);
-  const allViewport =
-    value.allViewport === undefined ? undefined : parseViewport(value.allViewport);
-  const allSurfaceSize =
-    value.allSurfaceSize === undefined ? undefined : parseSurfaceSize(value.allSurfaceSize);
-  const positions =
-    value.positions === undefined ? undefined : parseStructurePositions(value.positions);
-  const localPositions =
-    value.localPositions === undefined ? undefined : parseStructurePositions(value.localPositions);
-  if (
-    typeof value.artifactUpdatedAt !== "string" ||
-    (value.focusId !== null && typeof value.focusId !== "string") ||
-    !optionalNullableString(value.localCenterId) ||
-    (value.selectedEdgeId !== null && typeof value.selectedEdgeId !== "string") ||
-    (value.depth !== 1 && value.depth !== 2 && value.depth !== "all") ||
-    cameraFrame === undefined ||
-    (value.allCameraFrame !== undefined && allCameraFrame === undefined) ||
-    !viewport ||
-    (value.allViewport !== undefined && !allViewport) ||
-    !surfaceSize ||
-    (value.allSurfaceSize !== undefined && !allSurfaceSize) ||
-    (value.positions !== undefined && (positions === undefined || positions === null)) ||
-    (value.localPositions !== undefined && localPositions === undefined) ||
-    !optionalNullableString(value.localLayoutBasisKey) ||
-    typeof value.layoutBasisKey !== "string" ||
-    typeof value.positionsKey !== "string"
-  ) {
-    return null;
-  }
-  return {
-    artifactUpdatedAt: value.artifactUpdatedAt,
-    focusId: value.focusId,
-    ...(value.localCenterId === undefined ? {} : { localCenterId: value.localCenterId }),
-    selectedEdgeId: value.selectedEdgeId,
-    depth: value.depth,
-    cameraFrame,
-    viewport,
-    surfaceSize,
-    ...(allCameraFrame === undefined ? {} : { allCameraFrame }),
-    ...(allViewport === undefined || allViewport === null ? {} : { allViewport }),
-    ...(allSurfaceSize === undefined || allSurfaceSize === null ? {} : { allSurfaceSize }),
-    ...(positions === undefined || positions === null ? {} : { positions }),
-    ...(localPositions === undefined ? {} : { localPositions }),
-    ...(value.localLayoutBasisKey === undefined
-      ? {}
-      : { localLayoutBasisKey: value.localLayoutBasisKey }),
-    layoutBasisKey: value.layoutBasisKey,
-    positionsKey: value.positionsKey,
-  };
-}
-
 export function readingHistoryState(
   currentState: unknown,
   entry: ReadingHistoryEntry,
@@ -473,33 +224,6 @@ export function readingHistoryState(
     ...(isRecord(currentState) ? currentState : {}),
     [READING_HISTORY_STATE_KEY]: entry,
   };
-}
-
-export function isCurrentStructureReadingSnapshot(
-  latest: StructureReadingSnapshot | undefined,
-  candidate: StructureReadingSnapshot,
-): boolean {
-  return (
-    latest === undefined ||
-    latest === candidate ||
-    JSON.stringify(latest) === JSON.stringify(candidate)
-  );
-}
-
-export function shouldReplaceStructureReadingEntry(input: {
-  latest: StructureReadingSnapshot | undefined;
-  candidate: StructureReadingSnapshot;
-  focusedPane: DocumentPaneId;
-  activeDocument: ActiveDocument | null;
-  pane: DocumentPaneId;
-  structureId: string;
-}): boolean {
-  return (
-    isCurrentStructureReadingSnapshot(input.latest, input.candidate) &&
-    input.focusedPane === input.pane &&
-    input.activeDocument?.kind === "structure" &&
-    input.activeDocument.id === input.structureId
-  );
 }
 
 export function parseReadingHistoryEntry(
@@ -518,7 +242,7 @@ export function parseReadingHistoryEntry(
   }
   const document = parseDocument(value.document);
   const locator = parseLocator(value.locator);
-  if (!document || !locator || (locator.kind === "structure" && document.kind !== "structure")) {
+  if (!document || !locator) {
     return null;
   }
   return {

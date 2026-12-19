@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { ReviewComment } from "../../src/domain/models.js";
 import { describe, expect, it, vi } from "vitest";
 import { RvwService } from "../../src/application/rvw-service.js";
@@ -439,7 +442,6 @@ describe("local HTTP security", () => {
           unresolvedCommentCount: 0,
           resolvedCommentCount: 0,
           walkthroughCount: 0,
-          structureCount: 0,
         },
       ],
       pagination: {
@@ -825,6 +827,50 @@ describe("local HTTP security", () => {
       expect(await legacyHeaders.json()).toEqual(expected);
     } finally {
       database.close();
+    }
+  });
+
+  it("returns JSON 404s for removed API routes while preserving viewer navigation", async () => {
+    const staticDirectory = mkdtempSync(path.join(os.tmpdir(), "rvw-static-"));
+    const database = new RvwDatabase({ filePath: ":memory:", migrationsDirectory: "./migrations" });
+    try {
+      writeFileSync(path.join(staticDirectory, "index.html"), "<main>Viewer</main>");
+      const id = registerPullRequest(database);
+      const host = "127.0.0.1:4321";
+      const origin = `http://${host}`;
+      const app = createApp(new RvwService(database, new GitClient(), github), {
+        security: { expectedHost: host, expectedOrigin: origin },
+        staticDirectory,
+      });
+      const get = (route: string) => app.request(`${origin}${route}`, { headers: { host } });
+      const api = `/api/pull-requests/${id}`;
+      for (const route of [
+        "structures",
+        "structures/example",
+        "structures/example/anchors/resolve",
+        "structure-reference-index",
+        "structure-references",
+      ]) {
+        const response = await get(`${api}/${route}`);
+        expect(response.status).toBe(404);
+        expect(await response.json()).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+      }
+      const removal = await app.request(`${origin}${api}/structures/example`, {
+        method: "DELETE",
+        headers: { host, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(removal.status).toBe(404);
+      expect(await removal.json()).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });
+
+      expect(await (await get(`${api}/walkthroughs`)).json()).toEqual({
+        ok: true,
+        walkthroughs: [],
+      });
+      expect(await (await get(`/pull-requests/${id}`)).text()).toBe("<main>Viewer</main>");
+    } finally {
+      database.close();
+      rmSync(staticDirectory, { recursive: true, force: true });
     }
   });
 

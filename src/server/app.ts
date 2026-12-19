@@ -6,7 +6,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import type { RvwService } from "../application/rvw-service.js";
-import type { DiffDocumentRef, DocumentRef, StructureSourceLocator } from "../domain/models.js";
+import type { DiffDocumentRef, DocumentRef } from "../domain/models.js";
 import {
   CONTENT_FINGERPRINT_PATTERN,
   GIT_OBJECT_ID_PATTERN,
@@ -30,7 +30,6 @@ import {
   resolveCodeReferencePlacementSchema,
   resolveCommentPlacementsSchema,
   resetSchema,
-  structureDeleteSchema,
   themePreferenceSchema,
 } from "./schemas.js";
 import { servePdfAssets } from "./pdf-assets.js";
@@ -48,7 +47,6 @@ export interface CreateAppOptions {
 
 const oidSchema = z.string().regex(GIT_OBJECT_ID_PATTERN);
 const contentFingerprintSchema = z.string().regex(CONTENT_FINGERPRINT_PATTERN);
-const nonnegativeIndexSchema = canonicalInteger({ min: 0, max: Number.MAX_SAFE_INTEGER });
 const svgAssetContentSecurityPolicy =
   "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; sandbox";
 
@@ -63,29 +61,6 @@ function oidQuery(value: string | undefined, name: string): string {
 
 function optionalContentFingerprint(value: string | undefined): string | undefined {
   return value === undefined ? undefined : contentFingerprintSchema.parse(value);
-}
-
-function structureSourceLocator(query: {
-  locatorKind: string | undefined;
-  nodeId: string | undefined;
-  edgeId: string | undefined;
-  anchorIndex: string | undefined;
-}): StructureSourceLocator {
-  if (query.locatorKind === "node") {
-    return { kind: "node", nodeId: requiredQuery(query.nodeId, "nodeId") };
-  }
-  if (query.locatorKind === "edge") {
-    const anchorIndex = nonnegativeIndexSchema.safeParse(query.anchorIndex);
-    if (!anchorIndex.success) {
-      throw new RvwError("INVALID_INPUT", "anchorIndex queryは0以上の整数にしてください。");
-    }
-    return {
-      kind: "edge",
-      edgeId: requiredQuery(query.edgeId, "edgeId"),
-      anchorIndex: anchorIndex.data,
-    };
-  }
-  throw new RvwError("INVALID_INPUT", "locatorKind queryはnodeまたはedgeにしてください。");
 }
 
 function isWriteMethod(method: string): boolean {
@@ -544,69 +519,6 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
     }),
   );
 
-  app.get("/api/pull-requests/:id/structures", (context) =>
-    context.json({
-      ok: true,
-      structures: service.listStructures(context.req.param("id")),
-    }),
-  );
-
-  app.get("/api/pull-requests/:id/structure-references", async (context) => {
-    const sourceOid = oidQuery(context.req.query("sourceOid"), "sourceOid");
-    const filePath = requiredQuery(context.req.query("path"), "path");
-    return context.json({
-      ok: true,
-      references: await service.listFileStructureReferences(
-        context.req.param("id"),
-        sourceOid,
-        filePath,
-      ),
-    });
-  });
-
-  app.get("/api/pull-requests/:id/structure-reference-index", async (context) => {
-    const sourceOid = oidQuery(context.req.query("sourceOid"), "sourceOid");
-    return context.json({
-      ok: true,
-      index: await service.listFileStructureReferenceIndex(context.req.param("id"), sourceOid),
-    });
-  });
-
-  app.get("/api/pull-requests/:id/structures/:structureId", (context) =>
-    context.json({
-      ok: true,
-      structure: service.getStructure(context.req.param("id"), context.req.param("structureId")),
-    }),
-  );
-
-  app.get("/api/pull-requests/:id/structures/:structureId/anchors/resolve", async (context) => {
-    return context.json({
-      ok: true,
-      resolution: await service.resolveStructureSource(
-        context.req.param("id"),
-        context.req.param("structureId"),
-        structureSourceLocator({
-          locatorKind: context.req.query("locatorKind"),
-          nodeId: context.req.query("nodeId"),
-          edgeId: context.req.query("edgeId"),
-          anchorIndex: context.req.query("anchorIndex"),
-        }),
-      ),
-    });
-  });
-
-  app.delete("/api/pull-requests/:id/structures/:structureId", async (context) => {
-    const input = structureDeleteSchema.parse(await context.req.json());
-    return context.json({
-      ok: true,
-      deleted: service.deleteStructure(
-        context.req.param("id"),
-        context.req.param("structureId"),
-        input.expectedUpdatedAt,
-      ),
-    });
-  });
-
   app.post("/api/comments", async (context) => {
     const input = createCommentSchema.parse(await context.req.json());
     return context.json(
@@ -768,6 +680,8 @@ export function createApp(service: RvwService, options: CreateAppOptions): Hono 
   });
 
   if (options.staticDirectory && existsSync(options.staticDirectory)) {
+    // Retired or unknown API routes must not fall through to the SPA's index.html.
+    app.all("/api/*", (context) => context.notFound());
     app.get("/pdfjs/*", servePdfAssets(options.staticDirectory));
     app.use("*", serveStatic({ root: options.staticDirectory }));
     const indexPath = path.join(options.staticDirectory, "index.html");

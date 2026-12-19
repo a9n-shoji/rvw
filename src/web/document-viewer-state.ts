@@ -1,12 +1,6 @@
 import { changedFilePath, changeForPath } from "../domain/changed-file.js";
-import type {
-  ChangedFile,
-  CommitSummary,
-  Structure,
-  TreeEntry,
-  Walkthrough,
-} from "../domain/models.js";
-import { sourceAnchorFingerprint, structureSourceAnchor } from "../domain/source-reference.js";
+import type { ChangedFile, CommitSummary, TreeEntry, Walkthrough } from "../domain/models.js";
+import { sourceAnchorFingerprint } from "../domain/source-reference.js";
 import type { ActiveDocument } from "./document-workspace.js";
 
 type DocumentDisplayMode = "full" | "diff";
@@ -28,8 +22,6 @@ export interface DocumentViewerStateContext {
   selectedTreeFailed: boolean;
   walkthroughDetails: ReadonlyMap<string, Walkthrough>;
   loadingWalkthroughIds: ReadonlySet<string>;
-  structureDetails?: ReadonlyMap<string, Structure>;
-  loadingStructureIds?: ReadonlySet<string>;
 }
 
 export interface DerivedDocumentViewerState {
@@ -42,15 +34,12 @@ export interface DerivedDocumentViewerState {
   viewerDocument: ActiveDocument | null;
   walkthrough: Walkthrough | undefined;
   walkthroughLoading: boolean;
-  structure: Structure | undefined;
-  structureLoading: boolean;
 }
 
 export interface ReferenceStaleness {
   headChanged: boolean;
   originChanged: boolean;
   originMissing: boolean;
-  originKind: "walkthrough" | "structure";
 }
 
 export interface ReferenceDisplayState {
@@ -309,50 +298,23 @@ export function deriveDocumentViewerState(
       ? document.referenceContext
       : null;
   const referenceOrigin = referenceContext?.origin;
-  const currentWalkthrough =
-    referenceOrigin?.kind === "walkthrough"
-      ? context.walkthroughDetails.get(referenceOrigin.walkthroughId)
-      : undefined;
-  const currentReference =
-    referenceOrigin?.kind === "walkthrough"
-      ? currentWalkthrough?.references.find(
-          (candidate) => candidate.id === referenceOrigin.referenceId,
-        )
-      : undefined;
-  const currentStructure =
-    referenceOrigin?.kind === "structure"
-      ? context.structureDetails?.get(referenceOrigin.structureId)
-      : undefined;
-  const currentStructureAnchor =
-    referenceOrigin?.kind === "structure" && currentStructure
-      ? structureSourceAnchor(currentStructure, referenceOrigin.locator)
-      : undefined;
-  const headChanged = referenceContext?.latestHeadOid !== context.latestHeadOid;
-  const originMissing = Boolean(
-    referenceContext &&
-    (referenceOrigin?.kind === "walkthrough"
-      ? currentWalkthrough && !currentReference
-      : referenceOrigin?.kind === "structure"
-        ? currentStructure && currentStructureAnchor === null
-        : false),
+  const currentWalkthrough = referenceOrigin
+    ? context.walkthroughDetails.get(referenceOrigin.walkthroughId)
+    : undefined;
+  const currentReference = currentWalkthrough?.references.find(
+    (candidate) => candidate.id === referenceOrigin?.referenceId,
   );
+  const originMissing = Boolean(currentWalkthrough && !currentReference);
   const originChanged = Boolean(
-    referenceContext &&
-    (referenceOrigin?.kind === "walkthrough"
-      ? currentWalkthrough &&
-        (!currentReference ||
-          sourceAnchorFingerprint(currentWalkthrough.sourceOid, currentReference) !==
-            referenceContext.referenceFingerprint)
-      : referenceOrigin?.kind === "structure"
-        ? currentStructure &&
-          (!currentStructureAnchor ||
-            sourceAnchorFingerprint(currentStructure.sourceOid, currentStructureAnchor) !==
-              referenceContext.referenceFingerprint)
-        : false),
+    currentWalkthrough &&
+    (!currentReference ||
+      sourceAnchorFingerprint(currentWalkthrough.sourceOid, currentReference) !==
+        referenceContext?.referenceFingerprint),
   );
+  const headChanged = referenceContext?.latestHeadOid !== context.latestHeadOid;
   const referenceStaleness =
-    referenceContext && referenceOrigin && (headChanged || originChanged)
-      ? { headChanged, originChanged, originMissing, originKind: referenceOrigin.kind }
+    referenceContext && (headChanged || originChanged)
+      ? { headChanged, originChanged, originMissing }
       : null;
   const referenceIsStale = referenceStaleness !== null;
   const usesSelectedRange =
@@ -438,13 +400,6 @@ export function deriveDocumentViewerState(
       : undefined;
   const walkthroughLoading =
     viewerDocument?.kind === "walkthrough" && context.loadingWalkthroughIds.has(viewerDocument.id);
-  const structure =
-    viewerDocument?.kind === "structure"
-      ? context.structureDetails?.get(viewerDocument.id)
-      : undefined;
-  const structureLoading =
-    viewerDocument?.kind === "structure" &&
-    (context.loadingStructureIds?.has(viewerDocument.id) ?? false);
   return {
     activeChange,
     fullViewNotice,
@@ -455,7 +410,5 @@ export function deriveDocumentViewerState(
     viewerDocument,
     walkthrough,
     walkthroughLoading,
-    structure,
-    structureLoading,
   };
 }

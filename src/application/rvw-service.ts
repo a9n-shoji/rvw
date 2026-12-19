@@ -8,7 +8,6 @@ import type { DefinitionResult } from "../domain/code-navigation.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { STRUCTURE_NODE_NOTATIONS } from "../domain/models.js";
 import type {
   ChangedFile,
   CodeReference,
@@ -21,12 +20,9 @@ import type {
   CommentTarget,
   CommitSummary,
   DiffDocumentRef,
-  DeletedStructure,
   DocumentAvailability,
   DocumentContent,
   DocumentRef,
-  FileStructureReference,
-  FileStructureReferenceIndex,
   GitHubArtifactDetail,
   GitHubArtifactSummary,
   GitHubPullRequest,
@@ -37,15 +33,6 @@ import type {
   SearchResponse,
   SearchOptions,
   SourceAnchor,
-  Structure,
-  StructureDeleteCounts,
-  StructureEdge,
-  StructureNode,
-  StructureNodeNotation,
-  StructurePresentation,
-  StructureSourceLocator,
-  StructureSourceResolution,
-  StructureSummary,
   TreeEntry,
   DeletedWalkthrough,
   Walkthrough,
@@ -68,18 +55,8 @@ import {
   parseCommentWatchCursor,
 } from "../domain/comment-watch-cursor.js";
 import { parseWalkthroughUri } from "../domain/walkthrough-uri.js";
-import { parseStructureUri } from "../domain/structure-uri.js";
-import {
-  canonicalStructureBackboneEdgeIds,
-  isStructureBackboneWeaklyConnected,
-  structureBackboneNodeIds,
-} from "../domain/structure-presentation.js";
 import { mapUnchangedLineRange, placeMutableDocumentComment } from "../domain/line-mapping.js";
-import {
-  closestMatchingStructureNode,
-  sourceAnchorFingerprint,
-  structureSourceAnchor,
-} from "../domain/source-reference.js";
+import { sourceAnchorFingerprint } from "../domain/source-reference.js";
 import {
   buildPullRequestMarkdown,
   hashDocument,
@@ -103,21 +80,6 @@ import {
   MAX_SEARCH_QUERY_BYTES,
   MAX_SEARCH_RESULTS,
   MAX_SEARCH_STDOUT_BYTES,
-  MAX_STRUCTURE_DESCRIPTION_CHARACTERS,
-  MAX_STRUCTURE_EDGE_ANCHORS,
-  MAX_STRUCTURE_EDGES,
-  MAX_STRUCTURE_ID_CHARACTERS,
-  MAX_STRUCTURE_KIND_CHARACTERS,
-  MAX_STRUCTURE_LABEL_CHARACTERS,
-  MAX_STRUCTURE_NODES,
-  MAX_STRUCTURE_PAYLOAD_BYTES,
-  MAX_STRUCTURE_PRIMARY_BACKBONE_EDGES,
-  MAX_STRUCTURE_PRIMARY_BACKBONE_NODES,
-  MAX_STRUCTURE_PRESENTATION_THESIS_CHARACTERS,
-  MAX_STRUCTURE_SCOPE_CHARACTERS,
-  MAX_STRUCTURE_SOURCE_ANCHORS,
-  MAX_STRUCTURE_TITLE_CHARACTERS,
-  STRUCTURE_ID_PATTERN,
   MAX_WALKTHROUGH_BODY_BYTES,
   MAX_CODE_REFERENCE_DESCRIPTION_CHARACTERS,
   MAX_CODE_REFERENCE_LABEL_CHARACTERS,
@@ -304,55 +266,6 @@ export interface WalkthroughDeletePreview {
   confirmationRequired: true;
 }
 
-export interface SourceAnchorRequest {
-  path: string;
-  startLine?: number | null;
-  endLine?: number | null;
-}
-
-export interface StructureNodeRequest {
-  id: string;
-  label: string;
-  description?: string | null;
-  kind?: string | null;
-  notation?: StructureNodeNotation;
-  anchor?: SourceAnchorRequest | null;
-}
-
-export interface StructureEdgeRequest {
-  id: string;
-  from: string;
-  to: string;
-  label: string;
-  directed: boolean;
-  anchors?: SourceAnchorRequest[];
-}
-
-export interface StructureContentRequest {
-  sourceOid: string;
-  title: string;
-  scope: string;
-  originNodeId: string;
-  nodes: StructureNodeRequest[];
-  edges: StructureEdgeRequest[];
-  presentation: StructurePresentation | null;
-}
-
-export interface StructurePublishRequest extends StructureContentRequest {
-  pullRequest: string;
-  idempotencyKey: string;
-}
-
-export interface StructureUpdateRequest extends StructureContentRequest {
-  expectedUpdatedAt: string;
-}
-
-export interface StructureDeletePreview {
-  structure: Structure;
-  counts: StructureDeleteCounts;
-  confirmationRequired: true;
-}
-
 export type CommentTargetRequest =
   | { kind: "pull-request" }
   | { kind: "github-artifact"; artifactId: string; sourceDocumentHash: string }
@@ -448,19 +361,6 @@ interface MarkdownNode {
 interface ResolvedSourceFile {
   path: string;
   document: DocumentContent;
-}
-
-function structureSummary(structure: Structure): StructureSummary {
-  return {
-    id: structure.id,
-    ref: structure.ref,
-    pullRequestId: structure.pullRequestId,
-    sourceOid: structure.sourceOid,
-    title: structure.title,
-    scope: structure.scope,
-    createdAt: structure.createdAt,
-    updatedAt: structure.updatedAt,
-  };
 }
 
 export interface WalkthroughMarkdownAnalysis {
@@ -2124,560 +2024,6 @@ export class RvwService {
     return this.database.listWalkthroughs(pullRequestId);
   }
 
-  listStructures(pullRequestId: string): StructureSummary[] {
-    this.getPullRequest(pullRequestId);
-    return this.database.listStructures(pullRequestId);
-  }
-
-  async listFileStructureReferences(
-    pullRequestId: string,
-    targetSourceOid: string,
-    targetPath: string,
-  ): Promise<FileStructureReference[]> {
-    assertCodeReferencePath(targetPath);
-    const index = await this.listFileStructureReferenceIndex(pullRequestId, targetSourceOid);
-    return index.entries.find(({ path: candidate }) => candidate === targetPath)?.references ?? [];
-  }
-
-  async listFileStructureReferenceIndex(
-    pullRequestId: string,
-    targetSourceOid: string,
-  ): Promise<FileStructureReferenceIndex> {
-    const pullRequest = this.getPullRequest(pullRequestId);
-    const structures = this.database.listStructures(pullRequestId).flatMap((summary) => {
-      const structure = this.database.getStructure(summary.id);
-      return structure?.pullRequestId === pullRequestId ? [structure] : [];
-    });
-    if (structures.length === 0) return { sourceOid: targetSourceOid, entries: [] };
-    await this.assertCommitAvailable(pullRequest, targetSourceOid);
-    const treePaths = (await this.git.tree(pullRequest.localRepositoryPath, targetSourceOid)).map(
-      (entry) => entry.path,
-    );
-    const targetPaths = new Set(treePaths);
-
-    const successorIndexes = new Map<string, Promise<Map<string, ReadonlySet<string>>>>();
-    const successorIndex = (sourceOid: string): Promise<Map<string, ReadonlySet<string>>> => {
-      const key = JSON.stringify([sourceOid, targetSourceOid]);
-      const cached = successorIndexes.get(key);
-      if (cached) return cached;
-      const index = this.git
-        .changedFilesWithCopies(pullRequest.localRepositoryPath, sourceOid, targetSourceOid)
-        .then((changes) => {
-          const successors = new Map<string, Set<string>>();
-          for (const candidate of changes) {
-            if (
-              (!candidate.status.startsWith("R") && !candidate.status.startsWith("C")) ||
-              candidate.oldPath === null ||
-              candidate.newPath === null
-            ) {
-              continue;
-            }
-            const paths = successors.get(candidate.oldPath) ?? new Set<string>();
-            paths.add(candidate.newPath);
-            successors.set(candidate.oldPath, paths);
-          }
-          return successors;
-        });
-      successorIndexes.set(key, index);
-      return index;
-    };
-    const resolvePath = (sourceOid: string, sourcePath: string): Promise<string | null> => {
-      if (targetPaths.has(sourcePath)) return Promise.resolve(sourcePath);
-      if (sourceOid === targetSourceOid) return Promise.resolve(null);
-      return successorIndex(sourceOid).then((index) => {
-        const successors = index.get(sourcePath);
-        if (successors?.size !== 1) return null;
-        const successor = [...successors][0]!;
-        return targetPaths.has(successor) ? successor : null;
-      });
-    };
-
-    const referencesByPath = new Map<string, FileStructureReference[]>();
-    for (const structure of structures) {
-      const matchingNodeIdsByPath = new Map<string, Set<string>>();
-      for (const node of structure.nodes) {
-        if (!node.anchor) continue;
-        const resolvedPath = await resolvePath(structure.sourceOid, node.anchor.path);
-        if (!resolvedPath) continue;
-        const nodeIds = matchingNodeIdsByPath.get(resolvedPath) ?? new Set<string>();
-        nodeIds.add(node.id);
-        matchingNodeIdsByPath.set(resolvedPath, nodeIds);
-      }
-      for (const [resolvedPath, matchingNodeIds] of matchingNodeIdsByPath) {
-        const targetNode = closestMatchingStructureNode(structure, matchingNodeIds);
-        if (!targetNode) continue;
-        const references = referencesByPath.get(resolvedPath) ?? [];
-        references.push({
-          structure: structureSummary(structure),
-          targetNodeId: targetNode.id,
-          targetNodeLabel: targetNode.label,
-          matchingNodeCount: matchingNodeIds.size,
-        });
-        referencesByPath.set(resolvedPath, references);
-      }
-    }
-    return {
-      sourceOid: targetSourceOid,
-      entries: treePaths.flatMap((path) => {
-        const references = referencesByPath.get(path);
-        return references ? [{ path, references }] : [];
-      }),
-    };
-  }
-
-  listStructuresByReference(reference: string): {
-    pullRequest: PullRequest;
-    structures: StructureSummary[];
-  } {
-    const pullRequest = this.resolveStoredPullRequest(reference);
-    return { pullRequest, structures: this.database.listStructures(pullRequest.id) };
-  }
-
-  getStructure(pullRequestId: string, structureId: string): Structure {
-    this.getPullRequest(pullRequestId);
-    const structure = this.database.getStructure(structureId);
-    if (!structure || structure.pullRequestId !== pullRequestId) {
-      throw new RvwError("NOT_FOUND", "Structureが見つかりません。", { status: 404 });
-    }
-    return structure;
-  }
-
-  getStructureByUri(uri: string): { pullRequest: PullRequest; structure: Structure } {
-    const structure = this.database.getStructure(parseStructureUri(uri));
-    if (!structure) {
-      throw new RvwError("NOT_FOUND", "Structureが見つかりません。", { status: 404 });
-    }
-    return {
-      pullRequest: this.getPullRequest(structure.pullRequestId),
-      structure,
-    };
-  }
-
-  private async validateSourceAnchor(
-    pullRequest: PullRequest,
-    sourceOid: string,
-    anchor: SourceAnchorRequest,
-    subject: string,
-    documents: Map<string, Promise<DocumentContent>>,
-  ): Promise<SourceAnchor> {
-    assertCodeReferencePath(anchor.path);
-    const startLine = anchor.startLine ?? null;
-    const endLine = anchor.endLine ?? null;
-    assertLinePair(startLine, endLine);
-    let contentPromise = documents.get(anchor.path);
-    if (!contentPromise) {
-      contentPromise = this.getDocument({
-        kind: "repository-file",
-        pullRequestId: pullRequest.id,
-        sourceOid,
-        path: anchor.path,
-      });
-      documents.set(anchor.path, contentPromise);
-    }
-    const content = await contentPromise;
-    if (content.availability !== "available") {
-      throw new RvwError("INVALID_INPUT", `${subject}のsourceを表示できません: ${anchor.path}`);
-    }
-    this.validateLineRange(content.text ?? "", startLine, endLine, subject);
-    return { path: anchor.path, startLine, endLine };
-  }
-
-  private assertStructureText(value: string, maximum: number, subject: string): string {
-    const normalized = value.trim();
-    if (normalized.length === 0 || value.length > maximum) {
-      throw new RvwError("INVALID_INPUT", `${subject}は1〜${maximum}文字にしてください。`);
-    }
-    return normalized;
-  }
-
-  private assertStructurePresentationText(
-    value: unknown,
-    maximum: number,
-    subject: string,
-  ): string {
-    if (typeof value !== "string") {
-      throw new RvwError("INVALID_INPUT", `${subject}は文字列で指定してください。`);
-    }
-    const normalized = value.trim();
-    if (normalized.length < 1 || normalized.length > maximum) {
-      throw new RvwError("INVALID_INPUT", `${subject}はtrim後1〜${maximum}文字にしてください。`);
-    }
-    return normalized;
-  }
-
-  private assertStructureId(value: string, subject: string): string {
-    if (!STRUCTURE_ID_PATTERN.test(value)) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        `${subject}は英字で始まる英数字・_・-の1〜${MAX_STRUCTURE_ID_CHARACTERS}文字にしてください。`,
-      );
-    }
-    return value;
-  }
-
-  private normalizeOptionalStructureText(
-    value: string | null | undefined,
-    maximum: number,
-    subject: string,
-  ): string | null {
-    if (value === null || value === undefined) return null;
-    if (value.length > maximum) {
-      throw new RvwError("INVALID_INPUT", `${subject}が長すぎます。`);
-    }
-    return value.trim() || null;
-  }
-
-  private async validateStructureContent(
-    pullRequest: PullRequest,
-    input: StructureContentRequest,
-  ): Promise<Omit<Structure, "id" | "ref" | "pullRequestId" | "createdAt" | "updatedAt">> {
-    await this.assertCommitAvailable(pullRequest, input.sourceOid);
-    const title = this.assertStructureText(
-      input.title,
-      MAX_STRUCTURE_TITLE_CHARACTERS,
-      "Structure title",
-    );
-    const scope = this.assertStructureText(
-      input.scope,
-      MAX_STRUCTURE_SCOPE_CHARACTERS,
-      "Structure scope",
-    );
-    if (input.nodes.length < 1 || input.nodes.length > MAX_STRUCTURE_NODES) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        `Structure Nodeは1〜${MAX_STRUCTURE_NODES}件にしてください。`,
-      );
-    }
-    if (input.edges.length > MAX_STRUCTURE_EDGES) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        `Structure Edgeは${MAX_STRUCTURE_EDGES}件以下にしてください。`,
-      );
-    }
-    const documents = new Map<string, Promise<DocumentContent>>();
-    const nodeIds = new Set<string>();
-    const nodes: StructureNode[] = [];
-    for (const node of input.nodes) {
-      const id = this.assertStructureId(node.id, "Structure Node ID");
-      if (nodeIds.has(id)) {
-        throw new RvwError("INVALID_INPUT", `Structure Node IDが重複しています: ${id}`);
-      }
-      nodeIds.add(id);
-      const label = this.assertStructureText(
-        node.label,
-        MAX_STRUCTURE_LABEL_CHARACTERS,
-        `Structure Node ${id} label`,
-      );
-      const notation = node.notation ?? "plain";
-      if (!STRUCTURE_NODE_NOTATIONS.includes(notation)) {
-        throw new RvwError("INVALID_INPUT", `Structure Node ${id} notationが不正です。`);
-      }
-      nodes.push({
-        id,
-        label,
-        description: this.normalizeOptionalStructureText(
-          node.description,
-          MAX_STRUCTURE_DESCRIPTION_CHARACTERS,
-          `Structure Node ${id} description`,
-        ),
-        kind: this.normalizeOptionalStructureText(
-          node.kind,
-          MAX_STRUCTURE_KIND_CHARACTERS,
-          `Structure Node ${id} kind`,
-        ),
-        notation,
-        anchor: node.anchor
-          ? await this.validateSourceAnchor(
-              pullRequest,
-              input.sourceOid,
-              node.anchor,
-              `Structure Node ${id}`,
-              documents,
-            )
-          : null,
-      });
-    }
-    const edgeIds = new Set<string>();
-    const edges: StructureEdge[] = [];
-    for (const edge of input.edges) {
-      const id = this.assertStructureId(edge.id, "Structure Edge ID");
-      if (edgeIds.has(id)) {
-        throw new RvwError("INVALID_INPUT", `Structure Edge IDが重複しています: ${id}`);
-      }
-      edgeIds.add(id);
-      if (!nodeIds.has(edge.from) || !nodeIds.has(edge.to)) {
-        throw new RvwError(
-          "INVALID_INPUT",
-          `Structure Edge ${id} のendpointが存在しません: ${edge.from} → ${edge.to}`,
-        );
-      }
-      if (typeof edge.directed !== "boolean") {
-        throw new RvwError("INVALID_INPUT", `Structure Edge ${id} のdirectedが必要です。`);
-      }
-      const anchors = edge.anchors ?? [];
-      if (anchors.length > MAX_STRUCTURE_EDGE_ANCHORS) {
-        throw new RvwError(
-          "INVALID_INPUT",
-          `Structure Edge ${id} のanchorは${MAX_STRUCTURE_EDGE_ANCHORS}件以下にしてください。`,
-        );
-      }
-      edges.push({
-        id,
-        from: edge.from,
-        to: edge.to,
-        label: this.assertStructureText(
-          edge.label,
-          MAX_STRUCTURE_LABEL_CHARACTERS,
-          `Structure Edge ${id} label`,
-        ),
-        directed: edge.directed,
-        anchors: await Promise.all(
-          anchors.map((anchor, index) =>
-            this.validateSourceAnchor(
-              pullRequest,
-              input.sourceOid,
-              anchor,
-              `Structure Edge ${id} anchor ${index + 1}`,
-              documents,
-            ),
-          ),
-        ),
-      });
-    }
-    if (typeof input.originNodeId !== "string") {
-      throw new RvwError("INVALID_INPUT", "originNodeIdが必要です。");
-    }
-    const originNodeId = this.assertStructureId(input.originNodeId, "Structure originNodeId");
-    if (!nodeIds.has(originNodeId)) {
-      throw new RvwError("INVALID_INPUT", `originNodeId Nodeが存在しません: ${originNodeId}`);
-    }
-    const originNode = nodes.find((node) => node.id === originNodeId)!;
-    if (originNode.anchor === null) {
-      throw new RvwError("INVALID_INPUT", "Structure origin Nodeにはsource anchorが必要です。");
-    }
-    const neighbors = new Map(nodes.map((node) => [node.id, new Set<string>()]));
-    for (const edge of edges) {
-      neighbors.get(edge.from)!.add(edge.to);
-      neighbors.get(edge.to)!.add(edge.from);
-    }
-    const reached = new Set([originNodeId]);
-    const queue = [originNodeId];
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      for (const neighbor of neighbors.get(current) ?? []) {
-        if (reached.has(neighbor)) continue;
-        reached.add(neighbor);
-        queue.push(neighbor);
-      }
-    }
-    const disconnected = nodes.filter((node) => !reached.has(node.id)).map((node) => node.id);
-    if (disconnected.length > 0) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        `Structureの全Nodeをoriginから辿れる関係graphにしてください: ${disconnected.join(", ")}`,
-      );
-    }
-    const anchorCount =
-      nodes.filter((node) => node.anchor !== null).length +
-      edges.reduce((count, edge) => count + edge.anchors.length, 0);
-    if (anchorCount < 1) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        "Structureにはsource anchorを少なくとも1件含めてください。",
-      );
-    }
-    if (anchorCount > MAX_STRUCTURE_SOURCE_ANCHORS) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        `Structureのsource anchorは合計${MAX_STRUCTURE_SOURCE_ANCHORS}件以下にしてください。`,
-      );
-    }
-    if (input.presentation === undefined) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        "Structure presentationはnullまたはobjectで指定してください。",
-      );
-    }
-    let presentation: StructurePresentation | null = null;
-    if (input.presentation !== null) {
-      if (
-        typeof input.presentation !== "object" ||
-        Array.isArray(input.presentation) ||
-        Object.keys(input.presentation).some(
-          (key) => key !== "thesis" && key !== "startNodeId" && key !== "primaryBackbone",
-        )
-      ) {
-        throw new RvwError("INVALID_INPUT", "Structure presentationが不正です。");
-      }
-      const thesis = this.assertStructurePresentationText(
-        input.presentation.thesis,
-        MAX_STRUCTURE_PRESENTATION_THESIS_CHARACTERS,
-        "Structure presentation thesis",
-      );
-      const startNodeId = this.assertStructureId(
-        input.presentation.startNodeId,
-        "Structure presentation startNodeId",
-      );
-      if (!nodeIds.has(startNodeId)) {
-        throw new RvwError(
-          "INVALID_INPUT",
-          `Structure presentation startNodeIdのNodeが存在しません: ${startNodeId}`,
-        );
-      }
-      let primaryBackbone: StructurePresentation["primaryBackbone"] = null;
-      if (input.presentation.primaryBackbone !== null) {
-        const rawPrimaryBackbone = input.presentation.primaryBackbone;
-        if (
-          typeof rawPrimaryBackbone !== "object" ||
-          Array.isArray(rawPrimaryBackbone) ||
-          Object.keys(rawPrimaryBackbone).some((key) => key !== "edgeIds") ||
-          !Array.isArray(rawPrimaryBackbone.edgeIds) ||
-          rawPrimaryBackbone.edgeIds.length < 1 ||
-          rawPrimaryBackbone.edgeIds.length > MAX_STRUCTURE_PRIMARY_BACKBONE_EDGES
-        ) {
-          throw new RvwError(
-            "INVALID_INPUT",
-            `Structure presentation primaryBackbone.edgeIdsは1〜${MAX_STRUCTURE_PRIMARY_BACKBONE_EDGES}件にしてください。`,
-          );
-        }
-        const edgeById = new Map(edges.map((edge) => [edge.id, edge]));
-        const selectedEdgeIds = new Set<string>();
-        const selectedEdges = rawPrimaryBackbone.edgeIds.map((rawEdgeId) => {
-          const edgeId = this.assertStructureId(
-            rawEdgeId,
-            "Structure presentation primaryBackbone Edge ID",
-          );
-          if (selectedEdgeIds.has(edgeId)) {
-            throw new RvwError(
-              "INVALID_INPUT",
-              `Structure presentation primaryBackboneのEdge IDが重複しています: ${edgeId}`,
-            );
-          }
-          selectedEdgeIds.add(edgeId);
-          const edge = edgeById.get(edgeId);
-          if (edge === undefined) {
-            throw new RvwError(
-              "INVALID_INPUT",
-              `Structure presentation primaryBackboneのEdgeが存在しません: ${edgeId}`,
-            );
-          }
-          return edge;
-        });
-        const primaryBackboneNodeIds = structureBackboneNodeIds(selectedEdges);
-        if (
-          primaryBackboneNodeIds.size < 2 ||
-          primaryBackboneNodeIds.size > MAX_STRUCTURE_PRIMARY_BACKBONE_NODES
-        ) {
-          throw new RvwError(
-            "INVALID_INPUT",
-            `Structure presentation primaryBackboneは2〜${MAX_STRUCTURE_PRIMARY_BACKBONE_NODES}件のNodeを結ぶようにしてください。`,
-          );
-        }
-        if (!primaryBackboneNodeIds.has(startNodeId)) {
-          throw new RvwError(
-            "INVALID_INPUT",
-            "Structure presentation startNodeIdはprimaryBackboneのEdge endpointに含めてください。",
-          );
-        }
-        if (!isStructureBackboneWeaklyConnected(selectedEdges, startNodeId)) {
-          throw new RvwError(
-            "INVALID_INPUT",
-            "Structure presentation primaryBackboneはstartNodeIdから辿れる一つのconnected graphにしてください。",
-          );
-        }
-        primaryBackbone = {
-          edgeIds: canonicalStructureBackboneEdgeIds([...selectedEdgeIds]),
-        };
-      }
-      presentation = {
-        thesis,
-        startNodeId,
-        primaryBackbone,
-      };
-    }
-    const graph = { originNodeId, nodes, edges, presentation };
-    if (Buffer.byteLength(JSON.stringify(graph), "utf8") > MAX_STRUCTURE_PAYLOAD_BYTES) {
-      throw new RvwError(
-        "INVALID_INPUT",
-        `Structure payloadは${MAX_STRUCTURE_PAYLOAD_BYTES} UTF-8 bytes以下にしてください。`,
-      );
-    }
-    return { sourceOid: input.sourceOid, title, scope, ...graph };
-  }
-
-  async publishStructure(input: StructurePublishRequest): Promise<Structure> {
-    if (typeof input.idempotencyKey !== "string") {
-      throw new RvwError("INVALID_INPUT", "idempotencyKeyが必要です。");
-    }
-    assertIdempotencyKey(input.idempotencyKey);
-    const pullRequest = this.resolveStoredPullRequest(input.pullRequest);
-    const content = await this.validateStructureContent(pullRequest, input);
-    const legacyNullPresentationIdempotencyRequestHash =
-      content.presentation === null
-        ? idempotencyRequestHash({
-            operation: "structure.publish",
-            pullRequestId: pullRequest.id,
-            content: {
-              sourceOid: content.sourceOid,
-              title: content.title,
-              scope: content.scope,
-              originNodeId: content.originNodeId,
-              nodes: content.nodes,
-              edges: content.edges,
-            },
-          })
-        : undefined;
-    return await this.writeWithRetainedCommit(pullRequest, content.sourceOid, "Structure", () =>
-      this.database.createStructure({
-        pullRequestId: pullRequest.id,
-        ...content,
-        idempotencyKey: input.idempotencyKey,
-        idempotencyRequestHash: idempotencyRequestHash({
-          operation: "structure.publish",
-          pullRequestId: pullRequest.id,
-          content,
-        }),
-        ...(legacyNullPresentationIdempotencyRequestHash === undefined
-          ? {}
-          : { legacyNullPresentationIdempotencyRequestHash }),
-      }),
-    );
-  }
-
-  async updateStructure(uri: string, input: StructureUpdateRequest): Promise<Structure> {
-    const { pullRequest, structure } = this.getStructureByUri(uri);
-    if (typeof input.expectedUpdatedAt !== "string" || input.expectedUpdatedAt.length === 0) {
-      throw new RvwError("INVALID_INPUT", "expectedUpdatedAtが必要です。");
-    }
-    const content = await this.validateStructureContent(pullRequest, input);
-    return await this.writeWithRetainedCommit(pullRequest, content.sourceOid, "Structure", () =>
-      this.database.updateStructure(structure.id, input.expectedUpdatedAt, content),
-    );
-  }
-
-  getStructureDeletePreview(uri: string): StructureDeletePreview {
-    const { structure } = this.getStructureByUri(uri);
-    return {
-      structure,
-      counts: this.database.getStructureDeleteCounts(structure.id),
-      confirmationRequired: true,
-    };
-  }
-
-  deleteStructureByUri(uri: string, expectedUpdatedAt: string): DeletedStructure {
-    const { structure } = this.getStructureByUri(uri);
-    return this.database.deleteStructure(structure.id, expectedUpdatedAt);
-  }
-
-  deleteStructure(
-    pullRequestId: string,
-    structureId: string,
-    expectedUpdatedAt: string,
-  ): DeletedStructure {
-    this.getStructure(pullRequestId, structureId);
-    return this.database.deleteStructure(structureId, expectedUpdatedAt);
-  }
-
   getWalkthrough(pullRequestId: string, walkthroughId: string): Walkthrough {
     this.getPullRequest(pullRequestId);
     const walkthrough = this.database.getWalkthrough(walkthroughId);
@@ -2729,43 +2075,15 @@ export class RvwService {
         status: 404,
       });
     }
-    const referenceFingerprint = sourceAnchorFingerprint(walkthrough.sourceOid, reference);
-    return await this.resolveSourceAnchor(
-      pullRequest,
-      walkthrough.sourceOid,
-      reference,
-      referenceFingerprint,
-    );
-  }
-
-  async resolveStructureSource(
-    pullRequestId: string,
-    structureId: string,
-    locator: StructureSourceLocator,
-  ): Promise<StructureSourceResolution> {
-    const pullRequest = this.getPullRequest(pullRequestId);
-    const structure = this.getStructure(pullRequestId, structureId);
-    const anchor = structureSourceAnchor(structure, locator);
-    if (!anchor) {
-      throw new RvwError("NOT_FOUND", "Structureの参照元claimが見つかりません。", {
-        status: 404,
-      });
-    }
-    const resolution = await this.resolveSourceAnchor(
-      pullRequest,
-      structure.sourceOid,
-      anchor,
-      sourceAnchorFingerprint(structure.sourceOid, anchor),
-    );
-    return { ...resolution, resolvedAnchor: anchor };
+    return await this.resolveSourceAnchor(pullRequest, walkthrough.sourceOid, reference);
   }
 
   private async resolveSourceAnchor(
     pullRequest: PullRequest,
     sourceOid: string,
     reference: SourceAnchor,
-    referenceFingerprint: string,
   ): Promise<SourceReferenceResolution> {
+    const referenceFingerprint = sourceAnchorFingerprint(sourceOid, reference);
     const sourceDocument = await this.getDocument({
       kind: "repository-file",
       pullRequestId: pullRequest.id,
@@ -3031,7 +2349,7 @@ export class RvwService {
   private async writeWithRetainedCommit<T>(
     pullRequest: PullRequest,
     sourceOid: string,
-    subject: "comment" | "Walkthrough" | "Structure",
+    subject: "comment" | "Walkthrough",
     write: () => T,
   ): Promise<T> {
     const commitRef = await this.git.ensureCommitRef(

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { PROTOCOL_VERSION } from "../../src/shared/constants.js";
 
 const rvwSkill = readFileSync("skills/rvw/SKILL.md", "utf8");
 const watchSkill = readFileSync("skills/rvw-watch-comments/SKILL.md", "utf8");
@@ -8,26 +9,14 @@ const reviewComposeDescription = reviewComposeSkill.match(/^description: (.+)$/m
 const reviewComposeOpenAi = readFileSync("skills/rvw-review-compose/agents/openai.yaml", "utf8");
 const walkthroughSkill = readFileSync("skills/rvw-walkthrough/SKILL.md", "utf8");
 const walkthroughOpenAi = readFileSync("skills/rvw-walkthrough/agents/openai.yaml", "utf8");
-const structureSkill = readFileSync("skills/rvw-structure/SKILL.md", "utf8");
-const structureOpenAi = readFileSync("skills/rvw-structure/agents/openai.yaml", "utf8");
 const reviewComposition = readFileSync(
   "skills/rvw-review-compose/references/review-composition.md",
-  "utf8",
-);
-const structureAuthoring = readFileSync(
-  "skills/rvw-structure/references/structure-authoring.md",
   "utf8",
 );
 const walkthroughAuthoring = readFileSync(
   "skills/rvw-walkthrough/references/walkthrough-authoring.md",
   "utf8",
 );
-const structurePresentationContracts = [
-  structureSkill,
-  structureAuthoring,
-  reviewComposeSkill,
-  reviewComposition,
-];
 
 describe("bundled Skill code-reference guidance", () => {
   it("makes exact code evidence the default for concrete review outcomes", () => {
@@ -40,7 +29,7 @@ describe("bundled Skill code-reference guidance", () => {
       /follow the code\s+evidence defaults above even though no commit was pushed/,
     );
     expect(rvwSkill).toMatch(
-      /Route a Pull Request-wide\s+request for a reading composition to `rvw-review-compose`[\s\S]*`rvw-walkthrough` or\s+`rvw-structure`/,
+      /Route a Pull Request-wide\s+request for a reading composition to `rvw-review-compose`[\s\S]*one bounded explanation to\s+`rvw-walkthrough`/,
     );
   });
 
@@ -74,95 +63,6 @@ describe("bundled Skill code-reference guidance", () => {
     expect(walkthroughAuthoring).toContain("repository root");
   });
 
-  it("keeps Structure authoring code-centered, source-exact, and identity-stable", () => {
-    expect(structureSkill).toMatch(
-      /freely explorable spatial explanation whose complete factual graph remains\s+available/,
-    );
-    expect(structureSkill).toContain("ordered prose and transitions the artifact");
-    expect(structureSkill).toContain("connected exact-relation visual backbone");
-    expect(structureSkill).toContain("12 derived Nodes and 16 Edges");
-    expect(structureSkill).toContain("Do not author backbone layers or stages");
-    expect(structureSkill).toContain("primaryBackbone");
-    expect(structureSkill).not.toContain("primarySpine");
-    expect(structureSkill).toContain("Require `protocolVersion` 8");
-    expect(structureSkill).toContain("`structure.presentation`");
-    expect(structureSkill).toMatch(
-      /Require only the operation capabilities the task uses:[\s\S]*`structure.read` for\s+`get`[\s\S]*`structure.list` for listing or uncertain-publication recovery[\s\S]*`structure.preview` before\s+publish or update/,
-    );
-    expect(structureSkill).toContain("structure.publish");
-    expect(structureSkill).toContain("`structure.preview`");
-    expect(structureSkill).toContain("rvw structure preview --stdin --json");
-    expect(structureSkill).toContain("nonForwardDirectionalLinkRatio >= 0.25");
-    expect(structureSkill).toContain(
-      "Do not implement or invoke a separate Skill-side layout preview",
-    );
-    expect(structureSkill).toContain("Never access SQLite directly");
-    expect(structureSkill).toContain("Preserve IDs");
-    expect(structureSkill).toMatch(
-      /source-led request[\s\S]*concrete PR-relevant behavior[\s\S]*factual origin/,
-    );
-    expect(structureAuthoring).toContain("Explicit directions from the user");
-    expect(structureAuthoring).toContain("one exact `sourceOid`");
-    expect(structureAuthoring).toContain("Never recycle an ID");
-    expect(structureAuthoring).toMatch(/Stop and recommend a\s+Walkthrough/);
-    expect(structureAuthoring).toContain("Do not create giant graphs");
-    expect(structureAuthoring).toContain("factual code entrypoint");
-    expect(structureAuthoring).toContain("unordered exact-membership set");
-    expect(structureAuthoring).toContain("weakly connected");
-    expect(structureAuthoring).toMatch(/Parallel\s+or reciprocal/);
-    expect(structureAuthoring).toContain("Do not author layers or stages");
-    expect(structureAuthoring).toMatch(
-      /runtime entrypoint shared by every file,[\s\S]*contract, configuration,[\s\S]*migration, document, or test/,
-    );
-    expect(structureAuthoring).toContain("around 20 full-width characters or fewer");
-    expect(structureAuthoring).toContain("overlapping or nested Node anchors");
-    expect(structureAuthoring).toContain("static inventory");
-    expect(structureAuthoring).toContain("deprecated compatibility field");
-    expect(structureAuthoring).toContain("Do not set it in new");
-    expect(structureAuthoring).toContain("Do not publish");
-    expect(structureOpenAi).toContain("Manage behavior maps and PR-scoped file maps");
-    expect(structureOpenAi).toContain("read or manage");
-    expect(structureOpenAi).not.toContain("to publish one bounded");
-  });
-
-  it("keeps Structure truth, presentation, rendering, and reviewer session separate", () => {
-    expect(structureAuthoring).toMatch(
-      /factual graph claims, authorial presentation, derived rendering, and reviewer session/,
-    );
-  });
-
-  it("authors a PR file map as a distinct existing-Structure role", () => {
-    expect(structureSkill).toContain("A **PR-scoped file map**");
-    expect(structureSkill).toMatch(
-      /Both roles use the existing Structure shape; do not add a role field, Node kind, notation,[\s\S]*public schema/,
-    );
-    expect(structureAuthoring).toMatch(
-      /One Node means exactly one repository file[\s\S]*Do not split\s+one path across multiple Nodes and do not combine multiple paths in one Node/,
-    );
-    expect(structureAuthoring).toMatch(
-      /Use a file-level anchor by omitting both\s+`startLine` and `endLine`/,
-    );
-    expect(structureAuthoring).toMatch(
-      /changed files plus any unchanged caller, consumer, dependency, type or contract definition,[\s\S]*needed to understand the\s+change/,
-    );
-    expect(structureAuthoring).toMatch(
-      /An import establishes only an import[\s\S]*Do not infer a runtime call, execution\s+order, data flow, state ownership, or dependency injection/,
-    );
-    expect(structureAuthoring).toMatch(
-      /type dependency, runtime dependency, registration, callback invocation,[\s\S]*test verification/,
-    );
-    expect(structureAuthoring).toMatch(
-      /one-file map[\s\S]*one Node and zero Edges[\s\S]*never add a numerical filler dependency/,
-    );
-    expect(structureAuthoring).toMatch(
-      /genuinely independent change areas require separate file maps[\s\S]*synthetic PR Node or a `same PR` Edge/,
-    );
-    expect(structureAuthoring).toMatch(/one exact `sourceOid`[\s\S]*deleted file[\s\S]*rename/);
-    expect(structureAuthoring).toMatch(
-      /file map[\s\S]*origin[\s\S]*need not be a\s+runtime entrypoint shared by every file/,
-    );
-  });
-
   it("defaults meaningful behavior changes to a core Walkthrough without making it a fixed slot", () => {
     expect(reviewComposeSkill).toMatch(
       /For a meaningful behavior change, treat one core Walkthrough as the default[\s\S]*Omit it only when the behavior is so local[\s\S]*rebuttable default, not a mandatory slot/,
@@ -170,90 +70,27 @@ describe("bundled Skill code-reference guidance", () => {
     expect(reviewComposition).toContain(
       "For a meaningful behavior change, begin with a core Walkthrough as the default candidate.",
     );
-    expect(reviewComposition).toMatch(/Do not drop\s+it merely because a file map exists/);
-    expect(reviewComposition).toMatch(/does not turn\s+Walkthrough into a required schema\s+slot/);
-  });
-
-  it("keeps null and start-only presentations honest instead of forcing an organizer", () => {
-    expect(structureAuthoring).toMatch(/Use `null` when the factual graph is clearest/);
-  });
-
-  it("keeps the Structure publish example on the protocol-v6 presentation shape", () => {
-    const exampleSource = structureSkill.match(
-      /rvw structure publish --stdin --json <<'RVW_JSON'\n([\s\S]*?)\nRVW_JSON/,
-    )?.[1];
-    expect(exampleSource).toBeDefined();
-    const example = JSON.parse(exampleSource!) as {
-      presentation: {
-        primaryBackbone: { edgeIds: string[] } | null;
-      };
-    };
-    expect(Object.keys(example.presentation).sort()).toEqual([
-      "primaryBackbone",
-      "startNodeId",
-      "thesis",
-    ]);
-
-    expect(example.presentation).toHaveProperty("primaryBackbone");
-  });
-
-  it("keeps the current Structure contract free of retired grouping semantics", () => {
-    const implementationSpec = readFileSync("docs/implementation-spec.md", "utf8");
-    for (const contract of [...structurePresentationContracts, implementationSpec]) {
-      expect(contract).not.toMatch(/comprehension\s+chunks?|spatial\s+groupings?|claim\/chunk/i);
-      expect(contract).not.toMatch(/new claims or\s+chunks|all three retired ID kinds/i);
-    }
-    expect(structureSkill).toContain("both retired ID kinds");
-    expect(structureAuthoring).toContain("both retired ID kinds");
-    expect(implementationSpec).toContain("relation / backboneをsemanticに渡し");
-  });
-
-  it("contains no obsolete linear-spine or ordered-Region authoring contract", () => {
-    for (const contract of structurePresentationContracts) {
-      expect(contract).not.toContain("primarySpine");
-      expect(contract).not.toMatch(/regions?/i);
-    }
+    expect(reviewComposition).toMatch(/Omit it when\s+the relevant code is already clearer/);
   });
 });
 
 describe("rvw review composition contract", () => {
-  it("requires a file map for PR-wide composition while keeping every other surface adaptive", () => {
+  it("allows direct code reading alone even for the whole PR", () => {
     expect(reviewComposeDescription).toContain("Pull Request or explicit review subject");
     expect(reviewComposeDescription).toContain("direct code reading");
     expect(reviewComposeDescription).toContain("overall review composition");
-    expect(reviewComposeDescription).toContain("always include a PR-scoped file map");
     expect(reviewComposeSkill).toContain("This Skill owns PR-wide composition");
     expect(reviewComposeSkill).toContain("minimizes the reviewer's total comprehension cost");
-    expect(reviewComposeSkill).toContain('"minimum useful" never means "fewest Artifacts."');
-    expect(reviewComposition).toMatch(
-      /Two independently useful surfaces can\s+beat one overloaded surface; zero can beat both for an explicitly bounded local question/,
-    );
-    expect(reviewComposeSkill).toMatch(
-      /A PR-wide\s+composition is the exception: it always includes at least one PR-scoped file-map Structure/,
-    );
-    expect(reviewComposition).toMatch(
-      /Every PR-wide composition includes at least one file-map Structure[\s\S]*presence in the composition, not a fixed Artifact count, invocation order, or reading order/,
-    );
+    expect(reviewComposeSkill).toContain("A whole Pull Request may need zero Walkthroughs");
     expect(reviewComposeSkill).toContain(
       "Direct the reviewer to code without creating an Artifact",
     );
-    expect(reviewComposeSkill).toContain("Never require a Walkthrough and Structure as a pair");
     expect(reviewComposeSkill).toContain("Never require an overview Artifact");
-    expect(reviewComposition).toContain("The required file map is not a first step");
-    expect(reviewComposition).toMatch(
-      /Never instantiate Overview, State, Flow, Error, Test, and\s+Structure as fixed slots/,
-    );
-    expect(reviewComposeSkill).toMatch(
-      /single-file\s+change still has a one-Node file map and needs no invented Edge/,
-    );
-    expect(reviewComposeSkill).toMatch(
-      /explicitly bounded subject may need one Walkthrough, one behavior Structure, or no Artifact/,
-    );
-    expect(reviewComposeSkill).toContain("it is never a fixed three-Artifact template");
-    expect(reviewComposeOpenAi).toContain("Compose a PR file map and adaptive review paths");
-    expect(reviewComposeOpenAi).toContain("recommend its required PR-scoped map of relevant code");
+    expect(reviewComposition).toContain("Direct reading alone can cover a whole Pull Request");
+    expect(reviewComposition).toContain("give exact locations and the questions they answer");
+    expect(reviewComposeOpenAi).toContain("Choose Walkthroughs or direct code reading");
     expect(reviewComposeOpenAi).toContain(
-      "produce Artifacts only when I explicitly request production",
+      "Produce Walkthroughs only when I explicitly request production",
     );
   });
 
@@ -272,9 +109,6 @@ describe("rvw review composition contract", () => {
     );
     expect(reviewComposition).toContain("When intent is ambiguous, recommend without mutation");
     expect(reviewComposition).toContain("must not fabricate Artifact URIs");
-    expect(reviewComposition).toMatch(
-      /required PR-wide file map[\s\S]*read-only[\s\S]*explicitly unproduced brief/,
-    );
   });
 
   it("lets an unavailable transport diagnostic override contextual URI reads", () => {
@@ -289,32 +123,24 @@ describe("rvw review composition contract", () => {
     );
   });
 
-  it("calibrates optional surfaces without turning the required map into a fixed template", () => {
-    expect(reviewComposition).toContain(
-      "Use these shape checks as counterexamples, not a template or required scenario list",
-    );
-    expect(reviewComposition).toMatch(
-      /linear request → service → repository route[\s\S]*causal transitions[\s\S]*which callers use a contract/,
-    );
-    expect(reviewComposition).toMatch(
-      /cross-cutting lifecycle[\s\S]*each answers a useful question on\s+its own[\s\S]*one inseparable ordering invariant/,
+  it("keeps relationship questions in source-grounded HTML even without an execution sequence", () => {
+    expect(reviewComposeSkill).toMatch(
+      /relationship question[\s\S]*static HTML\s+table or diagram with nearby `rvw-ref:` links/,
     );
     expect(reviewComposition).toContain(
-      "A local guard, calculation, or code question remains direct reading",
+      "Link each action to its implementation, even outside the diff",
     );
-    expect(reviewComposition).toMatch(
-      /explicitly bounded local subject may legitimately produce zero, one, or several Artifacts/,
-    );
-    expect(reviewComposition).toMatch(
-      /PR-wide composition produces one or more file maps and only the additional Artifacts justified/,
-    );
-    expect(reviewComposition).toMatch(
-      /user-requested spatial emphasis[\s\S]*does not turn a temporal explanation into a Structure/,
-    );
+    expect(walkthroughSkill).toMatch(/a table or\s+diagram can be the entire explanation/);
+    expect(walkthroughSkill).toContain("No execution sequence is required");
+    expect(walkthroughAuthoring).toContain("An import alone does not prove a runtime call");
+    expect(walkthroughAuthoring).toContain("Never label an indirect dependency as direct");
+    expect(walkthroughAuthoring).toMatch(/static HTML table[\s\S]*`rvw-ref:`/);
   });
 
-  it("preflights protocol v8 before delegating an Artifact operation", () => {
-    expect(reviewComposeSkill).toContain("Require `protocolVersion` 8");
+  it("preflights the CLI protocol before delegating an Artifact operation", () => {
+    for (const skill of [rvwSkill, watchSkill, walkthroughSkill, reviewComposeSkill]) {
+      expect(skill).toContain("Require `protocolVersion` " + PROTOCOL_VERSION);
+    }
     expect(reviewComposeSkill).toMatch(
       /Immediately\s+before every producer invocation, including contextual discovery or a current-value read, require\s+only the capabilities that invocation actually uses/,
     );
@@ -355,10 +181,10 @@ describe("rvw review composition contract", () => {
       "Candidate bounded understanding units are internal reasoning",
     );
     expect(reviewComposeSkill).toMatch(
-      /The role and brief are authoring context, not public JSON,[\s\S]*rvw schema/,
+      /The brief is temporary\s+authoring context[\s\S]*Do not add it to the rvw schema or public JSON/,
     );
     expect(reviewComposition).toContain("Use a flexible note, not a public form");
-    expect(reviewComposition).toContain("The examples below are prompts rather than a CLI schema");
+    expect(reviewComposition).toContain("The example below illustrates the handoff");
     expect(reviewComposition).toContain("as a coverage checklist for the Pull Request");
     expect(reviewComposeSkill).toContain("Do not create a Review Set");
     expect(reviewComposeSkill).toContain("database row, migration, CLI");
@@ -384,30 +210,21 @@ describe("rvw review composition contract", () => {
     expect(reviewComposition).toContain("never SQLite, internal file paths, remembered URIs");
   });
 
-  it("delegates to canonical producer Skills through the current host", () => {
+  it("delegates to the Walkthrough producer through the current host", () => {
     expect(reviewComposeSkill).toMatch(/current\s+host's native Skill mechanism/);
     expect(reviewComposeSkill).toContain("`rvw-walkthrough` for one Walkthrough brief");
-    expect(reviewComposeSkill).toContain(
-      "`rvw-structure` for one file-map or behavior Structure brief",
-    );
     expect(reviewComposeSkill).toContain("unavailable or disabled in the current session");
     expect(reviewComposeSkill).toContain("available Skill inventory");
     expect(reviewComposeSkill).toContain("Skill with the Skill tool");
     expect(reviewComposeSkill).toContain("load the full producer instructions");
     expect(reviewComposeSkill).toMatch(/stop before any\s+Artifact operation/);
     expect(reviewComposeSkill).not.toContain("$rvw-walkthrough");
-    expect(reviewComposeSkill).not.toContain("$rvw-structure");
   });
 
-  it("briefs the three surfaces by distinct questions and recomposes sequentially", () => {
-    expect(reviewComposeSkill).toMatch(
-      /explicit role \(`walkthrough`, `file-map Structure`, or `behavior Structure`\)/,
-    );
+  it("keeps Walkthrough questions distinct and recomposes sequentially", () => {
     expect(reviewComposeSkill).toMatch(
       /verified facts and terminology it should share[\s\S]*which question or\s+explanation another surface already owns/,
     );
-    expect(reviewComposition).toContain("role: structure:file-map");
-    expect(reviewComposition).toContain("role: structure:behavior");
     expect(reviewComposition).toContain("diagramQuestion:");
     expect(reviewComposition).toContain("diagramCandidate:");
     expect(reviewComposition).toContain("doNotDuplicate:");
@@ -415,21 +232,16 @@ describe("rvw review composition contract", () => {
     expect(reviewComposeSkill).toMatch(
       /After each producer result,[\s\S]*re-evaluate every unpublished brief/,
     );
-    expect(reviewComposeSkill).toMatch(
-      /required file map does not force investigation order, producer invocation order, or human reading\s+order/,
-    );
+    expect(reviewComposition).toContain("The reviewer can read explanations in any order");
   });
 
-  it("reports reuse, exclusions, direct-code work, and an unmet mandatory map honestly", () => {
-    expect(reviewComposeSkill).toMatch(
-      /Prefer a still-valid same-subject map at\s+the selected source, then an authorized\s+in-place update, over a duplicate publication/,
+  it("reports reuse, exclusions, direct reading, and production failures", () => {
+    expect(reviewComposeSkill).toContain("Reuse a still-valid same-subject Walkthrough");
+    expect(reviewComposeSkill).toContain(
+      "deliberate exclusions, and what remains for direct code reading",
     );
-    expect(reviewComposeSkill).toMatch(
-      /what each file map includes, what it deliberately excludes, and what remains for direct code reading/,
-    );
-    expect(reviewComposeSkill).toMatch(
-      /any required file map that remains unmet,[\s\S]*Never fabricate a Node, Edge, anchor, or URI/,
-    );
+    expect(reviewComposeSkill).toContain("when production could not complete and why");
+    expect(reviewComposeSkill).toContain("Never fabricate a URI");
   });
 
   it("separates authoring bounds from implementation claims to verify", () => {
@@ -438,7 +250,7 @@ describe("rvw review composition contract", () => {
       /Pass the subject, review question, purpose or behavior boundary, scope, inclusions, exclusions, and\s+emphasis as authoring authority/,
     );
     expect(reviewComposeSkill).toMatch(
-      /Pass `mustEstablish`, a suggested origin, relationship, invariant,[\s\S]*claims to verify independently in committed source and tests/,
+      /Pass `mustEstablish`, a suggested relationship, invariant,[\s\S]*claims to verify independently in committed source and tests/,
     );
     expect(reviewComposition).toContain("Authority over the question is not proof of its answer");
     expect(reviewComposition).toMatch(
@@ -447,22 +259,11 @@ describe("rvw review composition contract", () => {
     expect(reviewComposition).toMatch(
       /Verifying that an\s+anchor exists and its range is valid does not by itself verify the semantic claim/,
     );
-    expect(reviewComposeSkill).toMatch(/connected\s+exact-relation visual backbone/);
-    expect(reviewComposeSkill).toMatch(
-      /requested backbone must be connected and include the start/,
-    );
-    expect(reviewComposeSkill).toMatch(
-      /suggested factual origin[\s\S]*separate claim to verify[\s\S]*not\s+automatically the attention start/,
-    );
-    expect(reviewComposeSkill).toContain("Do not request authored layers or stages");
-    expect(reviewComposition).toContain("`primaryBackbone: null`");
-    expect(reviewComposition).toMatch(/new Structure, describe presentation semantically/);
   });
 });
 
 describe("rvw Walkthrough mental-model and diagram contract", () => {
-  // These are instruction wiring checks, not evidence of reader comprehension. The content
-  // comparison and fresh-reader assessment are recorded in docs/review-composition-evaluation.md.
+  // These checks verify the published instructions, not reader comprehension.
   it("keeps the authoring defaults reachable from the producer", () => {
     expect(walkthroughSkill).toContain("(references/walkthrough-authoring.md)");
     expect(walkthroughAuthoring).toContain("defaults for choices that explicit instructions");
@@ -534,62 +335,31 @@ describe("rvw Walkthrough mental-model and diagram contract", () => {
 
 describe("single-Artifact producer composition boundary", () => {
   it("treats upstream authoring bounds as authority without expanding to the Pull Request", () => {
-    for (const producer of [walkthroughSkill, structureSkill]) {
-      expect(producer).toContain("at most one");
-      expect(producer).toMatch(/subject,\s+review\s+question/);
-      expect(producer).toContain("inclusions, exclusions");
-      expect(producer).toContain("emphasis");
-      expect(producer).toMatch(/Inspect broader Pull\s+Request context only/);
-      expect(producer).toMatch(/Pull Request's\s+Artifact count/);
-      expect(producer).toMatch(/Walkthrough\s+\/ Structure mix/);
-      expect(producer).toMatch(/publish\s+companion Artifacts/);
-      expect(producer).toContain("Standalone");
-    }
+    expect(walkthroughSkill).toContain("at most one");
+    expect(walkthroughSkill).toMatch(/subject,\s+review\s+question/);
+    expect(walkthroughSkill).toContain("inclusions, exclusions");
+    expect(walkthroughSkill).toContain("emphasis");
+    expect(walkthroughSkill).toMatch(/Inspect broader Pull\s+Request context only/);
+    expect(walkthroughSkill).toMatch(/Pull Request's\s+Artifact count/);
+    expect(walkthroughSkill).toMatch(/publish\s+companion Artifacts/);
+    expect(walkthroughSkill).toContain("Standalone");
     expect(walkthroughSkill).toMatch(
       /Do not broaden\s+the Walkthrough to cover the whole Pull Request/,
     );
-    expect(structureSkill).toMatch(/do not publish separate Structures\s+autonomously/);
-    expect(structureAuthoring).not.toContain("yields separate Structures");
-    expect(structureAuthoring).not.toContain("author that behavior as a separate Structure");
   });
 
   it("independently verifies upstream claims instead of treating them as facts", () => {
-    for (const producer of [walkthroughSkill, structureSkill]) {
-      expect(producer).toContain("`mustEstablish`");
-      expect(producer).toMatch(/claims? to verify independently\s+in committed source and tests/);
-      expect(producer).toMatch(
-        /essential claim[\s\S]*unsupported or contradicted[\s\S]*do not\s+publish/,
-      );
-      expect(producer).toMatch(/report the conflict to the requester or upstream composer/);
-    }
+    expect(walkthroughSkill).toContain("`mustEstablish`");
+    expect(walkthroughSkill).toMatch(
+      /claims? to verify independently\s+in committed source and tests/,
+    );
+    expect(walkthroughSkill).toMatch(
+      /essential claim[\s\S]*unsupported or contradicted[\s\S]*do not\s+publish/,
+    );
+    expect(walkthroughSkill).toMatch(/report the conflict to the requester or upstream composer/);
     expect(walkthroughSkill).toContain("a valid path or line range alone does not prove");
-    expect(structureSkill).toContain("do not mistake a valid anchor for semantic proof");
     expect(walkthroughAuthoring).toContain(
       "Never treat the caller's conclusion as its own evidence",
-    );
-    expect(structureAuthoring).toContain("Never treat the caller's conclusion as");
-    expect(structureAuthoring).toContain("subject authority alone cannot establish it");
-    expect(structureAuthoring).not.toContain("or explicit subject authority");
-    expect(structureAuthoring).not.toMatch(
-      /concept is explicitly established by the authority\s+inputs/,
-    );
-  });
-
-  it("retains each producer's local representation rejection boundary", () => {
-    expect(walkthroughSkill).toMatch(
-      /no useful ordered reading path[\s\S]*stop without publishing[\s\S]*recommend `rvw-structure`/,
-    );
-    expect(structureSkill).toMatch(
-      /required reading[\s\S]*stop without publishing[\s\S]*recommend `rvw-walkthrough`/,
-    );
-    expect(structureSkill).toMatch(
-      /no defensible factual entrypoint[\s\S]*generic static architecture,[\s\S]*do not publish a Structure/,
-    );
-    expect(structureSkill).toMatch(
-      /file map[\s\S]*specific Pull Request or declared\s+change scope[\s\S]*may not become a repository-wide architecture diagram/,
-    );
-    expect(walkthroughAuthoring).toContain(
-      "The subject is genuinely clearer as an ordered path; otherwise no Walkthrough was published",
     );
   });
 });

@@ -26,7 +26,7 @@ cross an exclusion, do not publish it; return the conflict to the requester or u
 Honor partial directions for the parts they cover and use this guide for the rest. Add minimal context when an instruction would otherwise leave the Walkthrough unintelligible, but do not substitute a different goal.
 
 This guide governs one Walkthrough, not the Pull Request's Artifact composition. Use broader PR context
-as evidence without claiming PR-wide coverage, choosing an Artifact count or type mix,
+as evidence without claiming PR-wide coverage, choosing an Artifact count,
 or publishing a companion Artifact. If a bounded brief conflicts with the representation or cannot be
 made understandable inside its exclusions, return the conflict to the requester or upstream composer.
 
@@ -41,9 +41,12 @@ When the requested subject is a standalone architecture, flow, or surrounding-co
 
 ## Build the default reading path
 
+For a question about relationships, use the guidance below on showing dependencies directly. The
+steps about following a case apply only when the question involves a process or change of state.
+
 1. **Establish local footing.** Use the supplied question without recentering on the whole PR. Assume
    general programming and stack knowledge, but no local vocabulary, state model, or prior reading of
-   the PR body, file map, or other Artifacts. Before the first code reference, give enough context that
+   the PR body or other Artifacts. Before the first code reference, give enough context that
    the reader can explain what mechanism this is, what situation is being considered, and what the
    code check will establish. Introduce a term where it is needed. Investigate missing context in
    source and available PR information; do not invent business intent or demand a large introduction.
@@ -94,6 +97,19 @@ leave that judgment open. Concrete explanation need not be a line-by-line transl
 - For a test-centered change, connect the behavior asserted by the test to the implementation rather
   than walking through test files alone.
 
+## Explain a relationship without inventing an execution order
+
+Start with one specific question, such as which code preserves a draft across redraws and which code
+can clear it. In a static HTML table, give each responsibility a short description and link the
+operation that implements it with `rvw-ref:`. A small inline SVG diagram can show shared consumers
+or dependencies with the supporting links next to it. A concise table can stand alone. Include
+unchanged callers or tests when they establish the answer. Omit incidental files.
+
+Verify each relationship in the selected commit. An import alone does not prove a runtime call.
+Distinguish type use, registration, callback invocation, state ownership, and test assertions.
+If an intermediate component matters, show the handoff. Never label an indirect dependency as direct
+or infer execution order from the placement of rows or arrows.
+
 ## Deepen at real boundaries
 
 Vary a condition of the established case when explaining failure, retry, re-entry, cancellation,
@@ -110,6 +126,10 @@ available source and execution evidence. Likewise distinguish stated intent, sou
 necessary inference, and unknown intent or behavior.
 
 ## Choose a visual format
+
+For new Walkthroughs, use static HTML, CSS, or inline SVG within the single `html-preview` fence.
+Do not embed Mermaid syntax there. The following Mermaid guidance applies when maintaining existing
+Markdown Walkthroughs.
 
 Use Mermaid as a standard explanatory tool when several relationships, actors, states, conditions,
 branches, interactions, or lifecycle transitions would otherwise have to be reconstructed in working
@@ -174,7 +194,9 @@ Bindings apply across the whole Walkthrough: if multiple Mermaid fences reuse on
 match opens the same reference. Reuse an ID only when sharing that reference is intentional. Use
 distinct IDs such as `orderDb` and `analyticsDb` when similar elements should open different references.
 
-Use one full-document `html-preview` fence by default for new Walkthroughs. Write static HTML/CSS,
+### New HTML Walkthroughs
+
+Use one full-document `html-preview` fence for new Walkthroughs. Write static HTML/CSS,
 with prose, tables, cards, and inline SVG where they help explain the subject. For new HTML documents,
 apply the diagram guidance as semantic HTML/CSS or inline SVG with nearby code links; Mermaid
 fences and diagram bindings remain available for existing Markdown documents. The fence is the
@@ -338,11 +360,11 @@ Use this checklist internally; do not reproduce it mechanically in the Walkthrou
 - [ ] Supplied inclusions, exclusions, and emphasis were preserved; `mustEstablish` claims were verified
       rather than assumed or forced.
 - [ ] Adjacent subjects were reported to the caller rather than turned into companion Artifacts.
-- [ ] The subject is genuinely clearer as an ordered path; otherwise no Walkthrough was published.
+- [ ] For a relationship question, the explanation identifies each relevant responsibility and links its evidence.
 - [ ] The requested subject or change center can be stated briefly without unsupported intent.
 - [ ] Before the first code link, a new reader can explain the mechanism, situation, and reason for
       checking that code without reading another Artifact or the PR body.
-- [ ] The order builds a mental model rather than mirroring file or diff order.
+- [ ] The organization reflects the question being answered.
 - [ ] For a behavioral path, the same case remains identifiable across transformations, saved state,
       later reads, and async handoffs; each stop explains what changed and why the next code matters.
 - [ ] For a conceptual path, the comparison or dependency between stops is explicit without a forced
@@ -358,7 +380,7 @@ Use this checklist internally; do not reproduce it mechanically in the Walkthrou
 - [ ] Bindable node-like elements use exact supported source IDs, while passive messages, transitions,
       and relations have nearby `rvw-ref:` evidence when they carry important claims.
 - [ ] The output is an orientation path, not an AI review, approval plan, or completeness claim.
-- [ ] At the endpoint, changing one condition lets the reader identify a likely divergence and code
+- [ ] For a behavior, changing one condition lets the reader identify a likely divergence and code
       to inspect; a generic instruction to explore more does not suffice.
 - [ ] Every file, symbol, range, link, and binding is real and valid at the selected commit.
 - [ ] Any HTML preview is static, network-free, readable in its intended palette at supported widths, pretty-printed, and presents the complete new Walkthrough.

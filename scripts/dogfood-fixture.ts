@@ -36,7 +36,6 @@ export interface DogfoodFixture {
   pullRequest: PullRequest;
   comments: ReviewComment[];
   walkthroughs: Walkthrough[];
-  structures: [];
   repositoryEntriesAt(oid: string): TreeEntry[];
   repositoryDocumentAt(oid: string, filePath: string): RepositoryDocumentSnapshot;
   changedFiles(oldOid: string, newOid: string): ChangedFile[];
@@ -738,7 +737,6 @@ export function createDogfoodFixture(
     },
     comments,
     walkthroughs,
-    structures: [],
     repositoryEntriesAt,
     repositoryDocumentAt,
     changedFiles,

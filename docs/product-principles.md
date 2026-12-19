@@ -20,7 +20,7 @@ Agentが実装
     ↓
 Git commit / GitHub Pull Request
     ↓
-Agentが任意で実装Walkthrough / Structureを提示
+Agentが必要に応じてWalkthroughを提示
     ↓
 rvwで意図・説明・変更・結果のrepositoryを読む
     ↓
@@ -61,9 +61,9 @@ Commentは特定modelやsessionへ結び付いたchat messageではなくreview 
 別のAI session stateを作らない。
 viewerはAgentを起動せず、codeを編集せず、testを実行せず、actionをautonomous loopへ隠さない。
 
-### Agentの説明と関係mapはnavigation命令ではなく、検証可能なindexにする
+### Agentの説明をコードで検証できるようにする
 
-Agentが実装やarchitectureを説明する場合、成立を保証するsource anchor付きcode referenceとdiagramを提示できる。
+Agentは実装や設計を説明するとき、根拠となるコミット上のファイルや行を参照できる。
 ただしAgentはbrowser、active tab、scroll位置を操作しない。どのclaimをいつ確認するかは人間が選び、
 説明tabを残したまま最新HEAD上の対応codeを開き、確実に追跡できない場合だけ明示されたanchor sourceへ戻る。
 必要なら人間が二ペインへ並べ、説明とcodeやcallerとdefinitionを
@@ -74,48 +74,14 @@ Agentが実装やarchitectureを説明する場合、成立を保証するsource
 まま改善できるが、独自の版履歴は作らない。不要になった説明とそこだけに属するfeedbackは、明示確認後に
 削除できる。
 
-Walkthroughは、順序とprose自体がartifactである意図的な読解pathである。具体的な状況や問いと最初の
-code入口から始め、小さな説明または図を得てsourceで確かめ、局所的なmental modelを更新し、次に確認する
-問いへ進む。複数の主体、状態、条件、順序、分岐を文章だけから再構成させる場合は、Mermaidを標準的な
-説明手段としてその必要地点へ置く。flowchartは分岐、state diagramはstateとtransition、sequence diagramは
-主体間interactionと時間順というように、図法は答える問いから選ぶ。図もAgentのclaimであり、矢印、状態、
-順序をsourceより整ったモデルへ美化しない。小さな局所変更では図を作らない判断も同じく正当である。
+Walkthroughは一つの問いを扱う。処理の流れを確かめるなら、具体的な入力が変換され、保存され、
+読み出されるまでを追う。依存関係や責務を確かめるなら、どのコードが状態を所有し、どこから読み書き
+されるかを表や図で示す。実行順に意味がなければ順序を付けない。いずれも説明のそばにコード参照を置き、
+読者が関心のある箇所から検証できるようにする。
 
-Structureは、PRに関係するboundedなbehaviorまたはreview questionを、stableな全体像とfocus-relativeな
-局所lensの間で往復できるspatial explanationである。通常Structureはfactualなcode entrypointから依存、
-contract、side effectへ辿る。PR全体のdefault compositionはこれとは別に、実在fileを1 Nodeずつ表し、
-その変更を理解するためのfile responsibilityとsource-verifiableなfile間dependencyを示すStructureを必ず持つ。
-このファイル地図は変更file一覧でもrepository全体のarchitecture inventoryでもなく、codeを読んだ途中で
-「いまの責務はどこに位置するか」へ戻るための土台である。最初に暗記するoverviewでも、mandatoryな
-reading orderでもない。Agentはsubject、scope、roleに応じたorigin、stableなNode / Edge ID、exact source
-anchorに加え、必要ならthesis、authorial start、optionalなconnected exact-Edge primary backboneをauthorial semanticsとして提示できる。
-これは座標、importance layer、一本道のstepperではない。座標、focus hop、navigation history、pan、zoom、manual
-positionは人間の一時的なreading stateに留める。表示範囲を1-hop / 2-hopへ明示的に絞ることはでき、Homeは
-authorial start（nullならorigin）のexact 1-hopへ戻る。complete extentはminimap / All / Fitで回収できる。高次数になるsubjectはscopeを分ける。PRで検証するbehaviorに接地しない
-静的なarchitecture／責務inventoryは扱わない。PR-scopedなファイル地図だけが、この一般的なinventory拒否の
-限定されたauthoring用途である。Structureも独自の履歴やsemantic truthを持たず、claimを
-検証する正本はGitである。
-
-Structureはneutralなgraph viewerではなく、Walkthroughやcode readingで形成したmental modelを、変更された
-behaviorを成立させる責務とrelationへ位置付け直すreading surfaceである。factual graph、authorial presentation、
-derived rendering、ephemeral reviewer sessionを混ぜない。presentationがあればviewerはauthorial start、optionalな
-2〜12 Node / 1〜16 Edgeのconnected exact-relation backboneをGuide cueとcanonical mapへ反映する。backboneがspatial organizerとして存在する場合だけbase mapへ
-反映し、start-only presentationと`null`はfactsとentrypointから同じtopology projectionを作る。start-onlyでも
-意味のあるthesis、attention start、新規sessionのfocus、exportは失わない。
-primary backboneはこの説明で先に掴む一つのconnectedなexact-relation coreを表し、path、fan-out、convergence、
-reciprocal relationを一本道へ歪めない。array順、runtime順、Edge方向、project全体でのarchitectural importance、
-completeness、review conclusionは主張しない。長いbackboneはderivedなdistance bandを保ったまま決定的な複数行へ
-折り返してよい。そのrowやlayerはauthorが与える意味論ではなく、全体像を読める面へ収めるrenderer detailである。
-人間は同じ空間をHome、局所focus、exact source、再俯瞰の間で
-往復し、全Node / Edgeとsourceを自由に検証できる。backbone membershipという固定されたauthorial salience、focusからの
-hop数という一時的なreviewer attentionは別のvisual channelで表す。Home / Back / Allへ
-戻ることで局所で確かめたことを同じ全体像へ位置付け直す。全体を自動で一画面へ詰め込まず、読めないscaleでは
-secondary detailを省略しても、その存在、件数、inspect方法を隠さない。viewer由来のgeometry、route、semantic zoom、
-人間のmanual layout geometryとreviewer sessionはStructureのclaimではない。
-derived routeはartifact semanticsではないが、relationのsource / targetへvisible boundary portで接続し、distinctな
-visible relationが実質的な区間で同一またはほぼ同一のcorridorを通る場合は別laneとして追跡可能にする。parallel /
-reciprocal relationは必ずこの対象に含む。normal detailのrelation labelはNodeにも相互にも重ねず、inline配置が
-成立しなければleader付きの退避位置を使う。
+PR全体を扱うときも、コードを直接読むほうが分かりやすければ、読む場所と理由だけを示す。
+説明の数や読む順番は固定しない。説明を分けるときは、読み手が同じ前提を何度も組み立て直さずに
+済むか、重要な依存や条件が見えなくならないかを確かめる。
 
 ### 実装が変わってもorientationを保つ
 

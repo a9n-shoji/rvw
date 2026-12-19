@@ -6,19 +6,9 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { servePdfAssets } from "../../src/server/pdf-assets.ts";
 import { securityHeaders } from "../../src/server/security-headers.ts";
-import {
-  createContractStructures,
-  fullStackRepositoryPaths,
-} from "../fixtures/contract/contract-structures.mjs";
 import { installFixtureLifecycle } from "../fixtures/fixture-lifecycle.mjs";
-import {
-  createLongStressDocument,
-  createStructureStressFixture,
-} from "../fixtures/stress/stress-fixture.ts";
-import {
-  sourceAnchorFingerprint,
-  structureSourceAnchor,
-} from "../../src/domain/source-reference.ts";
+import { createLongStressDocument } from "../fixtures/stress/stress-fixture.ts";
+import { sourceAnchorFingerprint } from "../../src/domain/source-reference.ts";
 import { resolveE2eViewerPort } from "./viewer-port.ts";
 import {
   walkthroughRepositoryPaths,
@@ -59,9 +49,6 @@ const comments = repositoryFixture ? structuredClone(repositoryFixture.comments)
 const activeWalkthroughs = repositoryFixture
   ? structuredClone(repositoryFixture.walkthroughs)
   : structuredClone(walkthroughs);
-const activeStructures = repositoryFixture
-  ? structuredClone(repositoryFixture.structures ?? [])
-  : createContractStructures({ pullRequestId, baseOid, firstHead });
 const longStressDocument = createLongStressDocument();
 const archivedPullRequests = new Map();
 let changeSequence = 0;
@@ -70,7 +57,6 @@ const revisions = {
   pullRequestContent: 0,
   comments: 0,
   walkthroughs: 0,
-  structures: 0,
   githubArtifacts: 0,
 };
 function bump(...domains) {
@@ -354,7 +340,6 @@ function repositoryPathsAt(oid) {
       "large.txt",
       "src/fixture.ts",
       "src/viewport-anchor.ts",
-      "src/edge-only-evidence.ts",
       "stress/long-document.txt",
       ...(oid === secondHead ? ["src/new.ts"] : ["src/removed.ts"]),
       "assets/modified.png",
@@ -366,7 +351,6 @@ function repositoryPathsAt(oid) {
         : []),
       ...(oid === baseOid ? [] : ["assets/added.png", "assets/new-name.png", "docs/hybrid.md"]),
       ...walkthroughRepositoryPaths,
-      ...fullStackRepositoryPaths,
     ]),
   ];
 }
@@ -669,7 +653,6 @@ app.get("/api/pull-requests", (context) => {
     unresolvedCommentCount: comments.filter((comment) => comment.resolvedAt === null).length,
     resolvedCommentCount: comments.filter((comment) => comment.resolvedAt !== null).length,
     walkthroughCount: activeWalkthroughs.length,
-    structureCount: activeStructures.length,
   };
   const paginatedItems = Array.from({ length: 50 }, (_, index) => ({
     pullRequestId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
@@ -685,7 +668,6 @@ app.get("/api/pull-requests", (context) => {
     unresolvedCommentCount: 0,
     resolvedCommentCount: 0,
     walkthroughCount: 0,
-    structureCount: 0,
   }));
   const statusFixtureItems = repositoryFixture
     ? [
@@ -703,7 +685,6 @@ app.get("/api/pull-requests", (context) => {
           unresolvedCommentCount: 1,
           resolvedCommentCount: 0,
           walkthroughCount: 1,
-          structureCount: 1,
         },
         {
           pullRequestId,
@@ -719,7 +700,6 @@ app.get("/api/pull-requests", (context) => {
           unresolvedCommentCount: 2,
           resolvedCommentCount: 1,
           walkthroughCount: 1,
-          structureCount: 0,
         },
         {
           pullRequestId,
@@ -735,7 +715,6 @@ app.get("/api/pull-requests", (context) => {
           unresolvedCommentCount: 2,
           resolvedCommentCount: 3,
           walkthroughCount: 0,
-          structureCount: 0,
         },
         {
           pullRequestId,
@@ -751,7 +730,6 @@ app.get("/api/pull-requests", (context) => {
           unresolvedCommentCount: 0,
           resolvedCommentCount: 8,
           walkthroughCount: 2,
-          structureCount: 1,
         },
       ]
     : [
@@ -773,7 +751,6 @@ app.get("/api/pull-requests", (context) => {
           unresolvedCommentCount: 3,
           resolvedCommentCount: 5,
           walkthroughCount: 2,
-          structureCount: 1,
         },
       ];
   const allItems = pullRequestListEmpty
@@ -972,27 +949,6 @@ app.get("/api/pull-requests/:id/changed-files", (context) => {
       similarity: null,
       oldPath: null,
       newPath: "src/infrastructure/events/postgres-outbox.ts",
-    },
-    {
-      kind: "modified",
-      status: "M",
-      similarity: null,
-      oldPath: "src/http/routes/order-detail.ts",
-      newPath: "src/http/routes/order-detail.ts",
-    },
-    {
-      kind: "modified",
-      status: "M",
-      similarity: null,
-      oldPath: "src/shared/contracts/order-detail.ts",
-      newPath: "src/shared/contracts/order-detail.ts",
-    },
-    {
-      kind: "added",
-      status: "A",
-      similarity: null,
-      oldPath: null,
-      newPath: "src/frontend/orders/OrderDetailPage.tsx",
     },
     {
       kind: "modified",
@@ -1254,433 +1210,6 @@ app.get("/api/pull-requests/:id/walkthroughs", (context) =>
     })),
   }),
 );
-
-app.get("/api/pull-requests/:id/structures", (context) =>
-  context.json({
-    ok: true,
-    structures: activeStructures.map((structure) => ({
-      id: structure.id,
-      ref: structure.ref,
-      pullRequestId: structure.pullRequestId,
-      sourceOid: structure.sourceOid,
-      title: structure.title,
-      scope: structure.scope,
-      createdAt: structure.createdAt,
-      updatedAt: structure.updatedAt,
-    })),
-  }),
-);
-
-function resolvedStructureNodePath(structure, anchorPath, targetSourceOid) {
-  if (repositoryPathsAt(targetSourceOid).includes(anchorPath)) return anchorPath;
-  if (
-    structure.sourceOid === baseOid &&
-    targetSourceOid !== baseOid &&
-    anchorPath === "assets/hybrid.png" &&
-    repositoryPathsAt(targetSourceOid).includes("docs/hybrid.md")
-  ) {
-    return "docs/hybrid.md";
-  }
-  return null;
-}
-
-function closestMatchingStructureNode(structure, matchingNodeIds) {
-  const neighbors = new Map(structure.nodes.map((node) => [node.id, new Set()]));
-  for (const edge of structure.edges) {
-    neighbors.get(edge.from)?.add(edge.to);
-    neighbors.get(edge.to)?.add(edge.from);
-  }
-  const distances = new Map([[structure.originNodeId, 0]]);
-  const queue = [structure.originNodeId];
-  for (let index = 0; index < queue.length; index += 1) {
-    const nodeId = queue[index];
-    for (const neighbor of neighbors.get(nodeId) ?? []) {
-      if (distances.has(neighbor)) continue;
-      distances.set(neighbor, distances.get(nodeId) + 1);
-      queue.push(neighbor);
-    }
-  }
-  return structure.nodes
-    .filter((node) => matchingNodeIds.has(node.id))
-    .sort((left, right) => {
-      const distance =
-        (distances.get(left.id) ?? Number.POSITIVE_INFINITY) -
-        (distances.get(right.id) ?? Number.POSITIVE_INFINITY);
-      return distance || left.id.localeCompare(right.id);
-    })[0];
-}
-
-function fixtureStructureReferences(sourceOid, targetPath) {
-  if (!repositoryPathsAt(sourceOid).includes(targetPath)) {
-    return [];
-  }
-  return activeStructures.flatMap((structure) => {
-    const matchingNodeIds = new Set(
-      structure.nodes
-        .filter(
-          (node) =>
-            node.anchor &&
-            resolvedStructureNodePath(structure, node.anchor.path, sourceOid) === targetPath,
-        )
-        .map((node) => node.id),
-    );
-    const targetNode = closestMatchingStructureNode(structure, matchingNodeIds);
-    return targetNode
-      ? [
-          {
-            structure: {
-              id: structure.id,
-              ref: structure.ref,
-              pullRequestId: structure.pullRequestId,
-              sourceOid: structure.sourceOid,
-              title: structure.title,
-              scope: structure.scope,
-              createdAt: structure.createdAt,
-              updatedAt: structure.updatedAt,
-            },
-            targetNodeId: targetNode.id,
-            targetNodeLabel: targetNode.label,
-            matchingNodeCount: matchingNodeIds.size,
-          },
-        ]
-      : [];
-  });
-}
-
-app.get("/api/pull-requests/:id/structure-references", (context) => {
-  const sourceOid = context.req.query("sourceOid");
-  const targetPath = context.req.query("path");
-  if (!sourceOid || !targetPath) {
-    return context.json(
-      { ok: false, error: { code: "INVALID_INPUT", message: "sourceOidとpathが必要です" } },
-      400,
-    );
-  }
-  return context.json({ ok: true, references: fixtureStructureReferences(sourceOid, targetPath) });
-});
-
-app.get("/api/pull-requests/:id/structure-reference-index", (context) => {
-  const sourceOid = context.req.query("sourceOid");
-  if (!sourceOid) {
-    return context.json(
-      { ok: false, error: { code: "INVALID_INPUT", message: "sourceOidが必要です" } },
-      400,
-    );
-  }
-  return context.json({
-    ok: true,
-    index: {
-      sourceOid,
-      entries: repositoryPathsAt(sourceOid).flatMap((path) => {
-        const references = fixtureStructureReferences(sourceOid, path);
-        return references.length > 0 ? [{ path, references }] : [];
-      }),
-    },
-  });
-});
-
-app.get("/api/pull-requests/:id/structures/:structureId", (context) => {
-  const structure = activeStructures.find(
-    (candidate) => candidate.id === context.req.param("structureId"),
-  );
-  return structure
-    ? context.json({ ok: true, structure })
-    : context.json({ ok: false, error: { code: "NOT_FOUND", message: "missing structure" } }, 404);
-});
-
-app.post("/api/fixture/stress/structure", async (context) => {
-  if (scenarioName !== "contract") {
-    return context.json(
-      { ok: false, error: { code: "NOT_FOUND", message: "contract fixture only" } },
-      404,
-    );
-  }
-  const input = await context.req.json();
-  if (input.reset === true) {
-    activeStructures.splice(
-      0,
-      activeStructures.length,
-      ...createContractStructures({ pullRequestId, baseOid, firstHead }),
-    );
-  } else {
-    if (![20, 100, 500].includes(input.nodeCount)) {
-      return context.json(
-        { ok: false, error: { code: "INVALID_INPUT", message: "unsupported stress node count" } },
-        400,
-      );
-    }
-    if (!["linear", "fan-out", "fan-in", "dense", "disconnected", "cycle"].includes(input.shape)) {
-      return context.json(
-        { ok: false, error: { code: "INVALID_INPUT", message: "unsupported stress graph shape" } },
-        400,
-      );
-    }
-    const structure = createStructureStressFixture({
-      nodeCount: input.nodeCount,
-      shape: input.shape,
-      longLabels: input.longLabels === true,
-    });
-    activeStructures.splice(0, activeStructures.length, structure);
-  }
-  bump("structures");
-  return context.json({ ok: true, structures: activeStructures });
-});
-
-app.get("/api/pull-requests/:id/structures/:structureId/anchors/resolve", (context) => {
-  const structure = activeStructures.find(
-    (candidate) => candidate.id === context.req.param("structureId"),
-  );
-  const locatorKind = context.req.query("locatorKind");
-  const locator =
-    locatorKind === "node"
-      ? { kind: "node", nodeId: context.req.query("nodeId") }
-      : locatorKind === "edge"
-        ? {
-            kind: "edge",
-            edgeId: context.req.query("edgeId"),
-            anchorIndex: Number(context.req.query("anchorIndex")),
-          }
-        : null;
-  const sourceAnchor = structure && locator ? structureSourceAnchor(structure, locator) : null;
-  if (!structure || !sourceAnchor) {
-    return context.json(
-      { ok: false, error: { code: "NOT_FOUND", message: "missing structure anchor" } },
-      404,
-    );
-  }
-  const latestHeadOid = currentView().headOid;
-  const ref = {
-    kind: "repository-file",
-    pullRequestId,
-    sourceOid: latestHeadOid,
-    path: sourceAnchor.path,
-  };
-  return context.json({
-    ok: true,
-    resolution: {
-      outcome: "latest",
-      anchorSourceOid: structure.sourceOid,
-      latestHeadOid,
-      referenceFingerprint: sourceAnchorFingerprint(structure.sourceOid, sourceAnchor),
-      resolvedAnchor: sourceAnchor,
-      target: {
-        sourceOid: latestHeadOid,
-        path: sourceAnchor.path,
-        diffBaseOid: null,
-        oldPath: sourceAnchor.path,
-        newPath: sourceAnchor.path,
-        hasDiff: false,
-        startLine: sourceAnchor.startLine,
-        endLine: sourceAnchor.endLine,
-      },
-      latestFile: null,
-      document: repositoryDocument(ref),
-    },
-  });
-});
-
-app.post("/api/fixture/structures/:structureId/update", async (context) => {
-  const structure = activeStructures.find(
-    (candidate) => candidate.id === context.req.param("structureId"),
-  );
-  if (!structure) {
-    return context.json(
-      { ok: false, error: { code: "NOT_FOUND", message: "missing structure" } },
-      404,
-    );
-  }
-  const input = await context.req.json();
-  if (Object.hasOwn(input, "presentation")) {
-    structure.title = input.title ?? structure.title;
-    structure.presentation = structuredClone(input.presentation);
-    structure.updatedAt = new Date(Date.parse(structure.updatedAt) + 1_000).toISOString();
-    bump("structures");
-    return context.json({ ok: true, structure });
-  }
-  if (input.clearFocus) {
-    structure.title = input.title ?? "Order placement behavior without focus";
-    structure.originNodeId = input.replacementOrigin ?? "http-controller";
-    const remainingNodes = structure.nodes.filter((node) => node.id !== "hub");
-    const remainingEdges = structure.edges.filter(
-      (edge) => edge.from !== "hub" && edge.to !== "hub",
-    );
-    const neighbors = new Map(remainingNodes.map((node) => [node.id, new Set()]));
-    for (const edge of remainingEdges) {
-      neighbors.get(edge.from)?.add(edge.to);
-      neighbors.get(edge.to)?.add(edge.from);
-    }
-    const reachable = new Set([structure.originNodeId]);
-    const queue = [structure.originNodeId];
-    while (queue.length > 0) {
-      const current = queue.shift();
-      for (const neighbor of neighbors.get(current) ?? []) {
-        if (reachable.has(neighbor)) continue;
-        reachable.add(neighbor);
-        queue.push(neighbor);
-      }
-    }
-    structure.nodes = remainingNodes.filter((node) => reachable.has(node.id));
-    structure.edges = remainingEdges.filter(
-      (edge) => reachable.has(edge.from) && reachable.has(edge.to),
-    );
-    structure.updatedAt = "2026-08-08T05:00:00.000Z";
-    bump("structures");
-    return context.json({ ok: true, structure });
-  }
-  structure.title = input.title ?? "Order placement behavior updated";
-  structure.scope = input.scope ?? `${structure.scope} Updated without changing subject identity.`;
-  structure.nodes = [
-    ...structure.nodes
-      .filter((node) => node.id !== "payment-reconciliation" && node.id !== "new-neighbor")
-      .map((node) =>
-        node.id === "hub" ? { ...node, label: input.hubLabel ?? "Create order updated" } : node,
-      ),
-    {
-      id: "new-neighbor",
-      label: "Order domain events",
-      description: "placedとpayment.authorizedをaggregateからoutboxへ受け渡す。",
-      kind: "event",
-      anchor: { path: "src/domain/orders/order.ts", startLine: 14, endLine: 36 },
-    },
-  ];
-  structure.edges = [
-    ...structure.edges.filter(
-      (edge) =>
-        edge.id !== "reconciliation-checks-payment" &&
-        edge.id !== "reconciliation-checks-order" &&
-        edge.id !== "edge-new" &&
-        edge.id !== "event-flows-to-outbox",
-    ),
-    {
-      id: "edge-new",
-      from: "hub",
-      to: "new-neighbor",
-      label: "aggregateからeventをreleaseする",
-      directed: true,
-      anchors: [
-        { path: "src/application/orders/create-order.ts", startLine: 31, endLine: 34 },
-        { path: "src/domain/orders/order.ts", startLine: 35, endLine: 37 },
-      ],
-    },
-    {
-      id: "event-flows-to-outbox",
-      from: "new-neighbor",
-      to: "outbox",
-      label: "transaction内でreleaseして追記する",
-      directed: true,
-      anchors: [
-        { path: "src/domain/orders/order.ts", startLine: 35, endLine: 37 },
-        { path: "src/application/orders/create-order.ts", startLine: 31, endLine: 34 },
-      ],
-    },
-  ];
-  structure.updatedAt = "2026-08-08T04:00:00.000Z";
-  bump("structures");
-  return context.json({ ok: true, structure });
-});
-
-app.post("/api/fixture/structures/:structureId/source-lifecycle", async (context) => {
-  const structure = activeStructures.find(
-    (candidate) => candidate.id === context.req.param("structureId"),
-  );
-  if (!structure) {
-    return context.json(
-      { ok: false, error: { code: "NOT_FOUND", message: "missing structure" } },
-      404,
-    );
-  }
-  const input = await context.req.json();
-  if (input.nodeId && input.anchor) {
-    const node = structure.nodes.find((candidate) => candidate.id === input.nodeId);
-    if (!node) {
-      return context.json(
-        { ok: false, error: { code: "NOT_FOUND", message: "missing Structure node" } },
-        404,
-      );
-    }
-    const previousAnchor = node.anchor ? structuredClone(node.anchor) : null;
-    node.anchor = input.anchor;
-    if (input.reusePreviousAnchorOnNodeId) {
-      const reuseNode = structure.nodes.find(
-        (candidate) => candidate.id === input.reusePreviousAnchorOnNodeId,
-      );
-      if (reuseNode) reuseNode.anchor = previousAnchor;
-    }
-  }
-  if (input.edgeId && input.anchor) {
-    const edge = structure.edges.find((candidate) => candidate.id === input.edgeId);
-    const anchorIndex = Number(input.anchorIndex ?? 0);
-    if (!edge || !Number.isInteger(anchorIndex) || anchorIndex < 0 || !edge.anchors[anchorIndex]) {
-      return context.json(
-        { ok: false, error: { code: "NOT_FOUND", message: "missing Structure edge anchor" } },
-        404,
-      );
-    }
-    edge.anchors[anchorIndex] = input.anchor;
-  }
-  if (input.removeNodeId) {
-    const backboneEdgeIds = new Set(structure.presentation?.primaryBackbone?.edgeIds ?? []);
-    const backboneNodeIds = new Set(
-      structure.edges.flatMap((edge) => (backboneEdgeIds.has(edge.id) ? [edge.from, edge.to] : [])),
-    );
-    if (
-      structure.presentation?.startNodeId === input.removeNodeId ||
-      backboneNodeIds.has(input.removeNodeId)
-    ) {
-      return context.json(
-        {
-          ok: false,
-          error: {
-            code: "INVALID_STRUCTURE_PRESENTATION",
-            message:
-              "cannot remove the presentation start or an explanation-backbone Node from this fixture",
-          },
-        },
-        400,
-      );
-    }
-    structure.nodes = structure.nodes.filter((node) => node.id !== input.removeNodeId);
-    structure.edges = structure.edges.filter(
-      (edge) => edge.from !== input.removeNodeId && edge.to !== input.removeNodeId,
-    );
-  }
-  structure.updatedAt = new Date(Date.parse(structure.updatedAt) + 1_000).toISOString();
-  bump("structures");
-  return context.json({ ok: true, structure });
-});
-
-app.delete("/api/pull-requests/:id/structures/:structureId", async (context) => {
-  const structureIndex = activeStructures.findIndex(
-    (candidate) => candidate.id === context.req.param("structureId"),
-  );
-  if (structureIndex < 0) {
-    return context.json(
-      { ok: false, error: { code: "NOT_FOUND", message: "missing structure" } },
-      404,
-    );
-  }
-  const input = await context.req.json();
-  if (input.expectedUpdatedAt !== activeStructures[structureIndex].updatedAt) {
-    return context.json(
-      { ok: false, error: { code: "STRUCTURE_CONFLICT", message: "stale structure" } },
-      409,
-    );
-  }
-  const [structure] = activeStructures.splice(structureIndex, 1);
-  const anchors =
-    structure.nodes.filter((node) => node.anchor !== null).length +
-    structure.edges.reduce((count, edge) => count + edge.anchors.length, 0);
-  bump("structures");
-  return context.json({
-    ok: true,
-    deleted: {
-      id: structure.id,
-      ref: structure.ref,
-      pullRequestId,
-      counts: { nodes: structure.nodes.length, edges: structure.edges.length, anchors },
-    },
-  });
-});
 
 app.get(
   "/api/pull-requests/:id/walkthroughs/:walkthroughId/references/:referenceId/resolve",

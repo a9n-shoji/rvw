@@ -41,19 +41,6 @@ const protocolSchema = z.object({
   protocolVersion: z.number().int(),
   capabilities: z.array(z.string()),
 });
-const structurePreviewSchema = z.object({
-  ok: z.literal(true),
-  layout: z.object({
-    columnCount: z.number().int(),
-    rowsPerColumn: z.array(z.number().int()),
-    maxRows: z.number().int(),
-    directionalLinkCount: z.number().int(),
-    nonForwardDirectionalLinkCount: z.number().int(),
-    nonForwardDirectionalLinkRatio: z.number(),
-    originOutgoingDirectionalLinkCount: z.number().int(),
-  }),
-  warnings: z.array(z.object({ code: z.string(), message: z.string() })),
-});
 const doctorSchema = z.object({
   ok: z.boolean(),
   databasePath: z.string(),
@@ -295,9 +282,6 @@ try {
     "skills/rvw-walkthrough/SKILL.md",
     "skills/rvw-walkthrough/agents/openai.yaml",
     "skills/rvw-walkthrough/references/walkthrough-authoring.md",
-    "skills/rvw-structure/SKILL.md",
-    "skills/rvw-structure/agents/openai.yaml",
-    "skills/rvw-structure/references/structure-authoring.md",
     "skills/rvw-watch-comments/SKILL.md",
     "skills/rvw-watch-comments/agents/openai.yaml",
     "skills/rvw-watch-comments/scripts/auto-ack.mjs",
@@ -309,6 +293,7 @@ try {
       .filter((name) => /^\d+_.*\.sql$/.test(name))
       .map((name) => `migrations/${name}`),
   ];
+  assert.ok(![...packedFiles].some((file) => file.startsWith("skills/rvw-structure/")));
   for (const required of requiredFiles) {
     assert.ok(packedFiles.has(required), `package is missing ${required}`);
   }
@@ -403,53 +388,9 @@ try {
     "rvw protocol",
   );
   assert.equal(protocol.appVersion, packageJson.version);
-  assert.ok(Number.isInteger(protocol.protocolVersion));
-  assert.ok(protocol.capabilities.includes("structure.preview"));
-  assert.ok(protocol.capabilities.includes("structure.presentation"));
+  assert.equal(protocol.protocolVersion, 9);
+  assert.ok(!protocol.capabilities.some((capability) => capability.startsWith("structure.")));
   assert.ok(protocol.capabilities.includes("comment.githubArtifact"));
-  const preview = parseJson(
-    run(bin, ["structure", "preview", "--stdin", "--json"], {
-      cwd: workingDirectory,
-      input: JSON.stringify({
-        sourceOid: "a".repeat(40),
-        title: "Installed preview",
-        scope: "The packaged canonical preview command.",
-        originNodeId: "terminal",
-        presentation: null,
-        nodes: [
-          {
-            id: "entry",
-            label: "Entry",
-            anchor: { path: "src/entry.ts", startLine: 1, endLine: 1 },
-          },
-          {
-            id: "terminal",
-            label: "Terminal",
-            anchor: { path: "src/terminal.ts", startLine: 1, endLine: 1 },
-          },
-        ],
-        edges: [
-          {
-            id: "entry-terminal",
-            from: "entry",
-            to: "terminal",
-            label: "updates",
-            directed: true,
-          },
-        ],
-      }),
-      ...(process.platform === "win32" ? { shell: true } : {}),
-    }),
-    structurePreviewSchema,
-    "rvw structure preview",
-  );
-  assert.equal(preview.layout.columnCount, 2);
-  assert.equal(preview.layout.nonForwardDirectionalLinkCount, 0);
-  assert.deepEqual(
-    preview.warnings.map((warning) => warning.code),
-    ["STRUCTURE_ORIGIN_NO_OUTGOING_DIRECTIONAL_RELATION"],
-  );
-
   const fakeBin = path.join(temporaryRoot, "fake-bin");
   if (process.platform !== "win32") createFakeGitHubCli(fakeBin);
   const repository = path.join(temporaryRoot, "review-repository");
@@ -505,7 +446,7 @@ try {
   );
   assert.deepEqual(
     installedSkills.skills.map((skill) => skill.name),
-    ["rvw", "rvw-review-compose", "rvw-walkthrough", "rvw-structure", "rvw-watch-comments"],
+    ["rvw", "rvw-review-compose", "rvw-walkthrough", "rvw-watch-comments"],
   );
   assert.ok(installedSkills.skills.every((skill) => skill.matchesBundled));
   const installedClaudeSkills = parseJson(

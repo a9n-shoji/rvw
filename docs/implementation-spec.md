@@ -1,6 +1,6 @@
 # rvw implementation specification
 
-**基準日:** 2026-10-14
+**基準日:** 2026-12-19
 **対象:** Phase 1のローカル実用品とPhase 2の配布
 **一次仕様:** この文書を実装・テスト・README・Skill契約のsource of truthとする。commitモデルへの
 移行は、それと無関係な既存のViewer、comment、CLI、security、配布要件を破棄しない。
@@ -13,13 +13,9 @@
 利用者は最新PRタイトル・本文から変更の意図を読み、PRを構成するGit commitから実装の進行を読み、
 変更箇所を入口に選択commit時点のrepository全体へ移動する。コード全文、変更されていないfile、
 検索結果を含む任意の文書へコメントでき、その判断をCodex / Claude Codeへ共通Skill経由で受け渡す。
-Agentが実装やarchitectureを説明する場合は、source commitをanchorに持つWalkthroughとしてcode reference、
-Mermaid図、staticなHTML visualを提示できる。PRに関係するbehaviorをentrypointから周辺relationへ説明する場合、
-またはPRを理解するためのfile responsibility / dependencyを実在file単位で位置付ける場合は、同じくexact sourceを
-持つStructureとしてstableなnodeとedge、およびoptionalなauthorial spatial presentationを提示できる。
-PR全体のdefault review compositionは後者のfile mapを必ず含めるが、それはmandatoryな読解順を意味しない。
-どの参照をいつ開くかは人間が選び、
-rvwの最大二ペインのdocument workspaceで確認する。
+Agentは必要に応じて、実装や設計を説明するWalkthroughに、特定commitのコード参照や図表を添えて提示できる。
+処理の流れに加え、責務の分担や依存関係も扱える。PR全体をレビューする場合でも、コードを直接読むだけで
+理解できればWalkthroughの作成は不要である。どの参照をいつ開くかは人間が選び、最大二ペインで確認する。
 
 diffは変更を見つけるlensであり、レビュー対象の境界ではない。レビュー対象は選択したcommitが作る
 repositoryの状態と、その状態を説明するPull Request全体である。
@@ -32,7 +28,6 @@ Pull Request
 ├─ 選択範囲のlatest側commitのrepository全体
 ├─ 選択した連続commit範囲のdiff
 ├─ Agentが提示したWalkthroughとexact code reference
-├─ Agentが提示したStructureとsource-anchored relationship
 └─ コメント
 ```
 
@@ -61,10 +56,7 @@ rvwが担うもの:
 - comment postごとのexact commit固定typed code reference
 - 新規comment postのDB-wide event順序、opaque cursor、10秒pollのwatch CLI
 - source commitをanchorに持つAgent Walkthrough、typed code reference、Mermaid図、static HTML visual
-- boundedなPR-relevant behavior / review question、またはPR-scoped file responsibility / dependency mapを表す
-  Agent Structure、stable Node / Edge ID、source anchor、
-  optionalなthesis / authorial start / connected exact-Edge primary backbone
-- platform非依存の`rvw` / `rvw-review-compose` / `rvw-walkthrough` / `rvw-structure` /
+- platform非依存の`rvw` / `rvw-review-compose` / `rvw-walkthrough` /
   `rvw-watch-comments` SkillのCodex / Claude Code向けinstall/status
 
 rvwが担わないもの:
@@ -77,7 +69,6 @@ rvwが担わないもの:
 - PR本文の過去diffやcommitとの時点同期
 - semantic search、LSP、独自agent loop
 - Agentによるbrowser navigation、tab activation、viewer stateの読み書き
-- AgentによるStructure layout座標・focus・viewportの読み書き、AI推論によるedge生成
 - Electron/Tauri、Docker前提、ORM、monorepo
 
 コメント状態は`unresolved` / `resolved`だけとする。Outdatedは保存状態ではなく、
@@ -94,7 +85,6 @@ Commit range
 Pull Request.md
 Code
 Walkthrough
-Structure
 GitHub Artifact
 Comment
 Unresolved / Resolved
@@ -105,15 +95,9 @@ Git ref、full source OID、comment target、SQLite IDは必要なprotocol以外
 `Pull Request.md`は実装が満たそうとする意図、CommitとCommit rangeは実装が変化した順序、Codeは
 選択commitが作るsoftware、diffはそのsoftwareで変更された場所を示す。Commentは人間の理解から
 生じた質問、修正要求、確認結果をsoftwareの具体的な位置へ結び、Agentとの次の協業単位になる。
-WalkthroughはAgentが説明として提示する読み物であり、事実の正本ではない。具体的な問いとcode入口から
-小さな説明、必要なら問いに合う図、source確認、局所的な理解更新、次の問いへ進めるようauthoringする。
-人間はinline referenceや
-diagram nodeから任意のcodeを開き、説明とcommit済みsourceを自分で照合する。同じ参照を横や下へ
-列挙するindexは表示しない。Structureはboundedなsubjectの関係をstableな全体像とfocus-relativeな局所lensの間で
-往復できるspatial explanationであり、optionalなauthorial presentationを手がかりにclaimを選択してsource evidenceと
-照合する。通常Structureはresponsibility / state ownership / contract / side effect等をcode-centeredな粒度で表し、
-file-map Structureは物理的な実装の所在とfile間の責務・依存を一file一Nodeで表す。artifactは全relationを保持するが、
-Viewerは全detailの同時表示を要件にしない。
+WalkthroughはAgentによる説明である。具体的な問いに対し、必要な文脈とコードを確認する理由を示す。
+人間は本文中のリンクや図に紐づく参照からコードを開き、説明の内容をcommit済みsourceと照合する。
+同じ参照を横や下へ列挙するindexは表示しない。
 
 ### 3.1 Commit選択
 
@@ -333,13 +317,8 @@ empty fileは従来どおり明示的に扱う。
   単なるpane focus、tab close／move、pane幅、sidebar、検索入力、自動syncをentryにしない。commit範囲、
   全文／変更、stacked / split、
   tree modeはhistoryから復元せず、Back / Forward後も現在のglobal review scopeを維持する。
-- Structureのreading destinationはgenericなpane scrollではなく、focus、hop、exact Edge選択、Graph camera、artifact revisionとgeometry basisをruntime validation可能な
-  snapshotとして同じbrowser historyへ載せる。Structureを開く／activateする操作、Nodeのdouble clickによるneighborhood focus、状態が変わるHomeだけがentryをpushする。hop変更、pan / zoom、
-  Fit / center / drag / layout reset、Nodeのsingle click selection、Guide disclosure、transient relation選択、poll updateはentryを増やさずcurrent
-  entryをreplaceする。sourceへ移動する直前もcurrent Structure snapshotを同期し、Back / Forwardでsourceと空間的な
-  読解地点を往復できる。Back / Forwardを適用した時点で、それ以前に開始した未完了のsource/reference解決は
-  invalidationし、遅延responseが復元済みdestinationを上書きしない。左右paneのsnapshotは独立し、非focus paneの
-  更新はglobalなcurrent entryを書き換えない。
+- Back / Forwardを適用した時点で、それ以前に開始した未完了の参照解決を無効にし、遅延responseが
+  復元済みの移動先を上書きしない。左右paneの閲覧位置は独立し、非focus paneの更新は現在のentryを書き換えない。
 - history復元では記録したpaneに対象文書が開いていればその最新copyを優先し、一方のpaneだけに開いている場合は
   そのpaneを使う。閉じている場合だけ記録したpaneへ再度開く。対象paneを
   focusして文書と位置を復元するが、もう一方のpane、open tab集合、pane配置を巻き戻さず、移動元のtabも
@@ -355,8 +334,8 @@ empty fileは従来どおり明示的に扱う。
 - sidebarとdocument workspaceの境界、および二ペイン間の境界はpointer dragで横幅を変更できる。
   sidebarはmain reading surfaceの最低幅を残し、各document paneも最低幅を持つ。dividerのdouble clickは
   既定幅へ戻し、左右arrow keyでも調整できる。幅はbrowser内だけの一時状態で永続化しない。
-- sidebarのfile、search result、Walkthrough、Structure、comment targetと、document pane内のWalkthrough reference、
-  diagram node、repository Markdown link、Structure backlink、comment内referenceは、通常clickで左pane、`Cmd` / `Ctrl`+clickで右paneへ
+- sidebarのfile、search result、Walkthrough、comment targetと、document pane内のWalkthrough reference、
+  diagram node、repository Markdown link、comment内referenceは、通常clickで左pane、`Cmd` / `Ctrl`+clickで右paneへ
   開く。操作元やfocused paneは文書を開く先へ影響させない。tab clickはそのtabが属するpaneをactivateし、
   同一Markdown内の見出しlinkは表示中pane内を移動する。新しい右paneを初めて作る場合も、code
   referenceの選択範囲を描画完了後にviewport中央へfocusする。
@@ -388,7 +367,7 @@ empty fileは従来どおり明示的に扱う。
   placeholderへ戻す。SVG asset responseは同一originへの直接navigationも含め、scriptと外部subresourceを
   禁止するContent Security Policyとsandboxを付ける。
 - sidebarのtop-level stackはExplorerとCommentsの二つにする。Explorerには`Pull Request.md`、
-  折り畳み可能なWalkthrough、Structure、Artifacts、file名filter、unchanged file表示checkbox、repository treeをこの順に置く。
+  折り畳み可能なWalkthrough、Artifacts、file名filter、unchanged file表示checkbox、repository treeをこの順に置く。
   本文検索はExplorer headerのactionでSearch viewへ切り替える。ExplorerとSearchは別々のscroll領域へ
   mountしたまま片方だけを表示し、directory、Walkthrough、検索結果の展開状態とscroll位置を保持する。
 - tab列は文書navigationだけに使い、review scopeを置かない。review scopeとstacked / splitは
@@ -555,24 +534,21 @@ Walkthroughは、外部AgentがCLIで登録するsource anchor付きMarkdown doc
 Agentを起動せず、登録時にもbrowserを開いたりactive tabやscroll位置を変更したりしない。
 
 `rvw-walkthrough`は一つのbounded subjectについて一つのWalkthroughを作成、更新、削除するproducerであり、
-PR全体のArtifact数、Walkthrough / Structureの組み合わせ、他subjectのcoverageを決めない。user、caller、PR本文、
+PR全体のWalkthrough数や他のsubjectの範囲を決めない。user、caller、PR本文、
 または上位composerからsubject、review question、purpose、scope、inclusion / exclusion、emphasisを含むbriefが
 渡された場合は「何を調査するか」のauthoring authorityとして優先する。`mustEstablish`、suggested relationship、
 invariantなどの実装上のassertionはproducerがcommit済みcodeとtestから独立に検証するclaim candidateであり、
 authorityや結論として扱わない。exact source rangeの存在だけでもsemantic claimの証明にはならない。sourceが同じ
 question / scope内で異なる答えを示すならその答えを使い、essential claimがunsupported / contradictedでboundary変更を
 要するならpublishせずcallerへconflictを返す。broader PR contextはclaim検証とexact source evidenceのために調査できるが、
-除外範囲を越えて一つの説明をPR全体へ広げたり、別subjectのcompanion Artifactを自律的に作成したりしない。一方、
-requested subjectに有用なordered pathがなくStructureの方が適切ならpublishせずcallerへ返すrepresentation rejectionは
-producerに残す。
+除外範囲を越えて一つの説明をPR全体へ広げたり、別の問いを扱うWalkthroughを自律的に追加したりしない。
 
-既定のWalkthroughは「説明を読み切る文書」ではなく、具体的な状況または問いから最初のcode入口へ早く入り、
-一つの理解に必要な小さな説明を得てcommit済みsourceで確認または反証し、責務・state・条件・結果について
-更新したlocal mental modelを次の問いへつなぐ読解pathとする。大きな用語集、repository全体architecture、全変更file、
-巨大な概要図をcode確認前の必須予習にしない。各まとまりでは内部的に、読者の現在の問い、必要十分な説明、
-確認するsource、確認後に分かること、そこから生じる次の問いをauthoringするが、これらを固定見出しや公開schemaにしない。
-codeの逐語訳や未確認の設計意図ではなく、その関係が今回のbehaviorへどう効くかを説明する。終点は全説明の完了ではなく、
-読者が中心behaviorを自分の言葉で説明し、理由付きの次のcode探索へ進める地点とする。
+具体的な状況や問いから始め、読者が早い段階でコードを確認できるようにする。処理の流れを説明するときは
+一つの入力や操作を追い、前の処理の結果が次の条件や状態にどう影響するかを示す。責務、依存関係、状態の
+読み書き、契約を説明するときは、表や図と根拠へのリンクで関係を示せる。実行順や決まった読解順は要求しない。
+たとえば共有状態を扱う場合、書き込む箇所、読む箇所、破棄する条件を対応付け、それぞれを検証できるようにする。
+大きな用語集、全変更ファイルの一覧、巨大な概要図を必須の予習にしない。読者が対象の振る舞いや関係を
+自分の言葉で説明し、次に調べたいコードへ進めることを目指す。
 
 ```typescript
 interface CodeReference {
@@ -622,13 +598,12 @@ interface Walkthrough {
   migration時に`createdAt`で補完する。
 - Walkthrough tabは本文中のtyped inline referenceとbinding済みMermaid nodeを維持するが、横または下に
   全referenceを重複表示する`Code references` indexは持たない。sidebar itemにもreference件数を表示しない。
-- `language-mermaid` code blockはstrict security設定でSVG化する。bundled Mermaidが扱うflowchart、
-  class、sequence、state、ERなどの記法を描画対象とする。複数の主体、state、条件、順序、interaction、分岐、
-  lifecycleを文章だけから頭の中で再構築する必要がある場合、Mermaidを標準的な説明手段として実際に使い、
-  「図で関係または変化を掴む、sourceで確かめる、文章で条件・例外・意味を補う」という役割分担にする。
-  定数、文言、ごく局所的な条件のように短い文章とcodeの方が明快な場合は図を作らない。diagram fieldを必須化せず、
-  既存の文章だけのWalkthroughをinvalidにしない。
-- 図法は中心となる問いから選ぶ。条件による分岐・合流やcontrol/data transformationは`flowchart`、明示stateまたは
+- 新規のHTML説明では必要に応じて表、HTML/CSSやインラインSVGによる図を使い、近くに
+  `rvw-ref:`リンクを置く。HTML内にMermaidのfenceを入れない。
+- 既存のMarkdown文書では`language-mermaid` code blockをstrict security設定でSVG化する。
+  bundled Mermaidが扱うflowchart、class、sequence、state、ERなどの記法を描画対象とする。
+  図が理解を助けない場合は文章とコードだけでよい。diagram fieldを必須化しない。
+- Mermaidの図法は中心となる問いから選ぶ。条件による分岐・合流やcontrol/data transformationは`flowchart`、明示stateまたは
   説明上のaggregate stateとevent / guard / side effect / retry等のlifecycleは`stateDiagram-v2`、caller / callback、
   frontend / API、request / response、event、async completion、cancellation、race等の主体間interactionと時間順は
   `sequenceDiagram`を第一候補にする。data relationは`erDiagram`、型・契約relationは`classDiagram`等、rendererで
@@ -715,368 +690,6 @@ interface Walkthrough {
 - 通常のraw HTMLとscriptは実行しない。検証済みのexact `html-preview` fragmentだけを上記sandboxで表示する。
   本文は256 KiB、referenceは200件を上限とする。
 - Phase 1は作成、閲覧、同一ID更新、確認付き削除を扱い、更新履歴、AI chat、自動navigationは扱わない。
-
-## 5.5 Structure
-
-Structureは一つのboundedなrelationship spaceを次の二つのauthoring roleのいずれかで表す。
-
-- 通常Structureは、PRに関係する一つのbehaviorまたはreview questionをsource-establishedなcode entrypointから
-  responsibility、state ownership、dependency、contract、side effectへ任意の方向に探索できるようにする。
-- file-map Structureは、明示されたPR / change scopeを理解するために、実在するrepository fileごとの責務と
-  source-verifiableなfile間dependencyを探索できるようにする。
-
-artifactの必要十分性は宣言したsubjectの理解に必要なfactual responsibility / relationが揃うことを意味し、
-repository全体の網羅や全Node / Edge / labelを同じviewportで同時に読めることを意味しない。authorは任意の`presentation`で、
-spatial explanationの主張、attention start、一つのconnectedなexact-Edge primary backboneを宣言できる。これは一本道のstepperやautoplayではない。
-順序とprose自体が理解の本体ならWalkthroughを使う。PR / change scopeへ接地しない
-静的なarchitecture／責務inventoryはreviewの停止条件を失うためStructureの対象にしない。file-map roleは
-この拒否境界の限定された例外であり、変更file一覧やrepository全体のimport graphを許可するものではない。Structureは
-generic Artifact system、semantic code graph、AI推論結果、review finding、completeness保証ではない。
-
-`rvw-structure`は一つのbounded behavior / review questionまたは一つのbounded file relation setについて一つの
-Structureを作成、更新、削除するproducerであり、
-PR全体のArtifact構成や隣接behaviorの追加Artifactを決めない。user、caller、PR本文、または上位composerのbriefが
-subject、review question、behavior boundary、scope、inclusion / exclusion、emphasisを明示した場合、それを「何を
-調査するか」のauthorityとして優先する。`mustEstablish`、suggested origin / relationship / invariantその他の実装assertionは
-producerがcommit済みcodeとtestから独立に検証するclaim candidateであり、sourceが裏付けないNode / Edge / originを
-briefどおりに強制しない。briefはsource exactness、factual origin、stable identityを上書きせず、essential claimが
-unsupported / contradictedなら必要に応じてcallerへconflictを返す。ordered path、roleに合うfactual originを持たない
-generic inventory、または一つのcoherentなrelationship spaceにならないsubjectを拒否するrepresentation boundaryもproducerに残す。
-
-一つのStructureは次を持つ。
-
-```ts
-type SourceAnchor = {
-  path: string;
-  startLine: number | null;
-  endLine: number | null;
-};
-
-type StructureNode = {
-  id: string;
-  label: string;
-  description: string | null;
-  kind: string | null; // deprecated compatibility input; viewerは表示しない
-  notation: "plain" | "class" | "database" | "interface" | "component" | "external" | "concept";
-  anchor: SourceAnchor | null;
-};
-
-type StructureEdge = {
-  id: string;
-  from: string;
-  to: string;
-  label: string;
-  directed: boolean;
-  anchors: SourceAnchor[];
-};
-
-type StructurePresentation = {
-  thesis: string;
-  startNodeId: string;
-  primaryBackbone: {
-    edgeIds: string[];
-  } | null;
-};
-
-type Structure = {
-  id: string;
-  ref: `rvw://structure/${string}`;
-  pullRequestId: string;
-  sourceOid: string;
-  title: string;
-  scope: string;
-  originNodeId: string;
-  presentation: StructurePresentation | null;
-  nodes: StructureNode[];
-  edges: StructureEdge[];
-  createdAt: string;
-  updatedAt: string;
-};
-```
-
-- `title`と`scope`はsubjectとboundaryを宣言する。producerはuser / caller / PR本文 / 上位composerの
-  明示briefを優先し、commit済みcodeとtestで未指定部分だけを補う。
-- Node / Edge IDは`^[A-Za-z][A-Za-z0-9_-]{0,63}$`を満たすlabelとは別のclaim identityである。
-  Node / Edgeは各collection内でuniqueとする。same-subject updateで
-  surviving claimのIDを維持し、削除したIDを別claimへ再利用しない。
-  削除済みNode / Edge IDは小さなtombstoneとして保持し、current valueへ再導入するupdateを拒否する。
-  tombstoneは「一度current valueから消えたIDの再登場」だけを機械検証する。同じupdateで存続するIDの意味が
-  repurposeされたかはlabel、anchor、endpointの変更だけから安全に判定できないためproducer contractとし、
-  別subjectは新しいStructureにする。
-- Nodeは0または1件、Edgeは0件以上かつ20件以下のanchorを持つ。全anchorは一つの`sourceOid`で検証し、
-  repository-relative UTF-8 text pathと、両方nullまたは両方positiveなinclusive line pairだけを受け付ける。
-  Structure全体ではsource anchorを1件以上400件以下とする。
-- Node 1件以上50件以下、Edge 200件以下、payload 2 MiB以下とする。endpointと`originNodeId`は実在Nodeを
-  指し、origin Node自身はsource anchorを持つ。Edge direction、parallel multiplicity、self-loopを無視した
-  simple graphで全Nodeがoriginから到達可能でなければならない。parallel Edgeはそれぞれstable IDを持ち、
-  `directed`は必須booleanである。1 Nodeの場合はEdge 0件のconnected graphを正当なStructureとして許容する。
-- file-map Structureでは1 Nodeを1つの実在repository fileだけに対応させ、同一pathを複数Nodeへ分割せず、
-  複数fileを一Nodeへまとめず、function、concept、架空subsystem、PR全体をNodeへ混在させない。全Nodeは
-  file-level anchorを持ち、labelはbasename重複時の必要なpathを含めfileを識別可能にする。descriptionは
-  このPRの理解でそのfileが担う責務を短く述べ、全内容要約やdiff列挙にしない。実際に複数責務が混在するfileは
-  美化せず簡潔に示し、必要なら通常Structureがfile内部の別rangeへ掘り下げる。file-map表現のために`kind`、
-  新notation、新fieldを追加しない。
-- file-map scopeは変更後softwareを理解するためPRへ接地させる。変更fileに限らず、必要な未変更caller、consumer、
-  dependency、型・contract定義、state owner、wiring、設定、test、migration、documentも含められるが、changed-file
-  listやrepository全体import graphへしない。test / config等とproduction codeの関係をpredicateで区別し、生成物、
-  lockfile、反復的補助fileも内容を確認して判断する。主要変更領域を黙って落とさず、scopeと通常responseから
-  inclusion、intentional exclusion、direct code readingへ残す範囲が分かるようにするが、完全な影響範囲を保証しない。
-- file-map Edgeは`calls exported function`、`uses type contract`、`renders component`、`constructs dependency`、
-  `loads configuration`、`registers callback`、`tests defined behavior`等の短く具体的なsource-verifiable predicateを
-  持ち、その関係を確認できる具体的anchorを持つ。`related to`、`same PR`、`connects`は使わない。importだけから
-  runtime call、state ownership、execution order、data flowを断定せず、type dependency、runtime dependency、
-  registration、callback invocation、configuration、test verificationを区別する。間接dependencyを直接Edgeにせず、
-  重要な中間fileを含めるかscope boundaryとして明示する。Nodeがfile-levelでもEdge evidenceをfile全体へ曖昧にしない。
-- `originNodeId`はroleごとに意味を持つ。通常Structureでは対象behaviorを検証し始めるsource-establishedな
-  entrypointを指し、HTTP routeに限らずpublic API、command handler、worker trigger、event subscriber、composition
-  call、migration execution pointを含む。file-map Structureでは、この限定されたfile relationをsourceから確かめ
-  始める実在fileを指し、全file共通のruntime entrypointとは主張しない。どちらもsubjectの中心物やrelationの多い
-  hubを意味せず、`presentation.startNodeId`というauthorial attention startとも別である。同一subjectで
-  roleに合うfactual startが移動した場合だけupdateで変更できる。
-- 独立した変更領域を同じPRという理由の架空Node / Edgeでconnectedにしない。意味のある共有contract / dependencyが
-  あれば一つのmapに含め、不自然に隠さない。factual relationがない場合はcomposerが複数file-map Structureへ分け、
-  producerは一 invocation一Structureを維持する。大きいmapはpresentation / backboneを使えるが、画面へ
-  収めるためにrelation、重要fact、file粒度を歪めず、必要なら意味のある範囲で分割する。
-- 全Structure anchorは既存の単一`sourceOid` coordinateを維持し、通常は変更後snapshotを説明する。before / afterの
-  比較元を調査しても異なるsnapshotのanchorを混在させない。削除fileをHEADに存在するようにanchorせず、renameは
-  選択した`sourceOid`に実在するpathを使う。
-- `presentation`はfactual graphと分離したauthorial semanticsで、v6 producerは`null`を含め必ず送る。
-  non-nullの場合、`thesis`は1〜1000文字、`startNodeId`は最初に注意を向けるcurrent Node IDとする。
-  `primaryBackbone: null`のexact start-only presentationも有効で、thesisとattention startだけを
-  宣言し、spatial organizerは宣言しない。non-null backboneは1〜16件のuniqueなcurrent Edge IDを持ち、
-  endpointから2〜12件のuniqueなcurrent Node IDを導出する。`startNodeId`はそのNode集合に含まれ、選択Edgeは
-  factual direction、parallel multiplicity、self-loopを無視したsimple graphで一つに接続しなければならない。
-  self-loopだけをconnectionとは扱わない。`edgeIds`のarray順はsemanticではなく、validation後のcurrent valueでは
-  stable Edge ID順へnormalizeする。path、star、fan-out、convergence、reciprocal pair、小さなcycleを同じ
-  connected backboneのshapeとして許容する。
-- factual graph（`originNodeId`、Node、Edge、source）、authorial `presentation`、derived rendering、reviewer sessionを
-  別layerとして扱う。`startNodeId`はfactual entrypointとは別のauthorial attention anchorである。
-  `primaryBackbone`は、この説明で最初に掴む一つのcoherentなexact-relation subgraphを表す。Node array、route、
-  runtime data flow、control flow、因果、project全体でのarchitectural importanceを主張せず、Edgeの`from` / `to`を
-  書き換えない。canonical coordinate、backboneからのgraph distance、visual rank、route、label slot、semantic
-  zoomはViewerのderived outputであってartifact fieldではない。focusとhop数はreviewer sessionであり、
-  backbone membershipと一つのimportance scoreへ統合しない。`presentation: null`と
-  start-only presentationは同じtopology-derived canonical geometryを選ぶが、後者はthesis、start cue、
-  新しいsessionのfocus、export semanticsを持つ。旧`graph_json`にfieldがない保存値はread時に`null`へ
-  normalizeする。migration 023は旧保存値の廃止metadataだけを取り除く。
-- primary backboneの12 Node / 16 Edge上限は、50 Nodeまでの全graphと独立したsemanticな制約とする。
-  backboneは最初に掴むconnected skeletonであり、全Node / Edgeをprimaryへ分類するものではない。上限を超える
-  candidateは核心relationを選び直すか、behavior boundaryを狭める。transitionと
-  ordered stopそのものが意味を持つ場合はWalkthroughを選ぶ。
-- Node descriptionとEdge labelはproducer claimであり、source anchorはそのclaimを検証する根拠である。
-  Edge labelは`from`をactor/source、`to`をtargetとして自然に読めるverb / verb phraseを使い、
-  directionを読解順には使わない。配置を操作するためにinverse relationやactive/passive表現を選ばない。
-- `kind`は既存producerとの互換性のため入力とcurrent valueに残すdeprecated fieldであり、viewerは表示せず、
-  新しいproducerは省略する。`notation`は`plain | class | database | interface | component | external | concept`の
-  controlledな任意表示で、未指定は`plain`とする。producerが明示し、viewerは`kind`やpathから推論せず、
-  layoutにも使わない。comment、raw座標、focus、viewport、manual position、confidence、severityは持たない。
-- SQLiteはstable identityと一つのcurrent graph値だけを保持する。updateは`expectedUpdatedAt`を条件にした
-  atomicなwhole-value replacementで、node/edge単位patch、過去値、Structure revision、version selectorを
-  持たない。deleteもpreviewで読んだ`updatedAt`がcurrent値と一致する場合だけ実行する。
-
-viewerはStructureをPR / repository file / Walkthroughと同じfirst-class document tabとして扱う。Structure
-folderには同じPRの複数Structureを並べる。開いた時点でcode tabを増やさず、人間がNodeまたはEdgeのsource
-actionを選んだ時だけ、Node IDまたはEdge ID + anchor indexをstable locatorとしてcurrent Structureからanchorを
-取得し、Structureの`sourceOid + path + line range`から最新`latestHeadOid`へ直接mappingする。
-変更されていない一意なrangeまたはfile-level anchorは最新commitへ開き、mapping不能時はStructureのexact
-`sourceOid`へ保守的にfallbackする。PR全体または最新commitを選択中なら、latest解決したfileは現在のglobal
-比較範囲で表示する。historical rangeではlatestのexact全文、source fallbackではanchor commitを表示する。
-Structureから開いたcode tabもsource-anchor共通contextとしてstable locator、最後に解決したanchor、解決結果、
-anchor時点、解決時HEAD、fingerprint、利用可能な最新fileを保持する。fallbackはcode tab上で理由とanchorの
-short SHA、最新file actionを表示する。HEADまたは同じstable claimのStructure anchor更新後は旧／新SHAと
-再解決actionを表示し、再解決時はbackendがcurrent Structureからlocatorの現在anchorを取得する。locatorのNode
-またはEdgeが削除された場合は、最後に解決したcodeを残して参照元claimの削除を説明し、解決不能な再解決actionを
-表示しない。Edgeの複数anchorはEdge ID + current配列indexで識別し、same-claim updateではsurviving anchorの順序を
-維持する。anchor単位のstable IDは持たない。再解決後もglobal commit rangeを変更しない。
-`Cmd` / `Ctrl`+clickは右ペインへ開き、global commit range、表示mode、Structure focusを変更しない。
-
-repository file headerは、file-level commentと同じeffective `sourceOid + path`に対するStructure逆引きactionを
-comment actionの直前へ常設する。`Pull Request.md`、Walkthrough、Structureには表示しない。loading中と0件は
-位置を保ったdisabled state、失敗は0件と区別したretry可能なerror stateとする。1件でも直接遷移せずpopoverを
-開き、current PRのStructure一覧順でtitle、focus先Node label、同じStructure内の追加一致数を表示する。
-popoverは通常のmenu keyboard操作、outside pointer、Escapeとtriggerへのfocus復帰を提供する。
-逆引き結果はStructure一覧のID + `updatedAt` fingerprintが変わるまでfreshとして扱い、commentなど無関係な
-change sequenceやtab復帰だけでは再取得しない。cached resultのbackground refresh中もpopoverとkeyboard focusを
-維持し、結果消滅により自動で閉じる場合はmenu内のfocusをtriggerへ戻す。Structure一覧の初回load完了前は
-逆引きqueryを開始せず、pollは一覧だけをinvalidateする。一覧から導出したfingerprint変更を逆引き更新の唯一の
-triggerとし、同じStructure revisionで旧fingerprintと新fingerprintを二重取得しない。Structure削除成功時も
-逆引きを直接invalidateせず、Structure一覧の更新後に新fingerprintで一度だけ取得する。navigation失敗時の明示retryは
-この制約の対象外とする。
-
-`GET /api/pull-requests/:id/structure-reference-index?sourceOid=<oid>`はtarget commit上の全effective fileを
-一度に解決し、`{ ok: true, index: { sourceOid, entries: Array<{ path, references }> } }`を返す。viewerは
-`pullRequestId + sourceOid + Structure ID/updatedAt fingerprint`をquery identityとし、file pathをidentityへ
-含めず、左右paneと同じOID上のfile間で一つのindexを共有する。Structureが0件ならcommit存在確認、tree、diffを
-実行せず空indexを返す。旧
-`GET /api/pull-requests/:id/structure-references?sourceOid=<oid>&path=<path>`は互換用に残し、同じindex resolverから
-指定pathだけを抽出する。current StructureのNode anchorだけを対象とし、Edge
-anchor、label／description内のpathらしい文字列、heuristic relationは含めない。Node anchorの
-`structure.sourceOid + anchor.path`からtarget commitへ、同じpathが存在すればそれを優先し、消えた場合だけ
-既存のcopy-aware Git比較でrename／copy successorが一意な時に追従する。caseは保持し、候補が複数、target fileが
-missing、line rangeだけがstaleの各場合は、それぞれ推測しない、matchしない、file-level matchを維持する。
-永続reverse indexは持たない。一index requestではtarget commitのtreeを一度だけ取得してpath存在確認を本文読込なしで
-行い、copy-aware Git比較も`structure.sourceOid + targetSourceOid`のcommit pairごとに一度だけ実行して
-`oldPath -> unique successor` indexを共有する。Node数に比例して同じ`--find-copies-harder`を起動しない。
-
-同じStructureの複数Nodeが一致した場合は1行へまとめ、originが一致すればorigin、そうでなければ全Edgeを
-undirectedとしてoriginからhop数が最小のNodeを選ぶ。unreachableはreachableの後、同距離はstable Node ID順と
-する。選択時は既に左右どちらかで開いている同じStructure tabを優先して再利用し、未openなら操作元paneへ開く。
-document workspaceとreading historyを通すためsource file tabとscrollを保ち、Backでfileへ戻す。pane別Structure
-sessionのNode位置、depth、zoom scaleを保ったone-shot requestとしてtarget Nodeをfocusし、Edge選択を解除して
-既存`centerNode`で中央へ寄せる。全体fitやcomponent remountは行わない。target Nodeがcurrent-value更新で消えた
-場合はoriginへfallbackせずnonfatal statusを表示し、逆引きqueryを再取得可能にする。one-shot requestは逆引きに
-使ったStructure summaryの`updatedAt`も保持する。表示detailがそれより古ければ同じrevisionへ更新されるまでNode
-不在を確定せず、同じrevisionで不在の場合だけ削除済みとする。detailの方が新しければ逆引きresultをstaleとして
-再取得する。Structure一覧のfingerprintが実際に変わった場合だけ逆引きqueryをinvalidateする。
-
-探索はHome、Back、focus、1-hop / 2-hop / All、pan、zoom、fit、focus center、node dragを提供する。
-HomeはAllへ切り替えてauthorial orientationへ戻す。Backはfocus / depth / cameraを含むreading historyを戻す。
-どちらもproducerが指定するnavigation pathではない。trackpadの通常wheelは
-pan、pinchに相当するCtrl / Meta付きwheelはpointer位置を中心とするzoomとして扱い、pan / zoom感度は従来値の
-2倍とする。overflowするNode上では、修飾キーなしの縦wheelをその方向へNode内scrollできる間だけNodeへ渡す。
-横wheel、Ctrl / Meta付きwheel、Node内scrollの上端／下端から外向きのwheelはcanvasへ渡す。layoutはfactual graph、
-optionalな`presentation`、stable IDを入力とするdeterministicなbehavior projectionとする。non-nullの
-`presentation`では`startNodeId`をauthorial attention anchorとする。backboneからstart-rootedなconnected skeletonと
-visual rankを導出する。長いbackboneは決定的に複数rowへ折り返し、全Node / Edgeとfactual directionを保持する。
-backbone外のNodeは接続先の近くの非重複slotへ配置する。入力配列順はgeometryへ影響させない。
-`presentation: null`とstart-only presentationは、topology、factualなEdge direction、`originNodeId` entrypointから
-同じprojectionを導出する。originを含むtopology componentでは、canonical directional linksのstrongly connected componentsを求め、
-directional weak componentごとにcondensation DAGをlongest-path layeringする。各SCCを連続したrank blockとして配置して
-SCC間relationを必ずforwardにし、originを含むgroupはorigin Nodeのrankが0になるようshiftする。これによりacyclic
-predecessorは負rank、successorは正rankになり、cycle内、つまり同一SCC内だけに不可避なnon-forward relationを残せる。
-SCC内はfactual directionをforward waveで展開する。origin以外のSCCではcandidate anchorをinternal non-forward数、
-originからのdirect incoming boundary、その他のinter-SCC incoming boundaryの左寄せ、outgoing boundaryの右寄せ、
-ambiguous bridge attachment、width、directional spanの順に
-評価する。そこまで同点のcandidateは、同じwidth内のlocal rank load profileと、origin marker、canonical directed
-in/out degree、ambiguous adjacency degreeを初期色としてtopology component全体のincoming / outgoing / ambiguous neighbor
-colorを反復した軽量なstructural profileで比較し、その後にだけstable Node IDを使う。
-load profileはwidthが同じcandidate間のcanonicalizationに限り、columnを増やしてmaxRowsを下げるobjectiveにはしない。
-undirected／reciprocal relationでorigin側と接続する別directional groupは、Nodeごとの無方向fallbackに崩さず
-group全体をそのbridge endpointへoffsetする。bridge自体をdirectional signalにはしない。originを含まないdisconnected
-topology componentのfallbackは変更しない。column内はbarycenter orderingを使う。
-ordinalなstable Node IDはtopology上のqualityが同点の場合の最終tie-breakerだけに使う。このrankは処理順や推奨読解順の
-producer claimではなく、viewerが
-factualなoriginとrelation directionから導出するprojectionである。同一unordered pairにundirected relationまたは
-両方向directed relationがあればdirectional signalから除外し、同方向parallelはpair-levelの1 link、self relationは
-0 linkとする。label、kind、description、path、変更種別は位置決定へ使わず、Edge label sizeはNode geometry決定後の
-placementだけに使う。stable IDは対称な配置を決定する最終tie-breakerに限る。non-nullの`presentation`は
-このtopology projectionへauthorial semanticsを加え、backboneが存在する場合だけ別のcanonical
-geometryを組み立てる入力である。backboneのvisual bandはstartからのundirected distance、
-crossing reduction、stable IDの順で決定的に導出する。factual directionはarrowとして保ち、backbone rankやauthorial
-reading directionへ変換しない。
-producer指定のlayer / stage / 座標、focus、viewport、manual positionは受け取らない。
-
-base mapはcurrent Structureだけから決定的に導出するcanonical full layoutで、新しいsessionと明示的なfull layout resetに
-使う。full session layoutはそれを起点にした人間のreading stateであり、All中のNode dragと、spatial organizerが
-変わらないwhole-value update後もretained Nodeの位置を維持する。削除後の空間を自動で詰めたり、selection変更で
-reflowしたりしない。新規Nodeは
-retained neighborの重心を起点に全方向の空き候補を調べ、既存のmental mapを壊さず発見できる位置へ置く。
-1-hop / 2-hopはfull layoutのfilterではなく、明示された局所中心とundirected factual distanceから導出したlocal graphを、局所専用のcanonical/manual layoutへ配置する。非表示Node / Edgeはrouting、label衝突、bounds、spacingの入力に含めない。局所のNode集合の両端を持つ実Edgeはすべて含め、合成Edgeを追加しない。local layoutはfull layoutの左右・上下の向きと相対順序、中心周辺のmental mapを可能な限り維持しつつ、非表示要素の抜けた空白を詰める。local中のdrag / Resetはlocal layoutだけを変更し、full positionsとAll cameraは保存してAll復帰時に復元する。
-Allから1-hop / 2-hopへ入る場合は選択中Nodeを局所中心とし、局所表示中の1-hop / 2-hop切り替えは現在の局所中心を維持して深さだけを変える。深さ変更では新しいvisible graphからautomatic local layoutを再導出し、以前の深さで自動配置されたNode座標を固定しない。Nodeの周辺表示またはdouble clickだけが局所中心を明示的に変更する。明示的な周辺表示のcamera frameは、Allではexact 1-hop、局所表示ではcurrent depthのvisible graph全体を対象にする。
-layout遷移中にpointer操作を開始した場合、補間中のNode座標はdrag継続用の一時的なrender stateとしてだけ取得し、full / local session layoutへ書き戻さない。drag閾値を超えた場合だけ操作対象Nodeの位置をreviewer-owned座標として確定する。Nodeとlabelの座標補間中は、新しい確定route、arrow、label guideを隠し、補間完了に合わせて表示する。
-Nodeのfull / local位置、selected Node、local center、depth、Graphのactive / All viewport、Guide disclosureは
-paneとStructure IDの組でbrowser session内に保持し、tab往復・pane移動・current-value更新で存続IDの状態を保つ。
-layout basisはprojection revision、backboneの有無、backboneがある場合のstartとnormalized endpoint adjacencyからなる。
-backbone追加／削除／adjacency変更時はcanonical geometryへrebaseし、scaleとfocusの画面位置を保つ。
-nullとstart-onlyは同じbasisを使い、thesis／startだけの編集、exact parallel Edgeの差し替え、prose変更ではmanual geometryを保つ。
-focus、depth、選択EdgeとGuide disclosureは独立して維持する。履歴はworkspaceと同じbrowser reading historyを使う。
-Fitのboundsはartifact revisionとgeometryが一致する場合だけ復元し、不一致ではstale boundsを破棄する。
-Nodeを指すsemantic frameは存続IDをcurrent geometryへ再投影し、basisが一致するmanual viewportを維持する。
-左右paneで同じStructureを
-開いてもreading stateとDOM参照を共有しない。reload、別browser、CLI、SQLiteへ座標を持ち越さない。drag後は
-canonical layoutへ戻せる。
-新しいsessionはartifact-derivedなHome frameから始める。`presentation`がnon-nullならactive focus / highlightを
-`startNodeId`に置き、そのNodeとexact factual 1-hop neighborのactual boundsをframeする。backbone membershipは
-stableなvisual emphasisとして残すが、Homeのcamera extentを広げない。start-onlyはnullと同じtopology-derived geometryを使う。この初期値はcurrent artifactから導出するだけで、
-durableまたはremote-controlledなreviewer stateではない。
-`originNodeId`は別のfactual entrypoint markerとして残す。`presentation: null`なら従来どおり
-`originNodeId`を初期focus / highlightとHome orientationのentrypointに使い、同じexact 1-hop boundsをframeする。どちらも一本道のstepperや
-autoplayにはしない。
-current-value更新でfocus Nodeが消えた場合は、
-producerの新しい`originNodeId`へ移動せずfocusなしのAllへ戻す。人間は明示buttonまたはEscapeでfocusを解除できる。
-`presentation: null`とstart-onlyの新しいsessionは全Node / Edgeを同じtopology base mapへ保持する。nullは
-`originNodeId`、start-onlyは`startNodeId`をHomeのattention targetとし、そのNodeと1-hop Nodeのactual boundsを
-padding付きでframeする。backboneを持つpresentationでも同じstart-centered 1-hop frameを使い、全backbone endpointをcamera targetへ追加しない。
-scaleにはViewer共通のminimumと局所frame用maximumを適用し、全graphの大きさだけを理由に初期detailを読めないscaleへ
-縮小しない。Edge route / label boundsは明示的なFit以外の初期Home boundsへ含めない。
-Nodeのsingle click / pointer tap / keyboard activationはそのNodeをselected stateにし、highlightとdetailを更新するが、local center、depth、Node座標、route / label foundation、viewportのpan / zoom / fitを
-一切変更しない。double click判定のためにsingle clickを遅延させず、timerや永続focus modeも導入しない。selected Nodeとlocal centerは独立したstate / visual cueである。
-All中のNode double clickはselectionを保ったまま、clicked Nodeとexact factual 1-hop Nodeを読めるboundsへcameraをanimateするone-shot navigationとし、depthはAll、full layoutも不変とする。local中のdouble clickはselectionとlocal centerをclicked Nodeへ更新し、同じdepthのlocal graph / layoutを再導出して1-hopをframeする。Nodeにはこのdouble clickと同値のkeyboard / touch可能な明示actionを用意する。source actionはこのnavigationをbubbleさせない。
-明示的に1-hop / 2-hopを選んだ時だけ、selected Node（なければsurviving local center / Home）を中心にlocal graphとlocal layoutを導出する。現在と同じdepthの再選択はno-opである。depth切替時は中心Nodeのscreen位置とzoomを保ち、double click / 明示local actionだけが1-hopをframeする。座標、route、label、leaderは一回のgeometry更新で一緒に切り替え、camera / layoutは200–300msの取り消し可能なtransitionを使うが、フレームごとにgeometryを再計算しない。reduced motionでは直ちに最終状態へ移り、連続操作は最新のintentを勝たせる。
-局所へ絞る時もcomplete extentへ戻るminimap / All / Fit、visible / total件数、
-start-centeredなHome、Backを常時回収可能にし、
-隠れたNode / Edgeをartifactに存在しないよう見せない。HomeはAllへ切り替え、Back / Forwardは直前のreading destinationを復元する。
-
-non-self Edgeのvisible routeはexactなsource / target Nodeのvisible boundary portへ接続する。clearanceはNode内部への
-侵入を避けるためだけに使い、endpointとの対応が曖昧になるvisible gapを残さない。directed Edgeはarrowheadを
-Nodeの下へ隠さず、markerを含むvisible routeの先端をtarget portへ接続する。Allでは全Node box、localではvisible Node boxだけを入力にしたdeterministic
-route modelで非endpoint Nodeを避ける。distinctなvisible relationのrouteが実質的な区間で同一またはほぼ同一の
-corridorを共有する場合はstable IDでlaneを分け、その区間を個別に追跡できるようにする。parallel / reciprocal Edgeは
-必ずこの対象に含む。endpoint直近だけ分岐して残りのpathを重ねることはlane分離とみなさない。self-loopは
-stable loopを使う。backbone Edgeはreserved corridorを優先し、branch Edgeは必要に応じてgutterを使う。
-Viewerとexportは同じroute geometry / label plannerを共有する。All / exportではfull graph、localではderived visible graphのEdgeのrouteとlabel slotをselection / hoverより先に解き、
-共通labelはselection変更で移動させない。normal detailでは全表示対象labelを一つの配置問題として解き、各labelを
-Node boxだけでなく他の全表示labelとも非重複にする。collision-freeなinline slotがなければassociation leader付きの
-deterministicな退避位置を使い、重なりや省略へfallbackしない。配置候補は通常幅と全文折り返し幅を同じ有限集合で比較し、labelの実矩形から対応Edgeへの最短距離を優先する。中央に置けない場合はEdgeの長手方向へ移動する候補を先に評価し、法線方向の大きな退避は後にする。source actionの個数を表示矩形へ含める。複数source chooserはlabel本体の近接順位を逆転させず、最終Node / label / leaderに対して上下左右4方向を評価して衝突の最も少ない側へ開く。leaderは対応Edgeから短く横へ離れ、対応/他Edgeや他leaderとの長い共線・近接並走を回避する一方、一点交差だけは遠方退避より軽いcostとする。Node / labelを通過せず、他の表示中labelが開くsource chooserも可能な限り塞がない。有限候補が尽きてもlabelを落とさず安定fallbackを返し、`edgeDistance`、`leaderLength`、`maxParallelOverlap`、`crossingCount`、`usedCompactWidth`、`spacingPressure`、`fallbackReason`を診断として残す。reviewer-owned manual配置が障害物で閉路を作りsafeなguideを位相的に不可能にした場合だけ、labelを省略せず`emergency`として最小交差のdirect guideを表示する。automatic layoutだけは近接余白不足の診断から関係するx/y bandのNode spacingだけを調整し、最大2回までreroute / replaceできる。`emergency` pressureでは通常の遠距離診断より大きいが有限のband gapを使う。manual layoutは自動で動かさない。normal detailより低いsemantic zoomでだけlabelを
-省略でき、その場合も明示inspect actionを残す。Edge labelを選ぶと対応する線と両端Nodeを強調する。
-relation labelの右にNodeと同型のexact source actionを置く。anchorが1件なら直接開き、複数ならlabel付近の
-compact chooserから全source evidenceを選べる。Relation上へsource file名は常時表示しない。
-Nodeはsource file identityをclaim titleと別の行に置き、source actionを右上の先頭行へ分ける。Nodeは固定cardの
-大きさを変えず、titleとdescriptionを省略しない。内容がcardを超える場合はNode内を縦scrollして全文を確認でき、
-descriptionの本文領域はsource actionの下も含めて右端まで使う。Node内scrollはlayout座標、Edge route、session座標、
-canvas zoomを変更しない。
-Graph canvasはfocus名、可視／全体件数、zoom率とminimapを常時提示する。minimapはcomplete canonical extent、backbone、
-current viewport、focusを示し、局所lensから全体へのorientationを保つ。non-nullの`presentation`では
-headerとbodyの間に一つのcompact Guideを置き、authorial startと個別にdiscloseできるthesisだけを示す。閉じたGuideは
-一つのcompact rowだけを占め、disclosureはsession stateである。全primary backbone Edgeをheaderへ
-重複列挙せず、Graph上のexact relation styleと必要ならcompactな凡例／件数で示す。start-onlyでもthesisとstart cueを
-省略しない。primary backboneのexact Node / Edgeを
-focus proximityとは別の色、線、markerで強調し、minimapにもbackboneとauthorial startを示す。focusから2-hop以上の
-Nodeはbackbone membershipにかかわらず同じ距離opacityを使い、Edge / labelは両endpointの遠い側のhop層へ従う。
-backboneは距離によるdetail hierarchyを打ち消さず、固有の線／markerとminimapで識別可能に保つ。activeなexact
-Relation selectionはreviewerが明示した現在のtargetなのでhop表示より優先できるが、artifact由来の
-backbone membershipだけでfocusから遠い要素のopacityやsemantic-zoom detailを復元しない。
-zoomはcardとRelation labelを一体として拡大縮小するが、読めないscaleではsecondary label / descriptionを
-semantic zoomで省略できる。省略はvisible / total count、selection / focusによるinspect、Home / Allによって明示的に
-回収できなければならない。広域の位置関係はminimapとHome、局所の読解はfocus / pan / zoom、complete graphはAllと
-明示的なfitで使い分ける。
-Structure固有のheaderはtitleとexact sourceを一つのcompact rowへ置き、scopeは同じrowから開くnon-modalな
-popoverで確認できるようにする。表示操作はcanvas上のsingle-row overlayとし、狭いpaneでも複数行へwrapして
-canvasの縦幅を奪わず、水平方向にscrollして全操作へ到達できるようにする。
-
-Structure headerはdocument単位のExport actionを持ち、現在のpane sessionのfull Node座標（local座標ではない）と選択commit範囲に対応する
-change presentationを使ってstandalone SVGまたは2倍基準のPNGを生成する。exportはfocus、depth、selected Edge、
-view mode、viewport、navigation history、Guide disclosure、semantic-zoom omission、Node内scroll位置を無視し、全Node、全Edge、
-全Edge labelを含む。boundsはNode、routed Edge、self-loop、
-arrow marker、label association leader、全Edge labelを含めて自動trimし、toolbar、minimap、canvas status、source action、grid背景は含めない。
-Nodeは画面と同じ固定寸法とnotationを維持し、source identity、title、descriptionを先頭から描画して収まらない
-Node textだけをellipsisにする。対話ViewerとexportのEdge labelは同じroute / 配置処理と全文wrap policyを使い、
-省略せず必要な高さへ衝突boxを広げる。Viewerは配置候補としてよりcompactなwrap幅も試せるが、文字列は切り捨てない。inline placementがないlabelは
-association leader付きの退避位置を使い、Nodeにも他のlabelにも重ねない。SVGは`foreignObject`、外部asset、外部stylesheet、raw markupを使わず、producer由来文字列を
-XML text / attributeとしてescapeする。directed Edgeのarrowheadはchange presentationごとのresolved colorを持つ
-明示markerを参照し、context依存paintを要求しない。origin cueはnotation固有のshape境界内へ収める。
-non-null presentationのexportはstart-onlyを含めthesisとSTARTを必ず含め、存在するbackboneのcompactな識別、
-各backbone endpointのlandmarkを描く。
-PNGは同じSVGからbrowser標準Canvas APIで派生し、最大dimensionとpixel
-budgetに収まるscaleへ縮小する。安全な最低scaleを下回る場合は不完全なPNGを生成せず明示的に失敗する。
-exportはbackend、DB、CLI protocol、Structure data modelを変更せず、実行後もreading stateを一切変更しない。
-
-1-hop / 2-hopは明示操作で選べる。selected Nodeが有効ならそれを中心にし、未選択ならsurviving local center、
-presentation start、originの順で有効な中心へfallbackする。有効な中心がない場合だけAllへ戻す。Allは全Nodeと全Edgeを表示する。relationを
-stable IDや件数で自動的に隠さない。bounded graphを超えるsubjectはproducerが明示brief内でscopeを狭めるか、
-requesterまたは上位composerへboundaryの再検討を返し、このproducer requestから別Artifactを自律的に増やさない。
-別のoriginから独立してtriggerされるbehaviorへ到達した時点も現在Structureの停止境界とし、必要なら隣接behaviorを
-callerへ報告するが、静的なsubsystem inventoryへ拡張しない。選択commit範囲に対する変更file presentationは
-badge / borderだけへ反映し、source identityとlayoutへ影響させない。
-
-publish / update / deleteはpassiveでbrowserを開かずnavigationを変更しない。publishは一つのlogical operationに
-保持する`idempotencyKey`を必須とし、同じcanonical payloadの再送は元のstable URIを返す。別payloadへのkey再利用と
-個別削除済みresultの再生成は拒否する。`pr reset`は対象PRのStructure publication recordも削除し、同じkeyによる
-新しいpublicationを許可する。`structure list`はPRごとのstable URIを含むsummaryを返す。viewerはpollで
-listとcurrent valueを更新し、stable IDでsession空間をreconcileする。open viewerには更新を明示しながら
-閲覧状態を維持する。削除は対象StructureとNode / Edge / anchor件数を確認
-したhuman action、または同じpreviewを読んだAgentへの明示authorization後だけ実行する。retained commit refは
-共有され得るため個別deleteでは外さず、PR resetをcleanup boundaryとする。
 
 ## 6. コメントモデル
 
@@ -1299,12 +912,6 @@ rvw walkthrough publish --stdin --json
 rvw walkthrough update <WALKTHROUGH_URI> --stdin --json
 rvw walkthrough delete <WALKTHROUGH_URI> --json
 rvw walkthrough delete <WALKTHROUGH_URI> --yes --json
-rvw structure get <STRUCTURE_URI> --json
-rvw structure list <PR_REF> --json
-rvw structure publish --stdin --json
-rvw structure update <STRUCTURE_URI> --stdin --json
-rvw structure delete <STRUCTURE_URI> --json
-rvw structure delete <STRUCTURE_URI> --yes --expected-updated-at <PREVIEW_UPDATED_AT> --json
 rvw comment create --stdin --json
 rvw comment list <PR_REF> --state unresolved --limit 50 --offset 0 --json
 rvw comment watch [--after <CURSOR>] [--interval 10] --json-seq
@@ -1317,7 +924,7 @@ rvw comment resolve <COMMENT_URI> --json
 rvw comment reopen <COMMENT_URI> --json
 ```
 
-current protocol versionは8とし、最初のpublic compatibility contractはversion 1である。公開前に
+current protocol versionは9とし、最初のpublic compatibility contractはversion 1である。公開前に
 使用した内部version番号は互換性保証の対象外とする。public release後は番号を再利用せず、breaking
 changeのたびに単調増加させる。capabilityは次を含む。
 
@@ -1338,19 +945,13 @@ comment.reopen
 pullRequest.sync
 pullRequest.list
 pullRequest.archive
-structure.list
-structure.read
-structure.presentation
-structure.preview
-structure.publish
-structure.update
-structure.delete
 walkthrough.list
 walkthrough.read
 walkthrough.publish
 walkthrough.update
 walkthrough.delete
 walkthrough.htmlPreview
+walkthrough.staticAssets
 ```
 
 ### 7.1 comment create
@@ -1496,7 +1097,7 @@ LLM往復なしにclaim、thread再読込、ack投稿まで進め、leaseとthre
 それ未満なら保証できる最大の正数、複数枠を保証できなければ1を指定し、予約数を超えない。driverはlimit
 未満だけauto-ackし、task stateを短周期で再確認する。投稿・返信ごとの`allowChanges`（既定false）で
 `investigate`と`change`のlaneに分ける。これは変更の許可であり、変更指示ではない。具体的な行動は本文の依頼から
-判断し、チェック済みでも回答だけで満たせる依頼には変更しない。uncheckedな投稿でもrvw内のWalkthrough・Structure・同梱アセットの作成と更新は依頼に応じて許可する。
+判断し、チェック済みでも回答だけで満たせる依頼には変更しない。uncheckedな投稿でもrvw内のWalkthrough・同梱アセットの作成と更新は依頼に応じて許可する。
 コード、commit、push、GitHub・PR情報の変更には引き続き対象投稿の`allowChanges: true`が必要で、成果物の削除は別途明示許可を要する。
 Artifact用の一時ファイルはレビュー対象リポジトリ外に作成する。rootの許可を返信へ継承しない。UIでは新規投稿・返信の送信前だけ許可を設定でき、投稿後と編集時にはチェックを表示しない。本文編集は送信時の許可を保持する。Agent CLIは
 許可を付与できない。permission変更は同じpost IDの新規event（kind=`permission-changed`）として記録する。
@@ -1584,10 +1185,10 @@ stdinの最小例:
 {
   "pullRequest": "https://github.com/owner/repo/pull/123",
   "sourceOid": "0123456789abcdef0123456789abcdef01234567",
-  "title": "Request flow",
-  "body": "Start at [the handler](rvw-ref:handler), then inspect the [composition root](rvw-ref:composition).",
+  "title": "Request handler wiring",
+  "body": "~~~html-preview\n<article><p><a href=\"rvw-ref:composition\">The composition root</a> registers <a href=\"rvw-ref:handler\">the request handler</a>.</p></article>\n~~~",
   "authorLabel": "Agent name",
-  "diagramBindings": { "Handler": "handler" },
+  "diagramBindings": {},
   "references": [
     {
       "id": "handler",
@@ -1608,7 +1209,7 @@ stdinの最小例:
 ```
 
 `pullRequest`と`sourceOid`、title、body、1件以上のreferenceは必須である。CLIはcommit、path、
-任意のline range、Markdown reference、実在する対応済みMermaid node-like elementへのdiagram bindingを検証し、本文linkまたはdiagram bindingから
+任意のline range、Markdown / HTML reference、実在する対応済みMermaid node-like elementへのdiagram bindingを検証し、本文linkまたはdiagram bindingから
 一度も参照されないreferenceを拒否してから、一つのSQLite transactionで保存してchange sequenceを
 更新する。成功responseは`rvw://walkthrough/<uuid>`を含むWalkthrough全体を返す。
 このcommandはbrowserを開かず、どのviewerのnavigationも変更しない。
@@ -1637,42 +1238,7 @@ rvw walkthrough delete <WALKTHROUGH_URI> --yes --json
 postを一つのSQLite transactionで物理削除し、change sequenceを更新する。この削除はretained commit refを
 削除しない。
 
-### 7.5 Structure lifecycle
-
-```bash
-rvw structure get <STRUCTURE_URI> --json
-rvw structure list <PR_REF> --json
-rvw structure preview --stdin --json
-rvw structure publish --stdin --json
-rvw structure update <STRUCTURE_URI> --stdin --json
-rvw structure delete <STRUCTURE_URI> --json
-rvw structure delete <STRUCTURE_URI> --yes --expected-updated-at <PREVIEW_UPDATED_AT> --json
-```
-
-preview inputはDB、repository runtime、Agent socketを初期化せず、publish/updateと同じ`sourceOid`、`title`、
-`scope`、`originNodeId`、required nullableな`presentation`、全`nodes`、全`edges`をpure validationへ通し、presentationに依存しないneutral topology diagnosticの
-`columnCount`、`rowsPerColumn`、`maxRows`、pair-level directional link数、non-forward数とratio、origin outgoing数、
-canonical authoring warningsを返す。publish inputは`idempotencyKey`、`pullRequest`、`sourceOid`、`title`、`scope`、requiredな`originNodeId`、
-required nullableな`presentation`、全`nodes`、全`edges`を持つ。同じkeyとcanonical payloadの再送は元のStructureを返し、別payloadとのkey conflictと
-削除済みresultを明示errorにする。`list`はPR selectorからstable `ref`を含むsummaryを返す。updateは
-`expectedUpdatedAt`と`pullRequest`を除く同じcurrent値の完全置換である。CLIとAgent socketは同じschemaと
-application validationを使用し、commit availability、PR ownership、UTF-8 document、line pair、ID、endpoint、
-`originNodeId`、anchor総数、count、byte上限に加え、presentationの文字数、current Node参照、backbone Edgeのunique性と
-stable normalization、derived Node数、start membership、weak connectivityを検証する。
-start-only presentationはbackboneがなくても受理する。publish成功は新しいstable `rvw://structure/<uuid>`、update成功は同じID / URI /
-`createdAt`と新しい`updatedAt`を返す。publish/update成功responseはexact persisted graphから導出したwarningsを
-additive optional fieldとして返し、warningは保存せず成功扱いを変えない。updateはcurrent `updatedAt`がexpected値と一致する時だけ保存し、不一致は
-409の`STRUCTURE_CONFLICT`を返す。どちらもretained commit refを確保してから一つのSQLite transactionで保存し、
-失敗時はref作成をrollbackする。過去graphは保存しないが、削除済みNode / Edge IDのtombstoneは保持して
-stable identityの再利用を拒否する。
-
-`get`はcurrent Structureと対象PR identity、local repository pathを返し、旧保存値を含め`presentation`を必ず
-`null`またはobjectで返す。`--yes`なしのdeleteは
-`STRUCTURE_DELETE_CONFIRMATION_REQUIRED`、current Structure、Node / Edge / anchor件数を返してexit 2とする。
-confirmed deleteはpreviewの`updatedAt`を必須とし、current値が変わっていない場合だけ物理削除する。全commandは
-passiveでviewerを操作しない。
-
-### 7.6 JSON transport contract
+### 7.5 JSON transport contract
 
 - machine consumerは`--json`または`--stdin --json`を必須とし、stdoutへJSON valueを一つだけ返す。
 - 長時間の`comment watch`だけは`--json-seq`を必須とし、stdoutへRFC 7464 frameを複数返す。
@@ -1687,7 +1253,6 @@ passiveでviewerを操作しない。
 - `walkthrough list`は登録済みPRをURLまたは一意な番号で解決し、既定50、最大100のoffset paginationで
   lightweight summaryとcanonical URIを返す。body、reference、diagram bindingは読み込まず返さない。
 - `walkthrough get`はcurrent WalkthroughとPR identity、local repository pathを返す。
-- `structure get`はcurrent StructureとPR identity、local repository pathを返す。
 - `comment list`は登録済みPRをURLまたは番号で受け、`unresolved`を既定に`resolved` / `all`も選べる。
   `limit`は既定50、最大100、`offset`は既定0とし、`total`、`hasMore`、`nextOffset`を返す。
   各threadはURI、state、target要約、post件数、root postの先頭512 bytes、latest headに対してserviceが
@@ -1741,7 +1306,7 @@ runtimeを持てる。通常の`rvw`と`rvw open`はこのsocketの内部`viewer
 `runtime.stop`操作で現在のdatabaseのruntimeだけを停止する。これらの内部操作は公開Agent capabilityにしない。
 内部socketは旧browser管理runtimeとの混在を拒否する。一覧targetでは`list: true`を送り、
 responseの`pullRequestId`は`null`にする。PR targetでは従来どおりreferenceを解決する。
-`viewer.open`はviewer leaseやstartup reservationを作らない。現在はGitHub Artifactを含むコメント対象に合わせて公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->8<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->10<!-- /rvw-value -->を要求する。
+`viewer.open`はviewer leaseやstartup reservationを作らない。公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->9<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->11<!-- /rvw-value -->を要求する。
 成功したpingの`protocolVersion`が内部socket protocolと違う場合も、そのruntimeは使わず再起動を案内する。
 Agent CLIはDBを直接開く前に
 socketへ同じapplication service操作を依頼する。`RVW_AGENT_SOCKET_PATH`未指定時はrequest送信前の接続失敗
@@ -1773,10 +1338,11 @@ CREATE TABLE app_meta (
 );
 
 -- change_sequence、revision_pull_requests、revision_pull_request_content、revision_comments、revision_walkthroughs、
--- revision_structures、revision_github_artifacts、global theme_preference、comment_watch_database_idを保持する。
+-- revision_github_artifacts、global theme_preference、comment_watch_database_idを保持する。
+```
 
 `GET /api/meta/change-sequence`はglobal `changeSequence`を互換用に維持し、加えて
-`revisions: { pullRequests, pullRequestContent, comments, walkthroughs, structures, githubArtifacts }`を返す。
+`revisions: { pullRequests, pullRequestContent, comments, walkthroughs, githubArtifacts }`を返す。
 新規の `githubArtifacts` は0から開始する。既存domainのmigration時は各revisionを
 既存のglobal sequenceから初期化し、旧DBの初回pollを安全側に倒す。`pullRequests`は取得時刻を除く意味的なPR metadata、
 `pullRequestContent`はtitle/bodyだけを所有する。同一GitHub responseの再同期や同じstatus/locationのwriteではどちらも
@@ -1785,8 +1351,8 @@ location変更もPR Markdownはinvalidateしないが、repository availability�
 各logical write transactionはglobalを一度、実際に変更したdomainだけを一度進める。Walkthrough削除で紐づくcommentが
 存在する場合とresetだけが複数domainを進める。冪等key付きcomment replyの再送や既にresolvedのcommentへの同じresolveは
 実変更に数えず、`comments` revisionを進めない。viewerはdomain revisionを比較し、PR metadata、PR virtual
-document/search、comments、Walkthrough、Structure/index、GitHub Artifact一覧をそれぞれ独立に更新する。global sequence変化だけを
-理由に全queryをinvalidateしない。PR metadata、comments、Walkthrough、Structureのmutable queryは初回domain revision
+document/search、comments、Walkthrough、GitHub Artifact一覧をそれぞれ独立に更新する。global sequence変化だけを
+理由に全queryをinvalidateしない。PR metadata、comments、Walkthroughのmutable queryは初回domain revision
 snapshot取得後にだけenableする。stable keyのmutable queryでrevision変更を検出した場合は、data未取得の初回fetchも含めて
 対象fetchをcancelしてからinvalidateし、旧requestの成功が新revisionの再取得を消さないようにする。
 change-sequence pollはglobal sequenceと全domain revisionを1 SQL statementでsnapshot化する。
@@ -1795,10 +1361,11 @@ stable keyを使うcomments queryは
 `comments GET → 外部write → 初回revision baseline`の順序で更新を取りこぼさない。snapshot前のwriteは初回GETへ入り、
 snapshot後のwriteは次のpollが検出する。repository locationはGit object availabilityを変え得るため、
 `pullRequests` refetch後に`localRepositoryPath`または`gitCommonDir`の実変更を検出した場合だけ、そのPRのtree、changed files、
-repository document/diff/search、Structure reverse index、Mermaid peek、repository-file comment placementのin-flight fetchを
+repository document/diff/search、Mermaid peek、repository-file comment placementのin-flight fetchを
 cancelしてから明示invalidateする。
 statusなど他のPR metadata変更ではこのGit-backed invalidationを行わない。
 
+```sql
 CREATE TABLE pull_requests (
   id TEXT PRIMARY KEY,
   host TEXT NOT NULL,
@@ -1935,45 +1502,15 @@ CREATE TABLE walkthrough_references (
         (start_line IS NOT NULL AND end_line IS NOT NULL AND start_line > 0 AND end_line >= start_line)),
   PRIMARY KEY(walkthrough_id, reference_id)
 );
-
-CREATE TABLE structures (
-  id TEXT PRIMARY KEY,
-  pull_request_id TEXT NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
-  source_oid TEXT NOT NULL,
-  title TEXT NOT NULL,
-  scope TEXT NOT NULL,
-  graph_json TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE TABLE structure_publish_idempotency (
-  key_hash TEXT PRIMARY KEY,
-  request_hash TEXT NOT NULL,
-  structure_id TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE structure_retired_node_ids (
-  structure_id TEXT NOT NULL REFERENCES structures(id) ON DELETE CASCADE,
-  node_id TEXT NOT NULL,
-  retired_at TEXT NOT NULL,
-  PRIMARY KEY(structure_id, node_id)
-);
-
-CREATE TABLE structure_retired_edge_ids (
-  structure_id TEXT NOT NULL REFERENCES structures(id) ON DELETE CASCADE,
-  edge_id TEXT NOT NULL,
-  retired_at TEXT NOT NULL,
-  PRIMARY KEY(structure_id, edge_id)
-);
-
 ```
 
 commit table、review version table、PR revision tableは持たない。既存Phase 1 DBはmigrationで
 version参照をcommit OIDへ移し、旧PR本文コメントはquoteが復元できない場合Outdatedとして残す。
 既存の`refs/rvw/pr/<n>/version/...`は旧comment source objectを失わないようresetまで保持し、
 以後の同期だけがcommit ref形式を使う。
+
+migration 031は廃止した関係図の専用テーブルと更新カウンターだけを削除し、Walkthroughへの変換は行わない。
+既存のPR、コメント、Walkthroughとその参照・アセット、保持済みGit refを維持する。
 
 ## 9. Application / API
 
@@ -2007,11 +1544,6 @@ GET /api/pull-requests/:id/walkthroughs
 GET /api/pull-requests/:id/walkthroughs/:walkthroughId
 GET /api/pull-requests/:id/walkthroughs/:walkthroughId/references/:referenceId/resolve
 DELETE /api/pull-requests/:id/walkthroughs/:walkthroughId
-GET /api/pull-requests/:id/structures
-GET /api/pull-requests/:id/structures/:structureId
-GET /api/pull-requests/:id/structure-reference-index?sourceOid=...
-GET /api/pull-requests/:id/structure-references?sourceOid=...&path=... # compatibility
-DELETE /api/pull-requests/:id/structures/:structureId
 
 GET  /api/pull-requests/:id/comments
 POST /api/pull-requests/:id/comment-placements/resolve
@@ -2033,8 +1565,8 @@ pagination前に除外する。Open、Draft、および状態未取得のlegacy�
 github_state IS NULL`の保存済みPRだけを最大4件並列で取得する。対象がなければGitHub認証も行わない。
 成功したstatusは一つのSQLite transactionで反映し、部分失敗を結果へ含める。`attempted`、`updated`、
 `failures`は全登録件数ではなく、この同期対象についての件数と結果を表す。
-各行はPR identity、title、GitHubの作成／更新日時、cached Approve数、未解決／解決済みcomment数、Walkthrough数、Structure数だけを持つ
-SQLite専用read modelとする。Git commitを読む`getPullRequestView()`は呼ばず、先に一覧1ページを絞ってから
+各行はPR identity、title、GitHubの状態と作成／更新日時、cached Approve数、未解決／解決済みcomment数、
+Walkthrough数、アーカイブ日時を含むSQLite専用read modelとする。Git commitを読む`getPullRequestView()`は呼ばず、先に一覧1ページを絞ってから
 その行だけのcountをaggregate queryで取得し、PRごとのN+1 queryを作らない。順序は
 `github_updated_at DESC`の後に永続IDを
 tie-breakerとして固定する。
@@ -2056,7 +1588,7 @@ HTTP PATCHは`{ archived: boolean }`、CLIは`rvw pr archive <PR> --json`と`rvw
 両transportは共通serviceを使い、Git/GitHubへのアクセスやviewer起動を伴わない。未登録PRはPR_NOT_FOUNDとする。
 `rvw pr list --json`は一覧APIと同じread model・paginationを返す。`--include-archived`、`--include-closed`は
 独立したfilter解除、`--offset`と`--limit`は既定0と50、limit上限100。Agent socketと直接DBの両経路を提供する。
-protocol v6の追加capabilityは`pullRequest.list`と`pullRequest.archive`。
+必要なcapabilityは`pullRequest.list`と`pullRequest.archive`。
 アーカイブ済みでも直接open・閲覧・コメント・同期は通常どおり。open、sync、refresh、reset、新commit・コメントでは
 自動解除しない。一括status更新対象も変更しない。同梱Skillには自動制御を追加せず、本人の承認などの判定は
 ユーザー独自SkillとGitHub情報へ委ねる。
@@ -2067,7 +1599,7 @@ protocol v6の追加capabilityは`pullRequest.list`と`pullRequest.archive`。
 Git / GitHubには問い合わせない。`rvw open [PR]`の保存済みPR／現在branchの解決は変更しない。
 `--no-open`、`--foreground`、`--port`は両方の起動方法で同じlifecycle規則に従う。
 URLに`pullRequestId`がない場合はuser-global SQLiteへ登録済みのPull Request一覧をworkspace入口として表示する。
-一覧は`owner/repository`、PR番号、title、cached Approve数、未解決／解決済みcomment数、Walkthrough数、Structure数、GitHub上の作成／更新日時を
+一覧は`owner/repository`、PR番号、title、cached Approve数、未解決／解決済みcomment数、Walkthrough数、GitHub上の作成／更新日時を
 一行にまとめ、未解決comment数は`unresolved`と表示する。左列はPR identityを1段目、状態とApproveのbadgeを
 2段目に置く。Approve数は状態badgeの右隣にOpenと同じ色で
 `<count> Approved`と表示し、0件または未取得なら表示しない。PR titleは省略せず、必要な高さまで複数行に
@@ -2135,7 +1667,7 @@ Viewerの最優先目的は、選択commitが作るrepositoryの状態を利用�
 
 最上部のtop barにPR情報と、repository全体へ作用するcommit範囲、表示、diff styleを並べる。
 `Hide Whitespace`、同期、reset actionは右端の`...` menuへ格納し、通常時の縦幅を増やさない。
-各paneのtab列はPR、repository file、Walkthrough、Structure、GitHub Artifactの文書navigationだけに使う。
+各paneのtab列はPR、repository file、Walkthrough、GitHub Artifactの文書navigationだけに使う。
 
 ```text
 top bar
@@ -2184,15 +1716,9 @@ line保証のない最新fileへのactionをpane内で明示する。
 CLIによる同一ID更新はpoll後に開いているtabへ反映する。viewerの削除actionは紐づくcommentとpostの件数、
 参照が無効になること、不可逆性を確認してから実行し、成功後はtabとsidebar itemを閉じる。
 
-Structureは別のvirtual folderへ同じPRのcurrent artifactを複数表示する。選択するとdedicated graph viewerを
-同じdocument workspaceへ開き、1/2-hop / All、focus、pan / zoom / fit / drag、Relation選択、
-exact source actionを提供する。Walkthrough Markdown viewer、Mermaid renderer、Phase 0 fixture rendererを
-再利用してStructureの意味を擬似実装しない。poll updateではopen tabのtitle / contentを置き換え、sessionの
-stable-ID位置とviewportをreconcileする。source actionとpane移動後にStructureへ戻ってもorientationを保つ。
-
 ## 11. Reset
 
-`rvw pr reset <PR> --yes`は対象PRのlocal comments、posts、targets、Walkthrough、code reference、Structure、GitHub Artifact cache、
+`rvw pr reset <PR> --yes`は対象PRのlocal comments、posts、targets、Walkthrough、code reference、GitHub Artifact cache、
 `refs/rvw/pr/<n>/...`
 を削除し、現在のGitHub状態を同期してcurrent head refを作り直す。削除件数を事前表示し、
 CLIは`--yes`必須とする。不可逆であり、明示的な利用者authorizationなしにAgentが実行しない。
@@ -2289,7 +1815,6 @@ invariant検証を行う。書き込みに失敗し、その補償として作�
 - dirty判定errorには対象repository pathとstatus entry一覧を含める
 - invalid commit range / object / path
 - invalid Walkthrough reference / Mermaid binding / HTML preview / line range
-- invalid Structure identity / endpoint / origin / presentation / source anchor / line range / payload
 - refとOID不整合
 - binary / too large
 - stale protocol
@@ -2306,17 +1831,8 @@ Unit:
 - line mapping、rename、Outdated
 - comment resolve/reopen、URI、CLI/API schema
 - Walkthrough schema、URI、Markdown reference / HTML preview validation、行comment placement
-- bundled composer / producer Skill contractのrole、authority、file-map invariants、incremental Walkthrough、diagram
-  selection / binding boundary、およびagent metadataとの整合。必要語の存在だけで品質済みとせず、実commitに固定した
-  producer exampleをschema parseし、source anchor、file-mapのpath uniqueness / file-level Node / evidenced Edge、
-  Walkthrough reference reachability / diagram ID scope、同一changeに対する三surfaceの異なる問いを検証する
-- Structure schema、URI、neighborhood completeness、presentationのbackbone参照／connectedness／start membership／
-  exact backbone Edgeのnon-semantic array normalization、旧graphのnull normalization、逆引きtarget Nodeのundirected最短hop選択、
-  Node非衝突、presentation-aware／topology fallback canonical layout、source / target boundary-port接続、
-  obstacle-free route、shared／near-coincident corridorを持つdistinct visible relation（parallel / reciprocalを含む）の
-  実質的lane分離、normal-detail labelのNode／label相互非重複と
-  leader付きdisplaced placement、session reconciliation
-- DB migration 001→current
+- 同梱Skillの構成判断、調査と操作の権限、Walkthroughのコード参照と図の検証、agent metadataとの整合
+- DB migration 001→current、migration 031で既存のPR、コメント、Walkthroughとその参照・アセットを保持すること
 - Pull Request一覧のGitHub更新日時順、stable tie-breaker、aggregate count、Closed / Merged filter適用後の
   pagination、既存行の不明な作成日時と状態、Open／状態未取得だけを対象とする明示的な一括status更新と部分失敗
 
@@ -2344,11 +1860,6 @@ Integration（実git + fake GitHub）:
 - `--foreground`のowner競合とsignal停止、`--no-open`の新規foreground起動と既存runtime再利用時の即時return
 - doctorのDB write transactionとAgent疎通
 - source anchor付きWalkthroughの登録、取得、同一ID完全置換、全体／行comment保持とOutdated、確認付き削除、reset削除
-- source anchorとrequired nullable presentation付きStructureの登録、一覧、取得、同一ID atomic完全置換、
-  PR ownership、ref rollback、確認付き削除、reset削除
-- 1 Node / 0 EdgeのStructure、rename / delete後のchosen `sourceOid`に存在するpathだけを使うsource validation、
-  file-map authoring例とruntime schemaが新Artifact kindなしで両立すること
-- effective fileからNode anchorだけを対象にしたexact／rename-aware逆引き、複数Node集約、一覧順、Edge-only除外、line range staleness、ambiguous copyとcross-PR分離
 - worktree間共有
 
 E2Eで登録済みPR一覧、Closed / Merged filterと状態未取得行、empty state、URLに保持するpagination、
@@ -2365,8 +1876,7 @@ Open / Draft / Closed / Merged badge、一覧表示中のchange-sequence polling
 7. headを変えないPR本文だけのrefreshで、行数が変わった最新本文を末尾まで表示
 8. 既存PR本文commentのinline位置とOutdated表示を同じrefreshで更新
 9. old code commentのtrackingまたはOutdated
-10. WalkthroughまたはStructureを開いてもcode tabを自動で開かず、Walkthroughのinline reference／Mermaid
-    nodeまたはStructureのNode／Edge source actionを人間が
+10. Walkthroughを開いてもcode tabを自動で開かず、本文のinline referenceやMermaid nodeを人間が
     選んだ時だけanchorから最新HEADへ直接mappingする。成功時はrenameとline shiftを含む最新位置、
     変更・曖昧・削除時は途中commitを探索せずanchorへfallbackし、説明tabを保持する。fallbackはshort SHA、
     最新で変更済みの説明、利用可能な最新file actionを表示する。latest解決の変更表示はglobalなcommit
@@ -2397,29 +1907,7 @@ Open / Draft / Closed / Merged badge、一覧表示中のchange-sequence polling
     Comments sidebarのthreadをactivateできる。表の途中行からcommentボタンまで段階的にpointerを移動しても、
     経路上の次行へtargetが切り替わらず、保存・reload後も元のcellへanchorする。経路を離れると別cellを選べる。
     Pane Findはiframe本文を検索・highlight・前後移動できる
-21. 同じPRのStructureを2件以上一覧し、片方を開いてもcodeを自動表示せず、1/2-hop / All、focus、
-    Home / Back、全relation表示、Relation選択、pan / zoom / fit / drag / layout resetを操作できる。
-    non-null presentationではthesisとauthorial startがcompact Guide、start-centered exact 1-hopの初期Home、exportへ反映され、optionalな
-    connected exact-Edge primary backboneがある場合だけcanonical geometryをorganizeする。
-    Guideはstart / thesisだけの一行まで折り畳める。Nodeのsingle clickはcameraを変更せず、
-    double clickだけがclicked Nodeのexact 1-hopをmaximum scale付きでframeし、Backで復元できる。nullとstart-onlyは同じtopology
-    projectionになり、どちらも全Node / Edgeを探索できる。Edgeはsource / target Nodeのvisible boundary portへ
-    接続し、shared／near-coincident corridorを持つdistinct visible relationはparallel / reciprocalを含め実質的な区間を
-    別laneとして追跡できる。normal detailでは全relation labelが
-    Nodeおよび相互に重ならず、inline conflictはleader付きdisplaced slotへ退避する
-22. StructureのNode / Edge anchorを通常clickで左、modifier-clickで右へsource-anchor共通context付きで開く。
-    latest成功、source fallback、latest file action、historical rangeのlatest exact全文、HEAD更新後のstale表示と
-    再解決を確認し、global commit選択を変えない。同じNode IDのanchor変更、旧anchorの別claimでの再利用、Edge ID +
-    anchor indexの変更、参照元claim削除、HEADとStructureの同時更新をstable locatorで判定する。Structureへ戻った時と
-    same-subject poll update後にspatial organizer adjacencyが同じならstable-ID位置とviewportを維持し、organizerが
-    変わればnew canonical geometryへrebaseしつつfocusのscreen位置とscaleを維持する。parallel backbone relationだけの
-    変更、null↔start-onlyと
-    start-onlyのthesis / startだけの変更ではmanual geometryを維持する
-23. focusなしとAllで全Node / Edgeが表示され、同じStructureを左右paneへ開いてもsessionとDOM IDが競合しない
-24. repository file headerのStructure actionで0件、1件popover、複数Nodeの`+N`、Edge-only除外、rename先を確認し、
-    選択時は既存Structure tabとpane sessionを再利用してtarget Nodeだけを中央へfocusする。zoom、Node位置、depth、
-    source file tabを維持し、Backで元fileとscroll位置を復元する。Escapeはpopoverを閉じてtriggerへfocusを戻す
-25. 旧通知設定があっても通知UI・権限要求・通知生成がなく、受付投稿から最終回答への更新がpollingで画面へ反映される。
+21. 旧通知設定があっても通知UI・権限要求・通知生成がなく、受付投稿から最終回答への更新がpollingで画面へ反映される。
 
 CLI contract:
 
@@ -2442,17 +1930,12 @@ CLI contract:
 - comment create/reply/edit/syncのpost単位reference検証、保存、完全置換、commit保持、idempotency
 - `walkthrough list/get/publish/update/delete`のPR解決、pagination、bounded output、stable order、
   list→get接続、validation、同一ID更新、削除反映、shared transport、offline read、passive navigation contract
-- `structure get/publish/update/delete`のschema、v5 required nullable presentation、shared transport、同一ID whole-value update、
-  旧graphのnull normalization、削除preview、passive contract
-- `rvw-review-compose`がPR-wide compositionを担い、必須のPR-scoped file-map Structureの存在を制約として、
-  fixed 3-Artifact templateやWalkthrough / 通常Structureの常時pair、mandatory reading orderを要求せず、
-  adaptiveな構成とdirect code readingを選び、overlap、terminology、missing / cross-boundary risk、
-  over-fragmentationを構成全体で再確認し、永続Setや新Artifact kindを要求しないcontract
-- `rvw-walkthrough` / `rvw-structure`が上位briefのsubject、scope、inclusion / exclusionをauthoring authorityとして
-  一つのbounded Artifactだけを作り、`mustEstablish`、suggested origin / relation / invariantはcommit済みsourceから
-  独立に検証し、PR-wide compositionを引き受けず、それぞれのrepresentation rejectionを維持するcontract
+- `rvw-review-compose`がPR全体でも直接コードを読むだけの構成を選べること。説明が必要な場合は
+  内容の重複、用語の揺れ、重要な依存関係の欠落、細分化のしすぎを再確認し、読む順序を固定しないこと
+- `rvw-walkthrough`が上位の依頼で指定された問いと範囲を守り、処理の流れや関係を一つの説明にまとめること。
+  提示された主張をcommit済みsourceから独立に検証し、PR全体の構成判断を引き受けないこと
 - `pr sync`のreply/head関連付けと非冪等時の再取得
-- 5つのSkillの初回install、同一内容の再install、いずれかに差異がある場合の更新検知と`--force`
+- 4つのSkillの初回install、同一内容の再install、いずれかに差異がある場合の更新検知と`--force`
 - Skill installerが対象Skill directory外を変更しないこと
 - `skill status --json`のschema
 
@@ -2462,8 +1945,8 @@ Package smoke:
 - CLIはNode built-in以外のruntime依存を`dist/cli.mjs`へbundleし、package manifestにruntime
   `dependencies`を残さない
 - 空のnpm cacheを使ってtemp prefixへoffline global installし、`rvw --version`と`rvw doctor`を実行
-- temp Skill rootへCodex / Claude Code向けの同じ5つのSkillをinstallし、`skill status --json`で一致を確認
-- static assets、migrations、`rvw` / `rvw-review-compose` / `rvw-walkthrough` / `rvw-structure` /
+- temp Skill rootへCodex / Claude Code向けの同じ4つのSkillをinstallし、`skill status --json`で一致を確認
+- static assets、migrations、`rvw` / `rvw-review-compose` / `rvw-walkthrough` /
   `rvw-watch-comments` Skill assetがtarballに存在することを確認
 
 必須commands:
@@ -2497,57 +1980,47 @@ rvw skill status
 Skill sourceはcwdではなく実行中CLIのpackage rootを基準に解決する。`--force`でも対象Skill
 directory以外を削除しない。一度のinstallでコメント取得・返信・sync用の`rvw`と、PR全体のreview
 composition用の`rvw-review-compose`、一つのWalkthroughの検証・publish・current値更新・確認付き削除用の
-`rvw-walkthrough`、一つのStructureのbehavior / file-map role選択・検証・publish・current値更新・確認付き削除用の
-`rvw-structure`、新規post監視用の`rvw-watch-comments`を配置する。5つのSkillの名前と内容はCodex / Claude Codeで共通とし、
+`rvw-walkthrough`、新規post監視用の`rvw-watch-comments`を配置する。4つのSkillの名前と内容はCodex / Claude Codeで共通とし、
 platform adapterが変えるのは既定のSkill rootだけとする。Agent名はSkillへhardcodeせず、CLIの任意
 `authorLabel`として実行中Agentが正確に判断できる場合だけ渡す。
 
-`rvw-review-compose`は一つのPull Requestまたは明示review subjectを調査し、主要な理解上の難所とcouplingを
-見つけ、必要な時だけsession内のboundedな理解単位へ分ける。PR全体のdefault compositionでは、少なくとも一つの
-PR-scoped file-map Structureを必ず含める。実際に独立した変更領域は複数file mapへ分けられるが、同じPRという
-架空relationで結ばず、実在する共有contract / dependencyも不自然に隠さない。既に同じsubjectのfile mapがあり、
-current sourceに対して有効ならreuse / updateを優先し、「必須」をduplicate publicationと解釈しない。明示的に
-boundedなlocal subjectのcompositionではArtifact 0件を引き続き許容する。
+`rvw-review-compose`は一つのPull Requestまたは明示された問いについて、コードを直接読む箇所と、
+説明が理解を助ける箇所を選ぶ。PR全体を扱う場合も、コードとその確認理由だけで十分ならWalkthroughは0件でよい。
+ファイル一覧、概要図、決まった数の説明や読解順を要求しない。
 
-このfile-map constraintの中でも、最少Artifact数ではなく、各surface内部の複雑さ、
-surface間のjoin、分割で隠れるcouplingを含むreviewerのtotal comprehension costを最小化する。各単位についてordered lifecycle / causalityなら
-Walkthrough、どのcodeが状態を読み書きしcontractを利用するかという関係なら通常Structure、局所的な条件や実装詳細なら
-直接code readingを選ぶ。意味のあるbehavior changeには原則Walkthroughを用意する一方、local changeでは直接code
-readingだけを組み合わせられ、通常Structureはfile mapと別の関係質問に独立した価値がある場合だけ含める。
-Walkthroughと通常Structureを常にpairにしない。file mapはoverview予習ではなく、どの入口から読んでも途中で
-physical implementationへ位置付け直せる土台である。Overview / State / Flow / Error / Test / Structureの固定template、
-単位ごとのArtifact作成、完全な説明set、file-map-first invocationまたはreading orderを要求せず、最小の外部表現で
-mental-model loadを下げ、重要なcouplingを隠さないことをqualityとする。
+各説明の複雑さ、別々の説明を読み合わせる負担、分割で見えにくくなる依存関係を考慮する。
+たとえば、非同期処理の順序や失敗条件が複雑なら具体的な一件を追う。状態の所有者や契約の利用先が
+分かりにくければ、根拠へのリンクを添えた表や図で関係を示す。局所的な条件はコードへ直接案内できる。
+大きな振る舞いの変更では一つのWalkthroughを出発点にし、他の説明と重複する場合やコードだけで
+明快な場合は省略する。独立に確認できる問いは別のWalkthroughに分けてもよい。
 
 最初に勧める入口は、一般的なprogrammingとstackを知るがPR固有の背景・用語・状態modelを知らない読者が、
-PR本文、file map、他Artifactを読まずに開始できるものとする。最初のcode参照を開く前に、対象の仕組み、
+PR本文、他のWalkthroughを読まずに開始できるものとする。最初のcode参照を開く前に、対象の仕組み、
 想定状況、そのcodeで確かめることが分かる局所的な文脈を補い、巨大な導入や用語集は要求しない。
 behavior / data flowが中心なら、構成段階で追う一件、初期条件、必要な受け渡し、意味のある終了点を決める。
 入力から別の型、保存、後続の読取りへ変わっても同じ一件との対応を説明し、非同期の待機・競合・再試行を
 説明の都合で直列化しない。例外や別patternは、その一件の条件を変えた場合の分岐点、変わる結果、合流または
 終了として扱う。失敗や競合を中心のcaseにしてよく、全分岐やUIからDBへの完全経路は要求しない。
 state / async / error / testという話題別の分類だけでArtifactを分けず、同じ一件を再接続する負担を判断する。
-局所的変更・機械的変更・関係中心の問いは、短い比較、Structure、直接codeを使い、実行物語を強制しない。
-file mapでは各fileの処理・定義と、別fileが何を呼ぶ・読む・登録するかをsourceで確認し、抽象labelだけで
-説明を終えない。設計判断にも、どの呼出元・利用先が変わるか、どの判定が重複するか等の具体的根拠を求める。
+局所的変更・機械的変更・関係中心の問いへ実行順を持ち込まない。ファイル間の依存を説明するときは、
+何を呼ぶ、読む、登録するかを実装から確認する。設計判断にも、どの呼出元・利用先が変わるか、
+どの判定が重複するか等の具体的根拠を求める。
 
-composerは各producerへ渡す前に、subject、review question、scopeのinclusion / exclusion、Structureならfile mapか
-通常Structureかというauthoring role、他Artifactと共有すべきfact / terminology、重複させないquestion / explanation、
-`mustEstablish`、emphasisを持つ内部Artifact briefを用意する。Walkthrough briefは図が理解を助ける中心的な問いも
+composerはWalkthroughごとにsubject、review question、scopeのinclusion / exclusion、他の説明と共有する
+事実と用語、重複を避ける論点、`mustEstablish`、emphasisを含む内部briefを用意する。図が理解を助ける問いも
 示し、必要ならdiagram種別候補を渡せるが、未検証のstate、order、concurrency、transitionを強制しない。
 briefには必要な読者前提、入口で補う文脈、一件と条件、切れない接続、終了点、変える重要条件も引き継ぐ。
 固定formや公開fieldにはせず、関係中心の問いへ不要なcase項目を埋めない。複数Artifactの用語と前提は揃え、
 各入口には短い局所文脈を置く。composerのcase条件と経路もproducerが独立に検証するcandidate claimである。
 このうちsubject、question、purpose / behavior boundary、scope、inclusion /
-exclusion、emphasisはauthoring boundaryのauthorityであり、`mustEstablish`、suggested origin / relationship /
+exclusion、emphasisはauthoring boundaryのauthorityであり、`mustEstablish`、suggested relationship /
 invariantその他の実装assertionはproducerがcommit済みsourceから独立に検証するcandidate claimである。composerの事前
 分析やvalidなanchor自体をsemantic proofとして再利用しない。producerがessential claimのunsupported / contradictedを
 返したらbriefやsurfaceを再検討し、結論を強制しない。このbriefと理解単位はsession-localなauthoring contextであり、
 public schemaではない。production後は詳細なoverlap、terminology drift、重要なboundaryの欠落、over-fragmentation、
 cross-boundary riskを構成全体で再評価し、不要なArtifactを作らないかscopeを切り直す。推奨する最初の入口は示せるが
-mandatoryなreview planや完了保証にはせず、通常のAgent responseで構成理由、作成／更新URI、file mapへ含めた範囲、
-意図的な除外、直接codeで確認する論点、必須file mapを用意できなかった場合の未達理由を返す。そのresponseも
-永続Artifactにしない。
+mandatoryなreview planや完了保証にはせず、通常のAgent responseで構成理由、作成／更新URI、対象範囲、
+意図的な除外、直接codeで確認する論点、依頼を満たせなかった場合の理由を返す。そのresponseも永続化しない。
 
 composerへのassess / recommend / plan / audit依頼はread-onlyで、未productionのbriefとdirect-code entrypointだけを返す。
 本文のない提案はbriefに必要な入口の文脈と、振る舞いを追う場合の一件・初期条件・接続・終了点・条件変更が
@@ -2558,64 +2031,31 @@ update許可ではなく、許可がなければ問題と修正案を報告す�
 producerを起動してpublish / updateするのはcreate / publish / produce / updateが明示された場合だけとし、既存URIの提示は
 read権限であってupdate権限ではない。production時はproducerをbatch起動せず、独立に有用で他候補を最も制約するsurfaceから
 順に実行する。成功時のclaim refinementを含む各producer結果の後に、残る未publish briefのoverlap、scope、terminology、
-couplingを再評価してから次へ進む。新規Structure briefは意図するrelation / backboneをsemanticに渡し、raw ID、
-payload normalization、connectivity validationは`rvw-structure`に委ねる。既存Structureのraw IDはreadしたcurrent valueからのみ
-参照し、retired Node / Edge IDの再利用を依頼しない。
+couplingを再評価してから次へ進む。
 
 compositionはSkill-level strategyであり、Review Set / Review Plan / Sliceの永続entity、group ID、typed Artifact link、
 Artifact kind、URI、database row、migration、CLI capability、HTTP API、Viewer UIを追加しない。sibling producerの
 契約を利用するためのgenericなruntime sub-Skill invocation frameworkも作らない。composerはcanonical Skill名を各hostの
 native Skill mechanismへ渡してproducerの完全なcontractをloadし、`$name`や`/name`を共通runtime protocolとして
 hardcodeしない。producerがcurrent sessionでunavailable / disabledならArtifact操作前にfail closedする。composer自体は
-protocol capabilityを追加せず、protocol version 6から存在するWalkthrough / Structure capabilityだけを使う。既存URIがuserまたは
-callerから明示された場合はmatching producerで
-current値を読んでsame-subject updateを優先し、無条件の改訂版をpublishしない。URI未指定時は
-`walkthrough list`を必要な全pageまで辿り、titleだけで判断せず候補を`walkthrough get`で読む。既存
-`structure list`もそのcontract内で利用する。list/get間の更新・削除を許容し、成功をmutation権限とみなさず、
+既存のWalkthrough capabilityを使う。既存URIがuserまたはcallerから明示された場合は`rvw-walkthrough`で
+current値を読み、更新の許可があれば同じ主題の文書を同じIDで更新する。URI未指定時は
+`walkthrough list`を必要な全pageまで辿り、titleだけで判断せず候補を`walkthrough get`で読む。
+list/get間の更新・削除を許容し、成功をmutation権限とみなさず、
 SQLite、内部path、会話で記憶したURIを通常のdiscoveryに使わない。
 
-`rvw-walkthrough`は一つのcurrent `sourceOid`、exact code reference、Mermaid binding、passiveなpublishと
-同一ID更新、削除の明示authorizationを規定し、一つのbounded subjectについて一つのordered orientation pathだけを
-作る。上位briefを含む明示されたsubject、review question、scope、inclusion / exclusion、emphasisを優先して
-未指定部分だけを既定guideで補い、PR全体のArtifact数やStructureとの役割分担を決めない。説明の見出し、順序、
-粒度はrequestとsubjectへ適応し、固定の文書templateを要求しない。未指定の場合は具体的な問いとcode入口から
-局所文脈、small explanation / diagram、同じ一件の変化と受け渡し、source確認、理解更新へ進むpathを作る。複数actor、state、condition、order、
-branch、lifecycleをproseから再構築させる場合は問いに合うMermaid図を標準的に実際に使い、local changeで不要なら
-図を作らない。diagram数やfieldは必須化せず、一図一中心質問、source claimの独立検証、binding非対応Edgeの近接
-`rvw-ref:` evidenceを要求する。ordered pathが有用でなければ
-Structureを提案するlocal routing判断を残す。diffやfileの一覧、網羅的なAI review、完全性の保証にはしない。
-更新時は既存artifactを読んで完全置換し、改訂版を別artifactとして暗黙にpublishしない。削除は対象と件数への
-明示authorizationなしに実行しない。
-
-`rvw-structure`は「Structureは一つのbounded relation spaceを俯瞰と局所lensで往復するspatial explanation、
-Walkthroughは順序とprose自体がartifact」を
-routing boundaryとする。user / caller / PR本文の
-明示briefに加え、上位composerからのsubject、review question、Structure role、behavior boundary、scope、inclusion / exclusion、
-emphasis、requested spatial presentationをauthoring boundaryとして最優先し、entrypointやrelationなどのcandidate
-claimは実際のcommit済みrepositoryで独立に検証する。一つのbounded behavior / review questionまたはfile relation
-setだけを扱い、
-PR全体のArtifact数、Walkthroughとの役割分担、隣接behaviorのcompanion Artifactを決めない。code-centeredな同じ
-abstraction levelのNode、またはfile-map roleなら一実在file一Node、verb-based Edge label、stable claim ID、一つの
-exact `sourceOid`を要求する。
-concept-only Nodeはsource-establishedだが単一anchorを持たない概念またはsource-supported claimの必要な接続に限定し、
-必要ならthesis、authorial start、optionalなconnected exact-Edge primary backboneからなるauthorial
-`presentation`を使うが、subject authorityだけでNode / Edgeを事実化しない。backboneはthesisを理解する最小の
-coherent relation setに絞り、複数route、importance layer、execution stage、全Nodeのprimary分類を作らない。
-巨大graph、changed-file dump、repository-wide import graph、AI推論edge、raw座標、review conclusion、PRに接地しない
-静的なarchitecture／責務inventoryを作らない。ordered prose pathやroleに合うfactual originのないgeneric inventoryを
-拒否するlocal routing判断を残す。file-map roleはfile-level Node、specific Edge evidence、singleton、disconnected-area
-split、rename / delete path exactnessを適用する。同じsubjectだけをsame URIへ完全置換し、明示的に別subjectを作る場合だけ
-新規publishする。viewerを
-開かず、削除preview後の明示authorizationなしにdeleteしない。producer品質はfixture転記ではなくAgentが
-repositoryを調査して作った2〜3件のStructureでscope、granularity、concept-node使用、Edge label、anchorを
-評価し、結果をdocsへ記録する。
+`rvw-walkthrough`が一度に扱うのは一つの問いについての一つの説明だけである。調査する問いや範囲、
+強調する点は依頼を優先し、見出しや順序を固定しない。新規の説明には一つの静的HTML文書を使い、
+処理の流れや関係を検証できるよう、一つの`sourceOid`に対する正確なコード参照を添える。
+既存のMarkdownやMermaidは明示的な変換依頼がなければ形式を維持する。公開や更新はビューアの
+表示位置に影響させない。削除には対象と件数に対する明示的な許可を必要とする。
 
 review compositionの判断品質は、期待surfaceを伏せたfresh Agent contextでsingle-file small change、multi-file behavior、
 async / race、lifecycle / state、branch-centered change、multiple diagram types、diff外dependency、independent change
 areas、config / document / migration、rename / delete、recommendation-only / existing update / transport failureを同じ
 Skill revisionに対してforward評価する。Artifact economy、
 surface shape、central question、scope / exclusion、direct-code choice、overlap、terminology、cross-boundary coupling、
-file-map presence / accuracy、briefのauthoring authorityとcandidate claimの分離を確認し、planning-only評価をhost
+責務や依存関係の正確さ、briefのauthoring authorityとcandidate claimの分離を確認し、planning-only評価をhost
 invocation / publish成功とは扱わない。Walkthroughはdiagram数ではなく、問いへの適合、認知負荷の低減、図法選択、
 sourceとの意味整合、diagram size / label readability、文章との非重複、code確認への接続、binding accuracy、図なし判断を
 評価する。読解品質は入口だけで状況と検証目的が分かるか、一件の状態・表現・非同期の受け渡しが途切れないか、code参照の
@@ -2672,14 +2112,9 @@ Functional:
 - Agentがsource anchor付きWalkthroughをCLIで提示し、feedback後は同じIDのcurrent値を改善でき、人間が任意の
   referenceだけを最新HEAD上の対応箇所、または明示されたanchor fallbackとして最大二ペインのtabで検証できる。
   不要なWalkthroughは件数確認後に削除できる。
-- AgentがboundedなPR-relevant behavior / review questionをcode entrypointから、またはPR-scoped file mapを
-  roleに合うfactual originからoptionalなauthorial presentation付きStructureとしてCLIで提示し、
-  人間が1/2-hop / AllとRelation選択を
-  自由に探索し、Node / Edge anchorをexact sourceで開ける。同じsubjectの更新ではstable IDに基づく空間を
-  session内で維持し、別subjectは別artifactにする。不要なStructureは件数確認後に削除できる。
-- Agentが`rvw-review-compose`でPR全体または明示review subjectを調査し、PR全体ではfile-map Structureを必ず
-  compositionへ含め、その制約内でWalkthrough、通常Structure、直接code readingのadaptive compositionを選び、
-  通常responseで推奨入口、作成／更新URI、inclusion / exclusion / direct-code boundary、未達理由を返せる。
+- Agentが`rvw-review-compose`でPR全体または指定の問いを調査し、コードを直接読むだけの構成も選べる。
+  Walkthroughが役立つ場合は、処理の流れや責務の関係を根拠とともに説明できる。
+  通常のresponseで推奨入口、作成／更新URI、対象範囲、直接コードで確認する点、未達理由を返せる。
 - PR全体、PR本文、file、line/range comment、reply、post edit/delete、resolve/reopen、sidebar、Outdatedが機能し、
   postはsafe GFM、repository link／相対画像、表示専用Mermaidとしてrenderされる。
 - 一件／一覧／選択comment参照をcopyし、Codex / Claude Codeへ同じ`rvw` Skillを配置してCLIで解決・返信できる。
@@ -2696,23 +2131,16 @@ Quality:
   shard内は1 worker・file単位の順序を維持し、新規fileも自動検出する。required check `test` は
   quality・unit/integration・全shardの成功時のみ通す。詳細・再実行方法は`ci.md`を参照。
 - Phase 1完了時点のpackageは`name: rvw`かつ`private: true`で、CIからnpm publishしない。
-- README、一次仕様、decisions、CLI protocol、5つのbundled Skillが同じ利用者モデルを説明する。
+- README、一次仕様、decisions、CLI protocol、4つのbundled Skillが同じ利用者モデルを説明する。
 
 Manual acceptance:
 
 1. 実PRを開き、最新`Pull Request.md`から変更の意図を確認する。
 2. 変更fileを入口に全文、all files、検索を使い、関連するdiff外fileまで辿って結果の実装を理解する。
-3. AgentがPR-scoped file mapをStructureとしてpublishし、実在file一Node、具体的なfile dependency、diff外の
-   必要source、正直なexclusionを確認する。singletonならfake Edgeがないこと、独立領域なら架空relationで
-   連結していないことも確認する。
-4. Agentが実装説明をWalkthroughとしてpublishし、具体的な問いから早くsourceへ入り、複数actor / state / branchが
-   必要な箇所では問いに合う小さなMermaid図へ分担され、viewerの表示位置が勝手に変わらないことを確認する。
-5. 人間が説明内の一部referenceとdiagram nodeだけを選び、説明tabを残したままexact codeを読む。binding非対応の
-   message / transition / relationは近接するinline referenceから根拠を開く。
-6. AgentがPR-relevant behaviorをentrypointとpresentation付き通常Structureとしてpublishし、thesis、authorial start、optionalな
-   connected exact-Edge primary backboneが空間へ反映されても全Node / Edgeを自由に探索できることを
-   確認する。人間がpassiveなNode selection、double clickのone-shot neighborhood focus、Home / Back、近傍、Allを往復しながらexact sourceを左右ペインへ開き、
-   tab往復とcurrent値更新でorientationが保たれることを確認する。
+3. コードを直接読めば十分なPRについて、Agentが説明を作成せず確認箇所と理由を提案できることを確認する。
+4. 解説が必要なPRでは、AgentがWalkthroughを公開し、ビューアの表示位置が勝手に変わらないことを確認する。
+5. 具体的な処理の流れや、責務と依存関係の図表から、説明タブを残したまま根拠のコードを開く。
+6. Walkthroughを同じIDで更新し、既存コメントが保持されることと、対応を失った箇所でOutdatedが表示されることを確認する。
 7. diff外fileを含む具体的なsourceへline commentを作り、そのURIをAgentへ渡す。
 8. Agentが対象sourceと周辺contextを調査し、authorizedな修正、test、commit、push、必要なPR本文更新を行う。
 9. Agentが`rvw pr sync --stdin --json`でreplyを追加する。
@@ -2724,8 +2152,7 @@ Manual acceptance:
 
 - review version、manual capture、version summaryを再導入しない
 - Walkthrough revision履歴、version selector、改訂版の自動複製を追加しない
-- Structure revision履歴、generic Artifact layer、comment、raw／durable座標、AI推論graphを追加しない。
-  新しいgroupingやreview findingのschemaを追加しない
+- generic Artifact layer、groupingやreview findingのschemaを追加しない
 - PR本文履歴やPR revision selectorを追加しない
 - PR本文をcommitへ擬似的にbindingしない
 - Ask/AI chat/Agent spawnを追加しない

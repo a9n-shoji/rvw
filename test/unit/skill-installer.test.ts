@@ -1,16 +1,10 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SkillInstaller } from "../../src/infrastructure/skills/skill-installer.js";
 
-const expectedSkillNames = [
-  "rvw",
-  "rvw-review-compose",
-  "rvw-walkthrough",
-  "rvw-structure",
-  "rvw-watch-comments",
-];
+const expectedSkillNames = ["rvw", "rvw-review-compose", "rvw-walkthrough", "rvw-watch-comments"];
 
 describe("SkillInstaller", () => {
   it("installs every bundled skill idempotently and requires force for divergent content", () => {
@@ -55,15 +49,6 @@ describe("SkillInstaller", () => {
         state: "current",
       },
       {
-        name: "rvw-structure",
-        installed: true,
-        matchesBundled: true,
-        locallyModified: false,
-        updateAvailable: false,
-        updateRequired: false,
-        state: "current",
-      },
-      {
         name: "rvw-watch-comments",
         installed: true,
         matchesBundled: true,
@@ -76,6 +61,21 @@ describe("SkillInstaller", () => {
     expect(() => installer.install("codex", { targetRoot: target })).toThrow(/--force/);
     expect(installer.install("codex", { targetRoot: target, force: true })).toEqual(first);
     expect(readFileSync(sentinel, "utf8")).toBe("keep");
+  });
+
+  it("leaves retired Skill directories untouched even during a forced reinstall", () => {
+    const target = mkdtempSync(path.join(os.tmpdir(), "rvw-retired-skill-"));
+    const installer = new SkillInstaller(process.cwd());
+    const oldSkill = path.join(target, "rvw-structure");
+    mkdirSync(oldSkill);
+    const userFile = path.join(oldSkill, "SKILL.md");
+    writeFileSync(userFile, "user modifications");
+
+    expect(
+      installer.install("codex", { targetRoot: target, force: true }).map(({ name }) => name),
+    ).toEqual(expectedSkillNames);
+    expect(installer.statuses("codex", target).map(({ name }) => name)).toEqual(expectedSkillNames);
+    expect(readFileSync(userFile, "utf8")).toBe("user modifications");
   });
 
   it("distinguishes a managed bundled update from local customization", () => {
@@ -113,6 +113,12 @@ describe("SkillInstaller", () => {
     const claudeTarget = mkdtempSync(path.join(os.tmpdir(), "rvw-claude-skills-"));
     const installer = new SkillInstaller(process.cwd());
 
+    const bundled = readdirSync("skills", { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+    expect(bundled).toEqual(expectedSkillNames);
+
     const codex = installer.install("codex", { targetRoot: codexTarget });
     const claude = installer.install("claude", { targetRoot: claudeTarget });
 
@@ -126,10 +132,6 @@ describe("SkillInstaller", () => {
     const authoringGuide = path.join("rvw-walkthrough", "references", "walkthrough-authoring.md");
     expect(readFileSync(path.join(codexTarget, authoringGuide), "utf8")).toBe(
       readFileSync(path.join(claudeTarget, authoringGuide), "utf8"),
-    );
-    const structureAuthoring = path.join("rvw-structure", "references", "structure-authoring.md");
-    expect(readFileSync(path.join(codexTarget, structureAuthoring), "utf8")).toBe(
-      readFileSync(path.join(claudeTarget, structureAuthoring), "utf8"),
     );
     const reviewComposition = path.join(
       "rvw-review-compose",

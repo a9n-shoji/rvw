@@ -45,9 +45,6 @@ function documentIdentity(document: ActiveDocument): unknown[] {
   if (document.kind === "walkthrough") {
     return ["walkthrough", document.id, document.sourceOid];
   }
-  if (document.kind === "structure") {
-    return ["structure", document.id, document.sourceOid];
-  }
   return [
     "repository-file",
     document.path,
@@ -67,9 +64,6 @@ function documentIdentityTabKey(identity: unknown): string | null {
     return `github-artifact:${identity[1]}`;
   if (identity[0] === "walkthrough" && typeof identity[1] === "string") {
     return `walkthrough:${identity[1]}`;
-  }
-  if (identity[0] === "structure" && typeof identity[1] === "string") {
-    return `structure:${identity[1]}`;
   }
   if (identity[0] === "repository-file" && typeof identity[1] === "string") {
     return `file:${identity[1]}`;

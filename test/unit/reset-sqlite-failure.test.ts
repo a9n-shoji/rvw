@@ -11,7 +11,6 @@ const counts: ResetCounts = {
   targets: 1,
   walkthroughs: 0,
   walkthroughReferences: 0,
-  structures: 0,
   githubArtifacts: 0,
   gitRefs: 1,
 };

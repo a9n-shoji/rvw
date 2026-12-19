@@ -5,7 +5,7 @@ GitHub Pull Request の差分だけでなく、**そのコミット時点のコ�
 変更行からファイル全体のコード、未変更の呼び出し元、テストコードまでを手元のブラウザで確認できます。
 
 - **コードベース全体の探索**: 差分とファイル全文の切り替え、未変更ファイルの閲覧・全文検索に対応。
-- **根拠コードへのジャンプ**: Walkthrough（解説文）やStructure（関係図）内のリンクから該当コードを開く。
+- **根拠コードへのジャンプ**: Walkthrough（解説）のリンクから該当コードを開く。
 - **2ペイン表示**: 説明とコード、呼び出し元と呼び出し先を左右に並べて比較。
 - **ローカルコメント & Agent調査**: 変更のない行にもコメント可能。Codex や Claude Code に行単位で質問し、その場で調査結果を確認できる。
 
@@ -23,6 +23,12 @@ GitHub Pull Request の差分だけでなく、**そのコミット時点のコ�
 - Claude Code でコメント監視を使う場合は、`Monitor` tool とサブAgentが利用可能な環境
 
 ### セットアップ
+
+> **旧版から更新する方へ**
+>
+> サーバーが起動中の場合は、更新前に旧版の `rvw stop` で停止してください。
+> 今回の更新でStructure機能を廃止します。更新後、初めてデータベースを開くと、保存済みのStructureはすべて削除されます。
+> コメントとWalkthroughは引き継がれます。
 
 ```bash
 # GitHub CLI のセットアップ（未設定の場合）
@@ -47,9 +53,8 @@ rvw open https://github.com/owner/repository/pull/123
 
 再び `rvw` を実行すると同じサーバーを使います。停止するには `rvw stop` を実行してください。
 
-**旧版から更新する場合**は、更新前のCLIで `rvw stop` を実行してください。Artifactコメントの追加により
-[CLIプロトコルが8に変わります](https://github.com/a9n-shoji/rvw/blob/main/docs/compatibility.md)。
-更新後は `rvw skill status` で利用中のSkillを確認し、同梱版に更新してください。
+[CLIプロトコルは9に変わります](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/compatibility.md#protocol-9-への更新)。
+更新後は `rvw skill status` で状態を確認し、[同梱Skillを更新](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md#使うagentのskillを用意する)してください。
 
 ---
 
@@ -64,27 +69,18 @@ rvw open https://github.com/owner/repository/pull/123
 
 ### 2. Walkthrough（解説）とコードの突き合わせ
 
-PR全体の流れを把握するために、Agentが生成した解説（Walkthrough）を左ペインに開き、リンクから右ペインに該当コードを呼び出せます。
+PRの処理の流れやファイル間の依存関係を、Agentが作成したWalkthroughの文章や図表で確認できます。
 
-![Walkthroughからコードを開き、コメントで質問する操作フロー](https://raw.githubusercontent.com/a9n-shoji/rvw/166871b5fbd78f258611553ca7c8acc0101737e2/docs/images/review-flow.gif)
+![Walkthroughからコードを開き、コメントで質問する操作フロー](https://raw.githubusercontent.com/a9n-shoji/rvw/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/images/review-flow.gif)
 
 - 解説文中のリンク（`Cmd/Ctrl + クリック`）から、実装行へ直接ジャンプします。
 - 疑問点があればその場でコード行にコメントを残せます。
 
-### 3. Structure（関係図）からの依存関係の把握
-
-ファイルや処理の依存関係を図として可視化し、図中の要素やコネクタから該当コードを特定できます。
-
-![Structureからコード参照を開く操作フロー](https://raw.githubusercontent.com/a9n-shoji/rvw/166871b5fbd78f258611553ca7c8acc0101737e2/docs/images/structure-flow.gif)
-
-- 図中の **`</>`** アイコンを `Cmd/Ctrl + クリック` すると、呼び出し元や条件分岐の実装を右ペインに開きます。
-- **1-hop / 2-hop** で着目したノードの周辺関係に絞り込み、**Fit** で全体表示に戻せます。
-
-### 4. GitHubのレポートやPDFをコードと並べて読む
+### 3. GitHubのレポートやPDFをコードと並べて読む
 
 エクスプローラーの **Artifacts** から、PRに添付されたHTML・MarkdownレポートやPDF、画像などを開けます。
 リポジトリ内のPDFはファイル一覧から開けます。どちらも縦スクロールでページを読み進め、文書全体にコメントを残せます。
-[対応形式と表示の制限](https://github.com/a9n-shoji/rvw/blob/main/docs/usage.md#githubのpr-artifactsを読む)も参照してください。
+[対応形式と表示の制限](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md#githubのpr-artifactsを読む)も参照してください。
 
 ---
 
@@ -98,7 +94,7 @@ PR全体の流れを把握するために、Agentが生成した解説（Walkthr
 
 ## Agent連携（Codex / Claude Code）
 
-ローカルの Agent に Skill を登録することで、PRの構成図生成や、行コメントに対する調査・返信を自動化できます。
+ローカルの Agent に Skill を登録することで、実装の解説の作成や、行コメントに対する調査・返信を自動化できます。
 
 ### 1. Skill のセットアップ
 
@@ -111,13 +107,13 @@ rvw skill install claude
 rvw skill status
 ```
 
-### 2. Walkthrough / Structure の作成依頼
+### 2. Walkthrough の作成依頼
 
-PRのURLとともに `rvw-review-compose` を実行させます。
+PRのURLとともに `rvw-review-compose` を指定します。コードを直接読めば十分な場合は、Walkthroughを作らず読む場所と理由を案内します。
 
 ```text
 rvw-review-compose Skillを使って、次のPull Requestをレビューするための構成を検討し、
-必要なStructureやWalkthroughをrvwに作成してください。
+説明が役立つ箇所はWalkthroughをrvwに作成し、コードを直接読む方が早い箇所は参照先を教えてください。
 
 https://github.com/owner/repository/pull/123
 ```
@@ -132,7 +128,7 @@ rvw-watch-comments Skillを使って、rvwの新しいコメントと返信を�
 監視を開始できたら知らせてください。
 ```
 
-![コメントに対するAgentの返信例](https://raw.githubusercontent.com/a9n-shoji/rvw/166871b5fbd78f258611553ca7c8acc0101737e2/docs/images/review-comment.png)
+![コメントに対するAgentの返信例](https://raw.githubusercontent.com/a9n-shoji/rvw/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/images/review-comment.png)
 
 - 投稿・返信ごとに「この依頼に伴う変更を許可」を選べます。これは変更の指示ではなく、本文の依頼に必要な更新の許可です。既定はオフです。
 - 同じPRの変更は順番に進め、調査・返信は編集完了を待たずに行います（並行実行枠がある場合）。
@@ -143,7 +139,7 @@ rvw-watch-comments Skillを使って、rvwの新しいコメントと返信を�
 
 ## 仕様・注意点
 
-- **完全ローカル管理**: コメント、返信、生成された Walkthrough / Structure はローカルに保存されます。**GitHub上のPRには一切投稿・送信されません**。Approve や Merge 等は通常通り GitHub 上で行ってください。
+- **完全ローカル管理**: コメント、返信、生成された Walkthrough はローカルに保存されます。**GitHub上のPRには一切投稿・送信されません**。Approve や Merge 等は通常通り GitHub 上で行ってください。
 - **参照の検証**: rvw は指定コミット・ファイル・行が存在することのみを検証します。Agentが生成した解説自体の妥当性は保証しません。
 - **接続要件**: 取得済みのPRとレポートはオフラインでも読めます。同期とGitHub添付ファイルの表示には接続が必要です。
 - **未対応環境**: GitHub Enterpriseには非対応です。github.comのPRはOpen / Draft / Closed / Mergedのいずれも登録できます。
@@ -161,13 +157,11 @@ rvw-watch-comments Skillを使って、rvwの新しいコメントと返信を�
 | コードベース全体の全文検索       | `Cmd/Ctrl + Shift + F`    | 選択コミットのリポジトリ全体が対象             |
 | ペイン内検索                     | `Cmd/Ctrl + F`            | 文書ペインを選択中に有効                       |
 | 次／前の検索一致箇所             | `Enter` / `Shift + Enter` | 検索窓フォーカス時（`F3` / `Shift + F3` も可） |
-| ファイル・参照先を右ペインに開く | `Cmd/Ctrl + クリック`     | 一覧、リンク、Structure上の参照に対応          |
+| ファイル・参照先を右ペインに開く | `Cmd/Ctrl + クリック`     | 一覧、解説やコメント内の参照に対応             |
 | コメント・返信の投稿 / 保存      | `Cmd/Ctrl + Enter`        | 各入力欄                                       |
 | コメント入力のキャンセル         | `Esc`                     | 未投稿内容を破棄                               |
 | 前／次のタブへ移動               | `←` / `→`                 | タブヘッダーにフォーカス時                     |
 | コミットの範囲選択               | `Shift + クリック`        | コミット一覧で範囲指定                         |
-| Structure: ノードの詳細展開      | ノードをダブルクリック    | コード参照ボタン以外の部分                     |
-| Structure: 拡大・縮小            | `Cmd/Ctrl + ホイール`     | ホイール単体はキャンバス移動                   |
 
 ### コードの定義候補を辿る
 
@@ -177,24 +171,24 @@ Ruby・JS/TS・React（JSX/TSX）の全文・diff上の名前を **Cmd/Ctrl + cl
 開発checkoutでは `pnpm demo:navigation` で実Git履歴を使うRuby/Reactデモを起動できます。
 対応言語の解析機能を同梱するので、RubyやLSPの追加セットアップは不要です。構文に基づく候補であり、呼び先は確定しません。
 ローカル変数の代入・引数を候補にし、JS/TSの相対named import（`import { Button as Action } from "./Button"`のような別名も含む）先を優先します。型位置と`import type`の相対named aliasにも対応しますが、型・値のsemanticな解決は行いません。
-default / namespace / package import、re-export、tsconfig paths、完全なmodule resolution、型に基づくreceiver解決、Railsの動的生成method、外部gem、Find usagesは未対応です。[対象と制限](https://github.com/a9n-shoji/rvw/blob/main/docs/code-navigation.md)を参照してください。
+default / namespace / package import、re-export、tsconfig paths、完全なmodule resolution、型に基づくreceiver解決、Railsの動的生成method、外部gem、Find usagesは未対応です。[対象と制限](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/code-navigation.md)を参照してください。
 
 ---
 
 ## 見終わったPRを整理する
 
 PR一覧の各行からアーカイブ・解除できます。アーカイブ済みは既定で非表示になり、チェックを外すと再表示できます。
-PRの閲覧やコメントは引き続き利用できます。[操作と独自Skillでの自動化](https://github.com/a9n-shoji/rvw/blob/main/docs/usage.md#pr一覧のアーカイブ)を参照してください。
+PRの閲覧やコメントは引き続き利用できます。[操作と独自Skillでの自動化](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md#pr一覧のアーカイブ)を参照してください。
 
 ## ドキュメント
 
 ソースから `pnpm demo` を実行すると、デモ環境（認証・Agent不要）をローカルで試せます。
 
-- [利用ガイド](https://github.com/a9n-shoji/rvw/blob/main/docs/usage.md)
-- [CLI Protocol 仕様](https://github.com/a9n-shoji/rvw/blob/166871b5fbd78f258611553ca7c8acc0101737e2/docs/cli-protocol.md)
-- [アーキテクチャ設計・実装仕様](https://github.com/a9n-shoji/rvw/blob/166871b5fbd78f258611553ca7c8acc0101737e2/docs/architecture.md)
-- [コントリビューション](https://github.com/a9n-shoji/rvw/blob/166871b5fbd78f258611553ca7c8acc0101737e2/CONTRIBUTING.md) / [セキュリティ](https://github.com/a9n-shoji/rvw/blob/166871b5fbd78f258611553ca7c8acc0101737e2/SECURITY.md)
-- [ライセンス (MIT)](https://github.com/a9n-shoji/rvw/blob/166871b5fbd78f258611553ca7c8acc0101737e2/LICENSE)
+- [利用ガイド](https://github.com/a9n-shoji/rvw/blob/0f74516c5ec198be914d1320b9835b4c2131ac6c/docs/usage.md)
+- [CLI Protocol 仕様](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/cli-protocol.md)
+- [アーキテクチャ設計](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/architecture.md) / [実装仕様](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/implementation-spec.md)
+- [コントリビューション](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/CONTRIBUTING.md) / [セキュリティ](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/SECURITY.md)
+- [ライセンス (MIT)](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/LICENSE)
 
 ### HTMLのウォークスルー
 
@@ -204,4 +198,4 @@ PRの閲覧やコメントは引き続き利用できます。[操作と独自Sk
 
 HTMLコメントは選択した文字範囲・要素を保存します。本文更新後は誤った位置への再配置を避けるためOutdatedとして残ります。既存の行コメントは従来の再配置規則を維持します。
 
-HTML Walkthroughの配色・文字組み・レイアウトは成果物側で自由に設計できます。スタンドアロンHTMLと同梱画像・WOFF2は`--html` / `--assets-dir`で取り込めます。Gitへのアセットコミットや外部CDNは不要です。詳しくは[Static Artifactの取り込み](https://github.com/a9n-shoji/rvw/blob/main/docs/static-artifacts.md)を参照してください。
+HTML Walkthroughの配色・文字組み・レイアウトは成果物側で自由に設計できます。スタンドアロンHTMLと同梱画像・WOFF2は`--html` / `--assets-dir`で取り込めます。Gitへのアセットコミットや外部CDNは不要です。詳しくは[Static Artifactの取り込み](https://github.com/a9n-shoji/rvw/blob/5b5996f74432f09a8b3c95a299495d94a1218db9/docs/static-artifacts.md)を参照してください。

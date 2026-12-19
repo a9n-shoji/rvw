@@ -1,4 +1,4 @@
 interface:
   display_name: "rvw Walkthrough"
-  short_description: "Manage one verifiable implementation reading path"
+  short_description: "Explain one behavior or dependency with code links"
   default_prompt: "Use $rvw-walkthrough to read or manage one bounded source-anchored implementation walkthrough that builds understanding through concrete code."

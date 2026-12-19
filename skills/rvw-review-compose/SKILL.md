@@ -1,26 +1,17 @@
 ---
 name: rvw-review-compose
-description: Analyze one Pull Request or explicit review subject and choose source-anchored rvw Walkthroughs, Structures, and direct code reading that minimize total comprehension cost. For a PR-wide composition, always include a PR-scoped file map of relevant definitions, processing, and dependencies while adapting every other surface. Use when the user asks to recommend or explicitly produce an overall review composition; recommendation is non-mutating. Use the producer Skills directly for one explicitly bounded Walkthrough or Structure.
+description: Analyze one Pull Request or explicit review subject and choose between source-anchored rvw Walkthroughs and direct code reading. Use when the user asks to recommend or explicitly produce an overall review composition. A recommendation is read-only. Use rvw-walkthrough directly for one bounded explanation.
 ---
 
 # rvw review composition
 
-Compose the useful mix of rvw reading surfaces for one Pull Request or explicitly requested review
-subject that minimizes the reviewer's total comprehension cost. That cost includes the complexity
-inside each surface, the joins between surfaces, and the important coupling a surface choice would
-hide. It is not the number of Artifacts: two independently useful surfaces can be better than one
-overloaded surface, while zero can be best for an explicitly bounded local question. A PR-wide
-composition is the exception: it always includes at least one PR-scoped file-map Structure, then
-optimizes every other surface within that constraint. The goal is not to create a complete explanation
-set or to make the reviewer feel finished; it is to let the reviewer build small mental models, verify
-them in committed code, locate the code that reads, changes, or consumes the relevant data, and keep
-exploring.
+Choose the mix of Walkthroughs and direct code reading that minimizes the reviewer's total comprehension cost.
+Consider the complexity of each explanation, the effort of connecting explanations, and the important
+dependencies that a split could hide. A whole Pull Request may need zero Walkthroughs. If the code
+already answers every relevant question clearly, give the reviewer concrete places to start reading.
 
-This Skill owns PR-wide composition. `rvw-walkthrough` owns one ordered explanation path, and
-`rvw-structure` owns one bounded relationship space: either a normal behavior Structure or an explicitly
-briefed PR-scoped file map. A file map uses the existing Structure format; it is not a new Artifact kind
-or an architecture overview. Use either producer directly when the user has already asked for one
-bounded Artifact. Do not take over comment review or PR synchronization work.
+This Skill owns PR-wide composition. Use `rvw-walkthrough` directly when the user has asked for one
+specific explanation. Leave comment review and PR synchronization to `rvw`.
 
 Composition is session-local authoring strategy, not a product entity. Do not create a Review Set,
 Review Plan, Slice, group ID, typed Artifact link, Artifact kind, URI, database row, migration, CLI
@@ -32,11 +23,11 @@ For every composition task, read
 
 ## Preflight
 
-1. Run `rvw protocol --json` and parse stdout as JSON. Require `protocolVersion` 8 and
-   `agent.transport`, and record the available Walkthrough and Structure capabilities, including
+1. Run `rvw protocol --json` and parse stdout as JSON. Require `protocolVersion` 9 and
+   `agent.transport`, and record the available Walkthrough capabilities, including
    `walkthrough.list` for Walkthrough discovery. Immediately
    before every producer invocation, including contextual discovery or a current-value read, require
-   only the capabilities that invocation actually uses. The producer Skills perform their complete
+   only the capabilities that invocation actually uses. The producer performs its complete
    operation-specific checks. A contextual read may happen before the composition is selected; creation
    and update capabilities are required only after selecting that operation.
 2. Run `rvw agent status --json`. If `selectedTransport` is `unavailable`, do not read or mutate an
@@ -55,68 +46,49 @@ A request to assess, recommend, plan, audit, or explain a composition is read-on
 permits no Artifact mutation: return proposed surfaces and internal briefs without creating, publishing,
 or updating. When transport is available, the matching producer may still perform its normal read
 operation for an explicitly supplied existing URI. When existing Walkthroughs affect composition,
-`rvw-walkthrough` may use `walkthrough list` and read plausible candidates; for a required PR-wide file
-map, `rvw-structure` may use `structure list` and read a plausible candidate. Invoke a producer for
+`rvw-walkthrough` may use `walkthrough list` and read plausible candidates. Invoke a producer for
 Artifact creation or update only when the user explicitly asks to create, publish, produce, or update
 Artifacts. Supplying an existing URI or discovering a candidate authorizes contextual reading, not an
 update.
 When production intent is ambiguous, finish with a recommendation rather than mutate review state.
 
 Investigate the Pull Request or requested subject, its diff, relevant surrounding code, contracts, and
-tests before choosing Artifact boundaries. Identify what context the reader needs, what one case or relation they should understand, and
-which connections they would otherwise have to reconstruct. For behavior or data flow, choose the
-case, initial conditions, essential handoffs, and a meaningful endpoint before splitting surfaces.
+tests before choosing Artifact boundaries. Identify what context the reader needs, what one case or
+relationship they should understand, and which connections they would otherwise have to reconstruct.
+For behavior or data flow, choose the case, initial conditions, essential handoffs, and a meaningful
+endpoint before splitting surfaces.
 Assume general programming and stack knowledge, but no PR-specific terms, state model, or prior
-reading of the PR body, file map, or other Artifacts. Candidate bounded understanding units are internal reasoning only; do not
-persist or present them as a new rvw object.
+reading of the PR body or other Artifacts. Candidate bounded understanding units are internal reasoning
+only. Do not persist or present them as a new rvw object.
 
-First decide whether the request covers the Pull Request as a whole or one explicitly bounded review
-subject. For a PR-wide composition, include one file-map Structure for each genuinely independent
-change area needed to locate the implementation. A file map identifies where relevant processing and definitions live, and what another file calls,
-reads, registers, or tests. It is not a changed-file list,
-repository-wide import graph, generic architecture inventory, or required first reading step. Do not
-join independent areas with a relation that exists only because they share a Pull Request. A single-file
-change still has a one-Node file map and needs no invented Edge. In a read-only request, include the map
-as an unproduced brief; production still requires explicit authority below.
-
-After satisfying that PR-wide invariant, choose the surface that lowers each remaining candidate unit's
-comprehension cost:
+Apply the same criteria to a whole Pull Request and to a narrower question.
 
 - For a meaningful behavior change, treat one core Walkthrough as the default way to establish what
   changes and how to verify it in code. Omit it only when the behavior is so local that exact direct
   code is clearer, or when another independently justified surface already owns the same inseparable
   explanation and a Walkthrough would only duplicate it or add a working-memory join. This is a
   rebuttable default, not a mandatory slot for every Pull Request.
-- Use a Walkthrough when ordered execution, causality, lifecycle, or a comprehension sequence needs
-  prose between stops, a required ending, or transitions that carry the meaning.
-- Use a normal behavior Structure when the question is which code reads or changes shared state,
-  consumes a contract, or triggers an effect around one factual code entrypoint. Its optional presentation
-  may set initial attention and emphasize one connected exact-relation backbone while keeping the
-  complete graph directly reachable. Do not omit an independently useful behavior
-  Structure merely because the file map exists.
+- Use a Walkthrough to explain a sequence when readers need to connect causes, transitions, and
+  outcomes across multiple pieces of code.
+- Use a Walkthrough for a relationship question when the reviewer would otherwise need to reconstruct
+  which code reads or writes shared state, consumes a contract, or triggers an effect. A static HTML
+  table or diagram with nearby `rvw-ref:` links can answer that question on its own.
 - Direct the reviewer to code without creating an Artifact when the question is local, conditional,
   implementation-specific, or already clearer in source.
 - Create no additional surface when it would merely restate another Artifact or add a join the reviewer
-  must keep in working memory. This can remove an optional Walkthrough or behavior Structure, but it
-  does not remove the PR-wide file map; narrow or split the map instead if its boundary is poor.
+  must keep in working memory.
 
-Never require a Walkthrough and Structure as a pair. Never require an overview Artifact, one Artifact
-per candidate unit, or fixed Overview / State / Flow / Error / Test / Structure sections. A simple,
-explicitly bounded subject may need one Walkthrough, one behavior Structure, or no Artifact. A PR-wide
-composition may consist only of its small file map plus direct code reading, or may add useful
-Walkthroughs and behavior Structures; it is never a fixed three-Artifact template. Artifact count is not
-a quality measure, and "minimum useful" never means "fewest Artifacts." Compare total comprehension
-cost. Split when one surface would overload two independently useful questions; merge or drop optional
-surfaces when the reviewer would need multiple surfaces open just to understand one inseparable
-invariant.
+Never require an overview Artifact, one Artifact per candidate unit, or a fixed set of sections.
+Artifact count is not a quality measure. Split when one Walkthrough would overload two independently
+useful questions. Merge or drop candidates when the reviewer would need several open at once to
+understand one invariant.
 
 Do not split a case into separate state, async, error, or test Artifacts just because these topics
 can be named. Account for the cost of recovering the same input or state across those surfaces.
 Keep independently useful questions separate; do not combine them into one giant path.
 
-Before invoking a producer, prepare an internal Artifact brief with a single subject and review
-question, explicit role (`walkthrough`, `file-map Structure`, or `behavior Structure`), scope and
-exclusions, any requested spatial presentation, and the candidate claims that the Artifact must verify.
+Before handing off a Walkthrough, prepare an internal brief with a single subject and review question,
+scope and exclusions, and the candidate claims that the producer must verify.
 Pass the reader assumptions and local context that make its entry understandable. For a behavioral
 path, retain the chosen case, conditions, essential connections, endpoint, and useful condition changes
 in the handoff; for a relation or local question, do not invent an execution story. These are flexible
@@ -126,16 +98,12 @@ explanation another surface already owns so the producer does not duplicate it. 
 identify any central relationship, state, ordering, or branching question that a diagram could help the
 reviewer answer, and optionally name a promising diagram family. Treat every proposed participant,
 state, order, transition, or branch as a candidate for producer verification, not a forced diagram
-claim. Keep the brief's authoring bounds separate from its claims-to-verify; the composer's analysis does
-not turn an implementation claim into a fact. The role and brief are authoring context, not public JSON,
-a new Structure field, or rvw schema. Follow the detailed brief contract in the reference.
+claim. Keep the brief's authoring bounds separate from its claims-to-verify. The brief is temporary
+authoring context. Do not add it to the rvw schema or public JSON.
 
-For each selected Artifact in an authorized production run, activate the installed sibling by its
-canonical name through the current host's native Skill mechanism, then follow that producer's complete
-Skill and authoring reference. In a read-only composition, keep the brief unproduced:
-
-- `rvw-walkthrough` for one Walkthrough brief.
-- `rvw-structure` for one file-map or behavior Structure brief.
+For each authorized publication or update, activate `rvw-walkthrough` for one Walkthrough brief
+through the current host's native Skill mechanism, then follow the producer's complete Skill and
+authoring reference. In a read-only composition, keep the brief unproduced.
 
 In Codex, activate the named entry from the available Skill inventory. In Claude Code, invoke the named
 Skill with the Skill tool. In both hosts, load the full producer instructions before any Artifact
@@ -147,44 +115,26 @@ Artifact operation and report that installation or host-configuration problem; d
 producer contract from this Skill.
 
 Pass the subject, review question, purpose or behavior boundary, scope, inclusions, exclusions, and
-emphasis as authoring authority: they control what the producer investigates, not what the code must
-say. For a Structure, also pass any requested thesis, semantic attention-start concept, connected
-exact-relation visual backbone as presentation authority over verified claims. The composer does not
-assign protocol IDs for a new Structure. The producer verifies the graph, resolves the attention start
-to a current Node and backbone claims to exact current Edge IDs. Raw IDs may only come from a read of
-an existing Structure. A suggested factual origin remains a separate claim to verify and is not
-automatically the attention start. A requested backbone must be connected and include the start among its endpoint
-Nodes. Use the start-only form when a meaningful thesis and start have no honest backbone.
-Do not request authored layers or stages; spatial ranks remain renderer-derived.
-Pass `mustEstablish`, a suggested origin, relationship, invariant, and every other implementation
-assertion as claims to verify independently in committed source and tests. Do not reimplement the
+emphasis as authoring authority. Pass `mustEstablish`, a suggested relationship, invariant, and every
+other implementation assertion as claims to verify independently in committed source and tests.
+Do not reimplement the
 producer's source, format, preview, identity, concurrency, publish, update, or delete contracts here,
 and do not invent a generic sub-Skill invocation framework. If a producer rejects the requested
 representation or reports that an essential claim is unsupported or contradicted, return that result
 to composition and revise the brief, choose a better surface, or direct the reviewer to code; never
 make the producer broaden the subject or force the claim to compensate.
 
-For a file-map brief, pass the bounded change area, candidate files and the processing or definitions in each, candidate
-direct relationships, deliberate exclusions, and a candidate real file from which source verification
-could begin. Do not describe that origin as a common runtime entrypoint, assign one Node to several
-files, split one file across Nodes, infer runtime behavior from an import, or ask the producer to connect
-independent areas. The Structure producer independently verifies the final files, predicates, evidence,
-origin, and connectedness under its file-map authoring contract.
-
-For a Walkthrough diagram question, describe the phenomenon the reviewer should understand, such as an
-older response arriving after a newer request. A suggestion that `sequenceDiagram` may fit is useful;
-an unverified assertion that particular calls are concurrent or always ordered is not. The Walkthrough
-producer chooses the final diagram type, scope, syntax, and supported bindings after inspecting source.
+For a diagram, describe the phenomenon to explain, such as an older response arriving after a newer
+request. The producer checks actual ordering, concurrent operations, and the evidence for each claim
+before choosing a visual format.
 
 Do not dispatch producer handoffs as a batch. Start with the independently useful Artifact whose
 verified answer most constrains the remaining composition. After each producer result, use the actual
 source-supported answer and terminology to re-evaluate every unpublished brief for overlap, changed
-scope, and hidden coupling; then drop, revise, or invoke the next producer. A successful producer may
-refine a candidate claim without rejecting the representation, so recomposition is not limited to
+scope, and hidden coupling. Decide whether to drop, revise, or hand off the next brief.
+A successful producer may refine a candidate claim without rejecting the representation, so recomposition is not limited to
 errors. Never publish an Artifact whose usefulness depends entirely on a later producer establishing
 another brief.
-The required file map does not force investigation order, producer invocation order, or human reading
-order. Invoke it first only when its verified answer genuinely constrains the remaining composition.
 
 ## Existing Artifacts
 
@@ -197,13 +147,9 @@ current contents. Prefer an authorized in-place update for the verified same sub
 publication; use a new Walkthrough for a different bounded subject. Do not publish a duplicate
 "revision" by default.
 
-For a PR-wide file map, have `rvw-structure` use `structure list` to inspect candidate summaries and
-read a plausible current map before publishing another one. Prefer a still-valid same-subject map at
-the selected source, then an authorized in-place update, over a duplicate publication. In an authorized
-production run, publish a new one only when no verified candidate fits or the subject is genuinely
-different. List and get are separate reads rather than a
-fixed snapshot, and neither read grants update or delete authority. If transport is unavailable, the
-preflight diagnostic wins and the read cannot occur. Never rewrite an Artifact into a different subject
+Reuse a still-valid same-subject Walkthrough. List and get are separate reads, and neither read grants
+update or delete authority. If transport is unavailable, report the diagnostic and skip all reads.
+Never rewrite an Artifact into a different subject
 or delete one merely because the new composition omits it; normal preview and explicit deletion
 authorization still apply. Use only these CLI discovery operations—never SQLite, internal file paths,
 remembered URIs, or invented identity.
@@ -221,26 +167,15 @@ report the problem and recommend a correction.
 
 Check the whole composition for detailed overlap, terminology drift, missing
 important boundaries, over-fragmentation, and cross-boundary risk. Drop or rescope an unpublished
-optional candidate when it does not lower total comprehension cost. For a PR-wide composition, confirm
-that every necessary independent change area has an honest file map, without inventing connectivity or
-claiming impact completeness. Never delete any published Artifact,
+candidate when it does not lower total comprehension cost. Never delete any published Artifact,
 including one created during this composition, without the matching producer's normal deletion preview
 and the user's explicit authorization.
 
-Report in the normal Agent response:
-
-- why this composition minimizes total comprehension cost rather than merely Artifact count;
-- a recommended first entry, without claiming a mandatory or complete review plan;
-- every reused, created, or updated `rvw://walkthrough/<uuid>` and `rvw://structure/<uuid>` URI, or an
-  explicit statement that the recommendation was read-only and remains unproduced;
-- what each file map includes, what it deliberately excludes, and what remains for direct code reading,
-  with a brief reason; and
-- any required file map that remains unmet, with the exact source, authority, capability, transport, or
-  representation reason. Never fabricate a Node, Edge, anchor, or URI to make the requirement appear met.
-
-The response is not a persistent Artifact. State that the committed code remains the source of truth
-and leave the reviewer free to enter through a file map, a behavior Structure, a Walkthrough, or code in
-another order.
+In the normal Agent response, recommend a first entry and explain why it helps. Identify the scope,
+deliberate exclusions, and what remains for direct code reading. Report every reused, created, or
+updated `rvw://walkthrough/<uuid>` URI. Make it clear when a recommendation remains unproduced, when
+direct code alone suffices, or when production could not complete and why. Never fabricate a URI.
+The response stays outside rvw. The reviewer can enter through any Walkthrough or the committed code.
 
 ## Walkthrough format
 

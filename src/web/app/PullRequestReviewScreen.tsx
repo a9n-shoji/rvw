@@ -14,22 +14,16 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { changedFilePath, changeKindsByPath } from "../../domain/changed-file.js";
-import { structureSourceAnchor } from "../../domain/source-reference.js";
 import type {
   ChangedFile,
   CodeReference,
   CommentPlacement,
   DocumentRef,
-  FileStructureReference,
   GitHubArtifactSummary,
   ReviewComment,
   SearchResult,
   SourceReferenceFileTarget,
   SourceReferenceResolution,
-  Structure,
-  StructureSourceLocator,
-  StructureSourceResolution,
-  StructureSummary,
   Walkthrough,
   WalkthroughReference,
   WalkthroughSummary,
@@ -48,9 +42,6 @@ import {
   type PullRequestResponse,
   resolveCommentPlacements,
   type SearchResponse,
-  type StructureSourceResolutionResponse,
-  type StructureResponse,
-  type StructuresResponse,
   type ThemePreferenceResponse,
   type TreeResponse,
   type WalkthroughResponse,
@@ -107,7 +98,6 @@ import {
   type ActiveDocument,
   type DocumentPaneId,
   type DocumentWorkspaceState,
-  type ReferenceDocumentContext,
 } from "../document-workspace.js";
 import {
   clearCommentDraftsForPullRequest,
@@ -121,25 +111,16 @@ import {
   domainRevisionQueryFilters,
   invalidateFailedPlacementQueries,
 } from "../query-invalidation.js";
-import { transferStructureSession, type StructureNavigationTarget } from "../structure-session.js";
 import { useDocumentWorkspace } from "../use-document-workspace.js";
 import {
   documentForReadingHistoryRestore,
   parseReadingHistoryEntry,
   readingHistoryState,
   sameReadingDocument,
-  shouldReplaceStructureReadingEntry,
   type ReadingHistoryEntry,
   type ReadingLocator,
-  type StructureReadingSnapshot,
 } from "../reading-history.js";
 
-interface StructureReadingNavigationTarget {
-  structureId: string;
-  pane: DocumentPaneId;
-  snapshot: StructureReadingSnapshot;
-  requestId: number;
-}
 const DocumentViewer = lazy(async () => {
   const module = await import("../components/DocumentViewer.js");
   return { default: module.DocumentViewer };
@@ -151,10 +132,6 @@ const GitHubArtifactViewer = lazy(async () => {
 const WalkthroughViewer = lazy(async () => {
   const module = await import("../components/WalkthroughViewer.js");
   return { default: module.WalkthroughViewer };
-});
-const StructureViewer = lazy(async () => {
-  const module = await import("../components/StructureViewer.js");
-  return { default: module.StructureViewer };
 });
 
 function changePath(change: ChangedFile): string {
@@ -613,19 +590,6 @@ export function PullRequestReviewScreen({
   const [viewerNavigationTargets, setViewerNavigationTargets] = useState<
     Record<DocumentPaneId, ViewerNavigationTarget | null>
   >({ left: null, right: null });
-  const [structureNavigationTargets, setStructureNavigationTargets] = useState<
-    Record<DocumentPaneId, StructureNavigationTarget | null>
-  >({ left: null, right: null });
-  const [structureReadingNavigationTargets, setStructureReadingNavigationTargets] = useState<
-    Record<DocumentPaneId, StructureReadingNavigationTarget | null>
-  >({ left: null, right: null });
-  const structureReadingNavigationSequence = useRef(0);
-  const structureReadingSnapshots = useRef<
-    Record<DocumentPaneId, Map<string, StructureReadingSnapshot>>
-  >({ left: new Map(), right: new Map() });
-  const latestStructureDocuments = useRef(
-    new Map<string, Extract<ActiveDocument, { kind: "structure" }>>(),
-  );
   const viewerNavigationTargetsRef = useRef(viewerNavigationTargets);
   const appliedLineNavigation = useRef<Record<DocumentPaneId, AppliedLineNavigation | null>>({
     left: null,
@@ -641,14 +605,6 @@ export function PullRequestReviewScreen({
     }
     viewerNavigationTargetsRef.current = nextTargets;
     setViewerNavigationTargets((current) => {
-      if (uniquePaneIds.every((paneId) => current[paneId] === null)) return current;
-      return { ...current, ...Object.fromEntries(uniquePaneIds.map((paneId) => [paneId, null])) };
-    });
-    setStructureNavigationTargets((current) => {
-      if (uniquePaneIds.every((paneId) => current[paneId] === null)) return current;
-      return { ...current, ...Object.fromEntries(uniquePaneIds.map((paneId) => [paneId, null])) };
-    });
-    setStructureReadingNavigationTargets((current) => {
       if (uniquePaneIds.every((paneId) => current[paneId] === null)) return current;
       return { ...current, ...Object.fromEntries(uniquePaneIds.map((paneId) => [paneId, null])) };
     });
@@ -730,7 +686,6 @@ export function PullRequestReviewScreen({
     left: 0,
     right: 0,
   });
-  const structureNavigationSequence = useRef(0);
   useLayoutEffect(() => {
     if (!commentsExpanded || !commentsStackRef.current) return;
     const commentsStack = commentsStackRef.current;
@@ -839,13 +794,8 @@ export function PullRequestReviewScreen({
         lineNavigation.pane !== pane ||
         Math.abs(lineNavigation.top - scrollTop) <= 1),
     );
-    const structureSnapshot =
-      document.kind === "structure"
-        ? structureReadingSnapshots.current[pane].get(document.id)
-        : null;
-    const locator: ReadingLocator = structureSnapshot
-      ? { kind: "structure", snapshot: structureSnapshot }
-      : navigationTarget?.documentKey === documentKey && lineNavigationStillAnchored
+    const locator: ReadingLocator =
+      navigationTarget?.documentKey === documentKey && lineNavigationStillAnchored
         ? {
             kind: "line",
             line: navigationTarget.line,
@@ -959,70 +909,6 @@ export function PullRequestReviewScreen({
     [cancelReadingHistoryScrollSnapshot, pullRequestId, replaceCurrentReadingHistory],
   );
 
-  const replaceStructureReadingHistory = useCallback(
-    (
-      document: Extract<ActiveDocument, { kind: "structure" }>,
-      pane: DocumentPaneId,
-      snapshot: StructureReadingSnapshot,
-    ): void => {
-      if (!pullRequestId || !readingHistoryReady.current) return;
-      const entry: ReadingHistoryEntry = {
-        version: 1,
-        pullRequestId,
-        pane,
-        document,
-        locator: { kind: "structure", snapshot },
-      };
-      const latestSnapshot = structureReadingSnapshots.current[pane].get(document.id);
-      const workspace = documentWorkspaceRef.current;
-      if (
-        !shouldReplaceStructureReadingEntry({
-          latest: latestSnapshot,
-          candidate: snapshot,
-          focusedPane: workspace.focusedPane,
-          activeDocument: workspace.active[pane],
-          pane,
-          structureId: document.id,
-        })
-      ) {
-        return;
-      }
-      window.history.replaceState(readingHistoryState(window.history.state, entry), "");
-    },
-    [pullRequestId],
-  );
-
-  const pushStructureReadingHistory = useCallback(
-    (
-      document: Extract<ActiveDocument, { kind: "structure" }>,
-      pane: DocumentPaneId,
-      source: StructureReadingSnapshot,
-      destination: StructureReadingSnapshot,
-    ): void => {
-      if (!pullRequestId || !readingHistoryReady.current) return;
-      cancelReadingHistoryScrollSnapshot();
-      const workspace = documentWorkspaceRef.current;
-      if (
-        workspace.focusedPane !== pane ||
-        workspace.active[pane]?.kind !== "structure" ||
-        workspace.active[pane]?.id !== document.id
-      ) {
-        return;
-      }
-      replaceStructureReadingHistory(document, pane, source);
-      structureReadingSnapshots.current[pane].set(document.id, destination);
-      const entry: ReadingHistoryEntry = {
-        version: 1,
-        pullRequestId,
-        pane,
-        document,
-        locator: { kind: "structure", snapshot: destination },
-      };
-      window.history.pushState(readingHistoryState(window.history.state, entry), "");
-    },
-    [cancelReadingHistoryScrollSnapshot, pullRequestId, replaceStructureReadingHistory],
-  );
-
   const requestLineNavigation = useCallback(
     (
       documentKey: string,
@@ -1128,22 +1014,6 @@ export function PullRequestReviewScreen({
           return false;
         }
         if (result.commentDraftsMoved) setDraftWorkspaceRevision((revision) => revision + 1);
-      }
-      for (const { sourceDocument, sourcePane, targetPane } of paneTransitions) {
-        if (sourceDocument.kind !== "structure") continue;
-        const targetAlreadyHadDocument = previousWorkspace.documents[targetPane].some(
-          (document) => documentTabKey(document) === documentTabKey(sourceDocument),
-        );
-        if (!targetAlreadyHadDocument) {
-          transferStructureSession(sourceDocument.id, sourcePane, targetPane);
-          const snapshot = structureReadingSnapshots.current[sourcePane].get(sourceDocument.id);
-          if (snapshot) {
-            structureReadingSnapshots.current[targetPane].set(sourceDocument.id, snapshot);
-            structureReadingSnapshots.current[sourcePane].delete(sourceDocument.id);
-          }
-        } else {
-          structureReadingSnapshots.current[sourcePane].delete(sourceDocument.id);
-        }
       }
       resetViewerNavigation([
         ...new Set([
@@ -1389,14 +1259,7 @@ export function PullRequestReviewScreen({
       const openPanes = documentPaneIds(workspace, entry.document);
       const pane = openPanes.includes(entry.pane) ? entry.pane : (openPanes[0] ?? entry.pane);
       const openDocument = findDocumentInPane(workspace, entry.document, pane);
-      const latestStructureDocument =
-        entry.document.kind === "structure"
-          ? latestStructureDocuments.current.get(entry.document.id)
-          : undefined;
-      const historyDocument = documentForReadingHistoryRestore(entry.document, openDocument);
-      const restoredDocument = openDocument
-        ? historyDocument
-        : (latestStructureDocument ?? historyDocument);
+      const restoredDocument = documentForReadingHistoryRestore(entry.document, openDocument);
       const documentKey = documentTabKey(restoredDocument);
       if (entry.locator.kind === "scroll") {
         documentScrollPositions.current.set(
@@ -1407,19 +1270,6 @@ export function PullRequestReviewScreen({
       openWorkspaceDocument(restoredDocument, pane);
       if (entry.locator.kind === "line") {
         requestLineNavigation(documentKey, pane, entry.locator, true);
-        return;
-      }
-      if (entry.locator.kind === "structure") {
-        if (restoredDocument.kind !== "structure") return;
-        structureReadingSnapshots.current[pane].set(restoredDocument.id, entry.locator.snapshot);
-        structureReadingNavigationSequence.current += 1;
-        const target: StructureReadingNavigationTarget = {
-          structureId: restoredDocument.id,
-          pane,
-          snapshot: entry.locator.snapshot,
-          requestId: structureReadingNavigationSequence.current,
-        };
-        setStructureReadingNavigationTargets((current) => ({ ...current, [pane]: target }));
         return;
       }
       const scrollTop = entry.locator.top;
@@ -1707,28 +1557,6 @@ export function PullRequestReviewScreen({
     enabled: Boolean(pullRequestId && changeSequence.data?.revisions),
   });
   const walkthroughs = walkthroughsQuery.data?.walkthroughs ?? [];
-  const structuresQuery = useQuery({
-    queryKey: ["structures", pullRequestId],
-    queryFn: async ({ signal }) =>
-      await api<StructuresResponse>(`/api/pull-requests/${pullRequestId}/structures`, { signal }),
-    enabled: Boolean(pullRequestId && changeSequence.data?.revisions),
-  });
-  const structures = structuresQuery.data?.structures ?? [];
-  latestStructureDocuments.current = new Map(
-    structures.map((structure) => [
-      structure.id,
-      {
-        kind: "structure" as const,
-        id: structure.id,
-        title: structure.title,
-        sourceOid: structure.sourceOid,
-      },
-    ]),
-  );
-  const structureFingerprint = structures
-    .map((structure) => `${structure.id}:${structure.updatedAt}`)
-    .sort()
-    .join("|");
   useEffect(() => {
     if (!walkthroughsQuery.isSuccess) return;
     const summaries = new Map(walkthroughs.map((walkthrough) => [walkthrough.id, walkthrough]));
@@ -1782,67 +1610,13 @@ export function PullRequestReviewScreen({
     walkthroughsQuery.data?.walkthroughs,
     walkthroughsQuery.isSuccess,
   ]);
-  useEffect(() => {
-    if (!structuresQuery.isSuccess) return;
-    const summaries = new Map(structures.map((structure) => [structure.id, structure]));
-    const current = documentWorkspaceRef.current;
-    const rebind = (document: ActiveDocument | null): ActiveDocument | null => {
-      if (document?.kind !== "structure") return document;
-      const summary = summaries.get(document.id);
-      return summary
-        ? {
-            kind: "structure",
-            id: summary.id,
-            title: summary.title,
-            sourceOid: summary.sourceOid,
-          }
-        : null;
-    };
-    const documents = {
-      left: current.documents.left
-        .map(rebind)
-        .filter((document): document is ActiveDocument => document !== null),
-      right: current.documents.right
-        .map(rebind)
-        .filter((document): document is ActiveDocument => document !== null),
-    };
-    const activeDocument = (
-      paneId: DocumentPaneId,
-      document: ActiveDocument | null,
-    ): ActiveDocument | null => {
-      const rebound = rebind(document);
-      if (
-        rebound &&
-        documents[paneId].some((candidate) => documentTabKey(candidate) === documentTabKey(rebound))
-      ) {
-        return rebound;
-      }
-      return documents[paneId][0] ?? null;
-    };
-    applyDocumentWorkspaceTransition(
-      normalizeDocumentPanes({
-        ...current,
-        documents,
-        active: {
-          left: activeDocument("left", current.active.left),
-          right: activeDocument("right", current.active.right),
-        },
-      }),
-    );
-  }, [
-    applyDocumentWorkspaceTransition,
-    documentWorkspaceRef,
-    structuresQuery.data?.structures,
-    structuresQuery.isSuccess,
-  ]);
   const openWalkthroughIds = useMemo(
     () => [
       ...new Set(
         openDocuments.flatMap((document) =>
           document.kind === "walkthrough"
             ? [document.id]
-            : document.kind === "repository-file" &&
-                document.referenceContext?.origin.kind === "walkthrough"
+            : document.kind === "repository-file" && document.referenceContext
               ? [document.referenceContext.origin.walkthroughId]
               : [],
         ),
@@ -1868,40 +1642,6 @@ export function PullRequestReviewScreen({
     const walkthrough = query?.data?.walkthrough;
     if (walkthrough) walkthroughDetails.set(walkthroughId, walkthrough);
     if (query?.isPending) loadingWalkthroughIds.add(walkthroughId);
-  });
-  const openStructureIds = useMemo(
-    () => [
-      ...new Set(
-        openDocuments.flatMap((document) =>
-          document.kind === "structure"
-            ? [document.id]
-            : document.kind === "repository-file" &&
-                document.referenceContext?.origin.kind === "structure"
-              ? [document.referenceContext.origin.structureId]
-              : [],
-        ),
-      ),
-    ],
-    [openDocuments],
-  );
-  const structureDetailQueries = useQueries({
-    queries: openStructureIds.map((structureId) => ({
-      queryKey: ["structure", pullRequestId, structureId],
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        await api<StructureResponse>(
-          `/api/pull-requests/${pullRequestId}/structures/${structureId}`,
-          { signal },
-        ),
-      enabled: Boolean(pullRequestId && changeSequence.data?.revisions),
-    })),
-  });
-  const structureDetails = new Map<string, Structure>();
-  const loadingStructureIds = new Set<string>();
-  openStructureIds.forEach((structureId, index) => {
-    const query = structureDetailQueries[index];
-    const structure = query?.data?.structure;
-    if (structure) structureDetails.set(structureId, structure);
-    if (query?.isPending) loadingStructureIds.add(structureId);
   });
 
   const allFiles = useMemo<FileTreeFile[]>(() => {
@@ -2095,7 +1835,7 @@ export function PullRequestReviewScreen({
       }
       const counts = preview.counts;
       const confirmed = window.confirm(
-        `ローカルレビュー状態を削除して再構築します。\n\nコメント ${counts.comments ?? 0}\n返信 ${counts.posts ?? 0}\nコメント内コード参照 ${counts.commentReferences ?? 0}\n対象 ${counts.targets ?? 0}\nウォークスルー ${counts.walkthroughs ?? 0}\nウォークスルーコード参照 ${counts.walkthroughReferences ?? 0}\nStructure ${counts.structures ?? 0}\nGitHub Artifactsのキャッシュ ${counts.githubArtifacts ?? 0}\nGit ref ${counts.gitRefs ?? 0}\n\nこの操作は元に戻せません。`,
+        `ローカルレビュー状態を削除して再構築します。\n\nコメント ${counts.comments ?? 0}\n返信 ${counts.posts ?? 0}\nコメント内コード参照 ${counts.commentReferences ?? 0}\n対象 ${counts.targets ?? 0}\nウォークスルー ${counts.walkthroughs ?? 0}\nウォークスルーコード参照 ${counts.walkthroughReferences ?? 0}\nGitHub Artifactsのキャッシュ ${counts.githubArtifacts ?? 0}\nGit ref ${counts.gitRefs ?? 0}\n\nこの操作は元に戻せません。`,
       );
       if (!confirmed) return null;
       return await api<{
@@ -2301,63 +2041,6 @@ export function PullRequestReviewScreen({
       );
     },
     [openDocument],
-  );
-  const openStructure = useCallback(
-    (structure: StructureSummary, openInRightPane = false): void => {
-      openDocument(
-        {
-          kind: "structure",
-          id: structure.id,
-          title: structure.title,
-          sourceOid: structure.sourceOid,
-        },
-        openInRightPane ? "right" : undefined,
-      );
-    },
-    [openDocument],
-  );
-  const openFileStructureReference = useCallback(
-    (
-      reference: FileStructureReference,
-      sourcePane: DocumentPaneId,
-      openInRightPane: boolean,
-    ): void => {
-      const document: ActiveDocument = {
-        kind: "structure",
-        id: reference.structure.id,
-        title: reference.structure.title,
-        sourceOid: reference.structure.sourceOid,
-      };
-      const workspace = documentWorkspaceRef.current;
-      const openPanes = documentPaneIds(workspace, document);
-      const targetPane = openInRightPane
-        ? "right"
-        : openPanes.includes(sourcePane)
-          ? sourcePane
-          : (openPanes[0] ?? sourcePane);
-      navigateToDocument(document, targetPane);
-      structureNavigationSequence.current += 1;
-      const target: StructureNavigationTarget = {
-        structureId: reference.structure.id,
-        structureUpdatedAt: reference.structure.updatedAt,
-        pane: targetPane,
-        nodeId: reference.targetNodeId,
-        requestId: structureNavigationSequence.current,
-      };
-      setStructureNavigationTargets((current) => ({ ...current, [targetPane]: target }));
-    },
-    [documentWorkspaceRef, navigateToDocument],
-  );
-  const finishStructureNavigation = useCallback(
-    (paneId: DocumentPaneId, requestId: number, failed: boolean): void => {
-      setStructureNavigationTargets((current) =>
-        current[paneId]?.requestId === requestId ? { ...current, [paneId]: null } : current,
-      );
-      if (failed) {
-        void queryClient.invalidateQueries({ queryKey: ["structure-reference-index"] });
-      }
-    },
-    [queryClient],
   );
   const openCodeReference = useCallback(
     async (
@@ -2735,109 +2418,6 @@ export function PullRequestReviewScreen({
     activateSidebarComment,
   ]);
 
-  const fetchStructureSourceResolution = useCallback(
-    async (
-      structureId: string,
-      locator: StructureSourceLocator,
-    ): Promise<StructureSourceResolution> => {
-      if (!pullRequestId) throw new Error("Pull Requestが選択されていません。");
-      const search = new URLSearchParams({ locatorKind: locator.kind });
-      if (locator.kind === "node") {
-        search.set("nodeId", locator.nodeId);
-      } else {
-        search.set("edgeId", locator.edgeId);
-        search.set("anchorIndex", String(locator.anchorIndex));
-      }
-      const { resolution } = await api<StructureSourceResolutionResponse>(
-        `/api/pull-requests/${pullRequestId}/structures/${structureId}/anchors/resolve?${search.toString()}`,
-      );
-      return resolution;
-    },
-    [pullRequestId],
-  );
-  const resolveStructureSource = useCallback(
-    async (
-      structureId: string,
-      locator: StructureSourceLocator,
-      targetPane: DocumentPaneId,
-      fallbackPath: string,
-    ) => {
-      if (!pullRequestId) return Promise.resolve(`参照先を開けません · ${fallbackPath}`);
-      codeReferenceRequestSequence.current[targetPane] += 1;
-      const requestSequence = codeReferenceRequestSequence.current[targetPane];
-      const targetNavigationRevision = documentWorkspaceRef.current.navigationRevision[targetPane];
-      const requestIsCurrent = (): boolean =>
-        requestSequence === codeReferenceRequestSequence.current[targetPane] &&
-        documentWorkspaceRef.current.navigationRevision[targetPane] === targetNavigationRevision;
-      try {
-        const resolution = await fetchStructureSourceResolution(structureId, locator);
-        if (!requestIsCurrent()) return null;
-        if (resolution.document.availability !== "available") {
-          return resolution.document.availability === "missing"
-            ? `リンク切れ · ${resolution.resolvedAnchor.path}`
-            : `参照先を表示できません · ${resolution.resolvedAnchor.path}`;
-        }
-        queryClient.setQueryData(["document", resolution.document.ref, null], resolution.document);
-        const target = resolution.target;
-        const document: ActiveDocument = {
-          kind: "repository-file",
-          path: target.path,
-          oldPath: target.oldPath,
-          newPath: target.newPath,
-          sourceOid: target.sourceOid,
-          comparisonPolicy: "reference-target",
-          referenceContext: {
-            outcome: resolution.outcome,
-            origin: {
-              kind: "structure",
-              structureId,
-              locator,
-              resolvedAnchor: resolution.resolvedAnchor,
-            },
-            anchorSourceOid: resolution.anchorSourceOid,
-            latestHeadOid: resolution.latestHeadOid,
-            referenceFingerprint: resolution.referenceFingerprint,
-            diffBaseOid: target.diffBaseOid,
-            hasDiff: target.hasDiff,
-            latestFile: resolution.latestFile,
-          },
-        };
-        const activeTarget = documentWorkspaceRef.current.active[targetPane];
-        navigateToDocument(
-          document,
-          targetPane,
-          {
-            kind: "line",
-            line: target.startLine,
-            ...(target.endLine === null ? {} : { endLine: target.endLine }),
-          },
-          !activeTarget || documentTabKey(activeTarget) !== documentTabKey(document),
-        );
-        return null;
-      } catch (error) {
-        if (!requestIsCurrent()) return null;
-        return error instanceof ApiError &&
-          ["COMMIT_NOT_FOUND", "DOCUMENT_NOT_FOUND", "NOT_FOUND"].includes(error.code)
-          ? error.code === "NOT_FOUND"
-            ? "Structureの参照元claimが削除されています。"
-            : `リンク切れ · ${fallbackPath}`
-          : `参照先を開けません · ${fallbackPath}`;
-      }
-    },
-    [fetchStructureSourceResolution, navigateToDocument, pullRequestId, queryClient],
-  );
-  const openStructureSource = useCallback(
-    (structure: Structure, locator: StructureSourceLocator, openInRightPane: boolean) => {
-      const anchor = structureSourceAnchor(structure, locator);
-      return resolveStructureSource(
-        structure.id,
-        locator,
-        openInRightPane ? "right" : "left",
-        anchor?.path ?? "Structure source",
-      );
-    },
-    [resolveStructureSource],
-  );
   const openLatestReferenceFile = useCallback(
     (target: SourceReferenceFileTarget, targetPane: DocumentPaneId): void => {
       const document: ActiveDocument = {
@@ -2874,27 +2454,6 @@ export function PullRequestReviewScreen({
       });
     },
     [documentWorkspaceRef, navigateToDocument],
-  );
-  const reresolveSourceReference = useCallback(
-    (
-      context: ReferenceDocumentContext,
-      referencePath: string,
-      targetPane: DocumentPaneId,
-    ): Promise<string | null> =>
-      context.origin.kind === "walkthrough"
-        ? resolveWalkthroughReference(
-            context.origin.walkthroughId,
-            context.origin.referenceId,
-            referencePath,
-            targetPane,
-          )
-        : resolveStructureSource(
-            context.origin.structureId,
-            context.origin.locator,
-            targetPane,
-            context.origin.resolvedAnchor.path,
-          ),
-    [resolveStructureSource, resolveWalkthroughReference],
   );
 
   const revisionSnapshotReady = changeSequence.data?.revisions !== undefined;
@@ -2954,8 +2513,6 @@ export function PullRequestReviewScreen({
     selectedTreeFailed: treeQuery.isError,
     walkthroughDetails,
     loadingWalkthroughIds,
-    structureDetails,
-    loadingStructureIds,
   };
   const paneViewerStates = {
     left: deriveDocumentViewerState(documentWorkspace.active.left, viewerStateContext),
@@ -3122,68 +2679,6 @@ export function PullRequestReviewScreen({
               />
             </Suspense>
           </LazyLoadBoundary>
-        ) : paneViewerDocument?.kind === "structure" && paneViewerState.structure ? (
-          <LazyLoadBoundary label="Structure">
-            <Suspense fallback={<div className="viewer-loading">Structureを準備しています…</div>}>
-              <StructureViewer
-                key={`${paneId}:${paneViewerState.structure.id}`}
-                paneId={paneId}
-                pullRequestId={pullRequest.id}
-                structure={paneViewerState.structure}
-                changedFiles={changedQuery.data?.files ?? []}
-                navigationTarget={
-                  structureNavigationTargets[paneId]?.structureId === paneViewerState.structure.id
-                    ? structureNavigationTargets[paneId]
-                    : null
-                }
-                readingNavigationTarget={
-                  structureReadingNavigationTargets[paneId]?.structureId ===
-                  paneViewerState.structure.id
-                    ? structureReadingNavigationTargets[paneId]
-                    : null
-                }
-                onNavigationApplied={(requestId) =>
-                  finishStructureNavigation(paneId, requestId, false)
-                }
-                onNavigationFailed={(requestId) =>
-                  finishStructureNavigation(paneId, requestId, true)
-                }
-                onOpenSource={(locator, openInRightPane) =>
-                  openStructureSource(paneViewerState.structure!, locator, openInRightPane)
-                }
-                onReadingNavigationApplied={(requestId) =>
-                  setStructureReadingNavigationTargets((current) =>
-                    current[paneId]?.requestId === requestId
-                      ? { ...current, [paneId]: null }
-                      : current,
-                  )
-                }
-                onPushReadingHistory={(source, destination) =>
-                  pushStructureReadingHistory(paneViewerDocument, paneId, source, destination)
-                }
-                onReadingSnapshotChanged={(snapshot) =>
-                  structureReadingSnapshots.current[paneId].set(paneViewerDocument.id, snapshot)
-                }
-                onReplaceReadingHistory={(snapshot) =>
-                  replaceStructureReadingHistory(paneViewerDocument, paneId, snapshot)
-                }
-                onBrowserBack={() => window.history.back()}
-                onDeleted={() => {
-                  structureReadingSnapshots.current[paneId].delete(paneViewerState.structure!.id);
-                  closeDocumentWithDrafts(paneViewerDocument, paneId);
-                  void queryClient.invalidateQueries({ queryKey: ["structures", pullRequestId] });
-                }}
-              />
-            </Suspense>
-          </LazyLoadBoundary>
-        ) : paneViewerDocument?.kind === "structure" ? (
-          <div className="empty-document-viewer">
-            <strong>
-              {paneViewerState.structureLoading
-                ? "Structureを読み込んでいます…"
-                : "Structureを読み込めませんでした。"}
-            </strong>
-          </div>
         ) : paneViewerDocument?.kind === "walkthrough" && paneViewerState.walkthrough ? (
           <LazyLoadBoundary label="ウォークスルー">
             <Suspense
@@ -3247,8 +2742,6 @@ export function PullRequestReviewScreen({
                 selectedOid={paneSelectedOid}
                 oldOid={paneOldOid}
                 pullRequestContentFingerprint={pullRequestQuery.data?.pullRequestContentFingerprint}
-                structureFingerprint={structureFingerprint}
-                structuresLoaded={structuresQuery.isSuccess}
                 activeDocument={paneViewerDocument}
                 displayMode={paneViewerState.effectiveDisplayMode}
                 diffStyle={diffStyle}
@@ -3280,16 +2773,14 @@ export function PullRequestReviewScreen({
                   }
                 }}
                 onReresolveSourceReference={(context) =>
-                  reresolveSourceReference(
-                    context,
+                  resolveWalkthroughReference(
+                    context.origin.walkthroughId,
+                    context.origin.referenceId,
                     paneViewerDocument.kind === "repository-file"
                       ? paneViewerDocument.path
                       : "Pull Request.md",
                     paneId,
                   )
-                }
-                onOpenStructureReference={(reference, openInRightPane) =>
-                  openFileStructureReference(reference, paneId, openInRightPane)
                 }
               />
             </Suspense>
@@ -3533,13 +3024,9 @@ export function PullRequestReviewScreen({
               <div className="file-panel">
                 <ReviewTreeItems
                   walkthroughs={walkthroughs}
-                  structures={structures}
                   pullRequestActive={activeDocument?.kind === "pull-request-markdown"}
                   activeWalkthroughId={
                     activeDocument?.kind === "walkthrough" ? activeDocument.id : null
-                  }
-                  activeStructureId={
-                    activeDocument?.kind === "structure" ? activeDocument.id : null
                   }
                   onOpenPullRequest={(openInRightPane) => {
                     if (openInRightPane) {
@@ -3549,7 +3036,6 @@ export function PullRequestReviewScreen({
                     openDocument({ kind: "pull-request-markdown" });
                   }}
                   onOpen={openWalkthrough}
-                  onOpenStructure={openStructure}
                 >
                   <GitHubArtifactTree
                     artifacts={artifacts}
@@ -3566,7 +3052,6 @@ export function PullRequestReviewScreen({
                   />
                 </ReviewTreeItems>
                 <ErrorNotice error={walkthroughsQuery.error} />
-                <ErrorNotice error={structuresQuery.error} />
                 <input
                   value={fileFilter}
                   onChange={(event) => setFileFilter(event.target.value)}

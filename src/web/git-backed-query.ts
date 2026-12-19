@@ -42,7 +42,6 @@ export function gitBackedQueryBelongsToPullRequest(
     case "changed-files":
     case "diff":
     case "search":
-    case "structure-reference-index":
     case "mermaid-reference-peek":
       return queryKey[1] === pullRequestId;
     case "repository-pdf":

@@ -115,7 +115,6 @@ describe("domainRevisionQueryFilters", () => {
     pullRequestContent: 1,
     comments: 1,
     walkthroughs: 1,
-    structures: 1,
     githubArtifacts: 1,
   };
 

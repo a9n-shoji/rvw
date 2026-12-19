@@ -88,7 +88,6 @@ export interface PullRequestSummary {
   unresolvedCommentCount: number;
   resolvedCommentCount: number;
   walkthroughCount: number;
-  structureCount: number;
 }
 
 export interface CommitSummary {
@@ -224,110 +223,7 @@ export interface WalkthroughListItem {
   createdAt: string;
 }
 
-export interface SourceAnchor {
-  path: string;
-  startLine: number | null;
-  endLine: number | null;
-}
-
-export const STRUCTURE_NODE_NOTATIONS = [
-  "plain",
-  "class",
-  "database",
-  "interface",
-  "component",
-  "external",
-  "concept",
-] as const;
-
-export type StructureNodeNotation = (typeof STRUCTURE_NODE_NOTATIONS)[number];
-
-export interface StructureNode {
-  id: string;
-  label: string;
-  description: string | null;
-  kind: string | null;
-  notation: StructureNodeNotation;
-  anchor: SourceAnchor | null;
-}
-
-export interface StructureEdge {
-  id: string;
-  from: string;
-  to: string;
-  label: string;
-  directed: boolean;
-  anchors: SourceAnchor[];
-}
-
-export interface StructurePresentationBackbone {
-  edgeIds: string[];
-}
-
-export interface StructurePresentation {
-  thesis: string;
-  startNodeId: string;
-  primaryBackbone: StructurePresentationBackbone | null;
-}
-
-export type StructureSourceLocator =
-  { kind: "node"; nodeId: string } | { kind: "edge"; edgeId: string; anchorIndex: number };
-
-export interface Structure {
-  id: string;
-  ref: string;
-  pullRequestId: string;
-  sourceOid: string;
-  title: string;
-  scope: string;
-  originNodeId: string;
-  nodes: StructureNode[];
-  edges: StructureEdge[];
-  presentation: StructurePresentation | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface StructureSummary {
-  id: string;
-  ref: string;
-  pullRequestId: string;
-  sourceOid: string;
-  title: string;
-  scope: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface FileStructureReference {
-  structure: StructureSummary;
-  targetNodeId: string;
-  targetNodeLabel: string;
-  matchingNodeCount: number;
-}
-
-export interface FileStructureReferenceIndexEntry {
-  path: string;
-  references: FileStructureReference[];
-}
-
-export interface FileStructureReferenceIndex {
-  sourceOid: string;
-  entries: FileStructureReferenceIndexEntry[];
-}
-
-export interface StructureDeleteCounts {
-  nodes: number;
-  edges: number;
-  anchors: number;
-}
-
-export interface DeletedStructure {
-  id: string;
-  ref: string;
-  pullRequestId: string;
-  counts: StructureDeleteCounts;
-}
+export type SourceAnchor = Pick<CodeReference, "path" | "startLine" | "endLine">;
 
 export interface SourceReferenceFileTarget {
   sourceOid: string;
@@ -351,10 +247,6 @@ export interface SourceReferenceResolution {
   target: SourceReferenceTarget;
   latestFile: SourceReferenceFileTarget | null;
   document: DocumentContent;
-}
-
-export interface StructureSourceResolution extends SourceReferenceResolution {
-  resolvedAnchor: SourceAnchor;
 }
 
 export interface WalkthroughDeleteCounts {
@@ -495,7 +387,6 @@ export interface ResetCounts {
   targets: number;
   walkthroughs: number;
   walkthroughReferences: number;
-  structures: number;
   githubArtifacts: number;
   gitRefs: number;
 }

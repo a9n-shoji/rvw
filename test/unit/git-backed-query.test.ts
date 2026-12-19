@@ -10,7 +10,6 @@ describe("git-backed query invalidation", () => {
     ["changed-files", pullRequestId, "a".repeat(40), "b".repeat(40)],
     ["diff", pullRequestId, "a".repeat(40), "b".repeat(40)],
     ["search", pullRequestId, "b".repeat(40), "needle"],
-    ["structure-reference-index", pullRequestId, "b".repeat(40), "fingerprint"],
     ["mermaid-reference-peek", pullRequestId, "b".repeat(40), "reference-id"],
     [
       "repository-pdf",
@@ -87,7 +86,6 @@ describe("git-backed query invalidation", () => {
       },
     ],
     ["comments", pullRequestId],
-    ["structures", pullRequestId],
     ["walkthrough", pullRequestId, "walkthrough-id"],
     ["walkthrough-comment-placements", pullRequestId, "walkthrough-id"],
     [

@@ -35,10 +35,6 @@ export {
   commentPostEditInputSchema,
   commentReplyInputSchema,
   pullRequestSyncInputSchema,
-  sourceAnchorInputSchema,
-  structureContentInputSchema,
-  structurePublishInputSchema,
-  structureUpdateInputSchema,
   walkthroughPublishInputSchema,
   walkthroughUpdateInputSchema,
 } from "../application/agent-command-schemas.js";

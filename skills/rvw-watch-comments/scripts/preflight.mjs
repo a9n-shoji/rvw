@@ -3,7 +3,7 @@
 import { runRvw } from "./rvw-command.mjs";
 
 const REQUIRED_NODE = [24, 15, 0];
-const REQUIRED_PROTOCOL = 8;
+const REQUIRED_PROTOCOL = 9;
 const REQUIRED_CAPABILITIES = [
   "agent.transport",
   "comment.watch",

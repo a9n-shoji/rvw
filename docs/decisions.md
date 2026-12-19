@@ -1,5 +1,26 @@
 # Architecture decisions
 
+## 2026-12-19 — Retire Structure and make review explanations optional
+
+This decision supersedes the Structure contracts and the mandatory PR file map recorded below.
+Those entries document earlier versions.
+
+A reviewer can check responsibility, ownership and dependencies in an HTML Walkthrough with
+source links, ask a question on that explanation, or read the code directly. Requiring a separate
+graph even for a one-file change adds an explanation to reconcile with the code. A whole PR may
+therefore need zero Walkthroughs. A relationship question can use a table or diagram with evidence
+without inventing a sequence. Do not substitute a required overview for the old map.
+
+We give up file-to-graph lookup, interactive neighborhood exploration, edge navigation and graph
+export. No replacement index or generic artifact model is added. Existing Walkthroughs, including
+Markdown and Mermaid, keep their source resolution, comments and retained Git commits.
+
+Protocol 9 removes the Structure commands, capabilities, URIs, response fields, HTTP routes and
+bundled producer. Socket protocol 11 prevents an old server from handling the new commands.
+Forward migration 031 drops the four private graph tables and their revision key. It does not try
+to convert a graph to prose. Skill installation leaves unmanaged directories untouched, including
+previously installed copies of the retired producer.
+
 ## 2026-12-18 — Read GitHub pull request artifacts in the document workspace
 
 ### Problem

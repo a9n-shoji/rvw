@@ -6,9 +6,9 @@
 互換性を意識するsurfaceは次です。
 
 - `rvw` CLIのcommand、flag、exit status
-- `rvw://comment/<uuid>`、`rvw://walkthrough/<uuid>`、`rvw://structure/<uuid>`
+- `rvw://comment/<uuid>`、`rvw://walkthrough/<uuid>`
 - `--json` responseと`rvw protocol --json`が公開するmachine protocol version / capability
-- bundled `rvw` / `rvw-review-compose` / `rvw-walkthrough` / `rvw-structure` /
+- bundled `rvw` / `rvw-review-compose` / `rvw-walkthrough` /
   `rvw-watch-comments` SkillとCLI protocolの組み合わせ
 - user dataを新しいversionへ引き継ぐforward migration
 
@@ -30,17 +30,26 @@ version番号を再利用せず、breaking changeのたびに単調増加させ�
 SQLiteとGit refはrvwが管理します。downgrade互換や、手作業で変更したDB/refの修復は保証しません。
 正式な復旧経路は[利用ガイド](usage.md#最後の復旧手段prをリセットする)とCLIが案内する`rvw pr reset`です。
 
-## Protocol 6: Structure Regionsの撤去
+## Protocol 9 への更新
 
-protocol 5の`presentation.regions`を公開入出力から削除します。旧CLI入力は空配列でもstrict validationで拒否し、
-当時の全5 Skillはprotocol 6を要求していました。`presentation: null`、start-only、backboneあり、単一Nodeの図は有効です。
-既存DBはforward migration 023で`structures.graph_json`内の当該fieldだけを除去し、専用のretired Region ID tableを
-削除します。URI、sourceOid、Node／Edge／anchor、残るpresentation、コメントとWalkthroughは保持します。
-Node／Edgeのtombstoneとpublish冪等性台帳も保持します。台帳はhashとStructure IDのみを持ち、旧responseは保存していません。
-以前のpublish keyを異なるprotocol payloadで再送しても成功へ読み替えず、既存URIを取得して更新してください。
-内部socket contractも6へ進め、旧viewerとの混在は再起動を求める既存エラーで拒否します。
+サーバーが起動中の場合は、更新前に旧版の `rvw stop` で停止してください。
+**更新後、初めてデータベースを開くと、保存済みの Structure はすべて削除されます。**
+`rvw doctor` でも migration 031 が実行され、専用テーブルと更新カウンターが削除されます。
+Walkthrough への自動変換はありません。登録済みの PR、コメント、Walkthrough と同梱アセット、
+保持済みの Git 参照は残ります。
 
-## Runtime lifecycle: private socket protocol 8
+`rvw structure`、`structure.*` capability、`rvw://structure/<uuid>`、PR 一覧の `structureCount`、
+リセット件数の `structures` は廃止しました。自動化ではこれらの操作と出力への依存を外してください。
+責務や依存関係を説明したい場合は、Walkthrough 内にコード参照付きの表や図を置けます。
+
+公開 protocol は 9、内部 socket protocol は 11 です。CLI と同梱の 4 つの Skill を
+更新してから `rvw open` で起動してください。異なる socket protocol の組み合わせは処理前に
+`STALE_PROTOCOL` で拒否します。新しい installer は、以前にインストールした `rvw-structure` を
+自動削除しません。独自の変更を確認したうえで、必要に応じて Skill の配置先から取り除いてください。
+
+## 過去の変更
+
+### Runtime lifecycle: private socket protocol 8
 
 `rvw` / `rvw open`は、tabをすべて閉じても動き続けるruntimeを起動し、停止には`rvw stop`を使います。
 このlifecycle変更では公開Agent protocol 6とcapabilityを維持し、内部socket contractだけを7から8へ進めます。
@@ -48,7 +57,7 @@ Node／Edgeのtombstoneとpublish冪等性台帳も保持します。台帳はha
 従来どおり全tabを閉じるか、起動端末でCtrl+Cを使って停止してから新しいrvwを起動してください。
 新しい`rvw stop`は旧runtimeのPIDを強制終了しません。DBの手動削除やresetは不要です。
 
-## Protocol 7: 投稿ごとの変更許可
+### Protocol 7: 投稿ごとの変更許可
 
 comment post出力へ`allowChanges`を追加し、watch eventは投稿だけでなくpermission変更も通知する。
 `comment.changePermission` capabilityを追加し、当時の全5 Skillはprotocol 7を要求した。旧Skillがtask-wideの
@@ -57,13 +66,11 @@ comment post出力へ`allowChanges`を追加し、watch eventは投稿だけで�
 watch cursorのsequenceは保持する。旧watch task stateは回収・予約解放に使えるが、新規claimは拒否する。
 新規watch taskはmode指定を受け付けず、投稿ごとの許可だけを使う。
 
-## Protocol 8 での GitHub Artifact コメント
+### Protocol 8 での GitHub Artifact コメント
 
 `comment get` と `comment list` が返す `comment.target.kind` に `github-artifact` が加わります。
 既存のコメントを読むだけでもこの値を受け取るため、従来の対象だけを許可するクライアントは更新が必要です。
-全5 Skill は公開 protocol 8 を要求します。対象の詳細は [CLI protocol](cli-protocol.md) を参照してください。
+当時の全5 Skill は公開 protocol 8 を要求していました。対象の詳細は [CLI protocol](cli-protocol.md) を参照してください。
 
-内部 socket protocol は10です。旧クライアントと新しい runtime、またはその逆の組み合わせでは、
-処理を始める前に `STALE_PROTOCOL` を返します。更新前の CLI で `rvw stop` を実行し、CLI と
-Skill を更新してから `rvw open` で起動してください。migration 029 と 030 は既存のコメント、
+内部 socket protocol は 10 に更新されました。migration 029 と 030 は既存のコメント、
 HTML の位置情報、投稿ごとの変更許可を保持します。

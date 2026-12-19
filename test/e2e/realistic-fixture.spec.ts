@@ -84,7 +84,6 @@ test("reviews the deterministic resilient-order PR across artifacts", async ({ p
   ).toBeVisible();
   await expect(page.getByText("Transaction boundary", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "ウォークスルー 3", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Structure 4", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "コメント 6", exact: true })).toBeVisible();
 
   const commitPicker = page
@@ -129,47 +128,6 @@ test("reviews the deterministic resilient-order PR across artifacts", async ({ p
     "class CreateOrderHandler",
   );
 
-  await page.getByRole("button", { name: "Structure 4", exact: true }).click();
-  await page
-    .getByRole("navigation", { name: "レビュー文書" })
-    .getByRole("button", { name: "Order placement behavior", exact: true })
-    .click();
-  const placementStructure = page.locator(
-    '[data-structure-id="74000000-0000-4000-8000-000000000001"]',
-  );
-  await expect(
-    placementStructure.locator('.structure-node[data-node-id="orders-route"]'),
-  ).toHaveClass(/focused/);
-
-  await page
-    .getByRole("navigation", { name: "レビュー文書" })
-    .getByRole("button", { name: "Idempotent retry convergence", exact: true })
-    .click();
-  await expect(
-    page
-      .locator('[data-structure-id="74000000-0000-4000-8000-000000000002"]')
-      .locator('.structure-node[data-node-id="idempotency-store"]'),
-  ).toHaveClass(/focused/);
-
-  await fileSearch.fill("create-order.ts");
-  await page
-    .getByRole("button", { name: "src/application/orders/create-order.ts", exact: true })
-    .click();
-  const backlinks = page
-    .getByRole("button", {
-      name: "このファイルを参照するStructure 2件",
-      exact: true,
-    })
-    .first();
-  await expect(backlinks).toBeVisible();
-  await backlinks.click();
-  const backlinkMenu = page.getByRole("menu", { name: "このファイルを参照するStructure" });
-  await expect(backlinkMenu.getByRole("menuitem")).toHaveText([
-    /Order placement behavior/u,
-    /Idempotent retry convergence/u,
-  ]);
-  await page.keyboard.press("Escape");
-
   await page.getByRole("button", { name: "コメント 6", exact: true }).click();
   const reviewSidebar = page.getByLabel("レビューサイドバー");
   const deletedSourceThread = reviewSidebar
@@ -211,9 +169,7 @@ test("reviews the deterministic resilient-order PR across artifacts", async ({ p
   ).toBeVisible();
 });
 
-test("keeps realistic comments and Structure backlinks coherent at the latest head", async ({
-  request,
-}) => {
+test("keeps realistic comment placements coherent at the latest head", async ({ request }) => {
   const view = (await (
     await request.get(`${realisticBaseURL}/api/pull-requests/${pullRequestId}`)
   ).json()) as { headOid: string; commits: Array<{ oid: string; subject: string }> };
@@ -317,42 +273,6 @@ test("keeps realistic comments and Structure backlinks coherent at the latest he
   expect(shiftedPlacement.comments[0]?.placements[0]?.placement.range?.startLine).toBeGreaterThan(
     shiftedSource?.startLine ?? Number.MAX_SAFE_INTEGER,
   );
-
-  const structures = (await (
-    await request.get(`${realisticBaseURL}/api/pull-requests/${pullRequestId}/structures`)
-  ).json()) as { structures: Array<{ id: string; title: string }> };
-  expect(structures.structures.map(({ title }) => title)).toEqual([
-    "Order placement behavior",
-    "Idempotent retry convergence",
-    "決済を取り消してよいか",
-    "Transactional outbox delivery",
-  ]);
-  const recovery = (await (
-    await request.get(
-      `${realisticBaseURL}/api/pull-requests/${pullRequestId}/structures/74000000-0000-4000-8000-000000000003`,
-    )
-  ).json()) as { structure: { originNodeId: string } };
-  expect(recovery.structure.originNodeId).toBe("reconciliation-decision");
-
-  const backlinks = (await (
-    await request.get(
-      `${realisticBaseURL}/api/pull-requests/${pullRequestId}/structure-reference-index?sourceOid=${view.headOid}`,
-    )
-  ).json()) as {
-    index: {
-      entries: Array<{
-        path: string;
-        references: Array<{ structure: { title: string }; targetNodeId: string }>;
-      }>;
-    };
-  };
-  const handlerEntry = backlinks.index.entries.find(
-    ({ path }) => path === "src/application/orders/create-order.ts",
-  );
-  expect(handlerEntry?.references.map(({ structure }) => structure.title)).toEqual([
-    "Order placement behavior",
-    "Idempotent retry convergence",
-  ]);
 
   const intermediateChanges = (await (
     await request.get(
