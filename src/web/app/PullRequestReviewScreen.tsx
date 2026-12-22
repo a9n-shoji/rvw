@@ -2662,6 +2662,7 @@ export function PullRequestReviewScreen({
                 paneId={paneId}
                 pullRequest={pullRequest}
                 summary={artifacts.find((item) => item.id === paneViewerDocument.id)}
+                onActivateComment={activateSidebarComment}
                 loading={artifactsQuery.isPending}
                 comments={comments}
                 activeCommentId={activeCommentId}

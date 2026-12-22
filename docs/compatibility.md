@@ -42,10 +42,14 @@ Walkthrough への自動変換はありません。登録済みの PR、コメ�
 リセット件数の `structures` は廃止しました。自動化ではこれらの操作と出力への依存を外してください。
 責務や依存関係を説明したい場合は、Walkthrough 内にコード参照付きの表や図を置けます。
 
-公開 protocol は 9、内部 socket protocol は 11 です。CLI と同梱の 4 つの Skill を
+公開 protocol は 9、内部 socket protocol は 12 です。CLI と同梱の 4 つの Skill を
 更新してから `rvw open` で起動してください。異なる socket protocol の組み合わせは処理前に
 `STALE_PROTOCOL` で拒否します。新しい installer は、以前にインストールした `rvw-structure` を
 自動削除しません。独自の変更を確認したうえで、必要に応じて Skill の配置先から取り除いてください。
+
+migration 032 で GitHub Artifact のコメント対象に任意の `selection` を追加しました。
+既存の全体コメントは変更されません。旧版の CLI は選択コメントを読み取れないため、
+内部 socket protocol を 11 から 12 に更新しました。
 
 ## 過去の変更
 

@@ -28,6 +28,11 @@ import {
   writeCommentReplyDraft,
 } from "../comment-draft-store.js";
 import type { ThemePreference } from "../theme.js";
+import {
+  artifactCommentLabel,
+  artifactCommentScope,
+  ArtifactSelectionQuote,
+} from "./ArtifactSelectionQuote.js";
 import { ChangePermissionCheckbox, handleCommentSubmitShortcut } from "./CommentComposer.js";
 import { CommentMarkdown } from "./CommentMarkdown.js";
 import { ErrorNotice } from "./ErrorNotice.js";
@@ -66,8 +71,7 @@ function targetLabel(
   side: DiffSide,
 ): string {
   if (comment.target.kind === "pull-request") return "Pull Request全体";
-  if (comment.target.kind === "github-artifact")
-    return `${comment.target.artifactName} · Artifact全体`;
+  if (comment.target.kind === "github-artifact") return artifactCommentLabel(comment.target);
   if (comment.target.kind === "walkthrough") {
     return [
       comment.target.walkthroughTitle,
@@ -91,7 +95,8 @@ function inlineTargetLabel(
   side: DiffSide,
 ): string {
   if (comment.target.kind === "pull-request") return "Pull Request全体";
-  if (comment.target.kind === "github-artifact") return "Artifact全体";
+  if (comment.target.kind === "github-artifact")
+    return artifactCommentScope(comment.target.selection);
   if (comment.target.kind === "walkthrough") {
     return rangeLabel(comment, placement) ?? "ウォークスルー全体";
   }
@@ -754,6 +759,9 @@ export function CommentThread({
                   ? "現在のウォークスルーでは位置を特定できません。作成時の選択範囲を確認してください。"
                   : "現在の文書では位置を特定できません。コメント対象を開くと、コメント時点の文書を確認できます。"}
             </p>
+          )}
+          {comment.target.kind === "github-artifact" && comment.target.selection && (
+            <ArtifactSelectionQuote selection={comment.target.selection} />
           )}
           {((comment.target.kind === "document" &&
             comment.target.documentKind === "pull-request-markdown") ||

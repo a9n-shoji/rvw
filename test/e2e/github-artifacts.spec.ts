@@ -68,7 +68,7 @@ test("opens sandboxed HTML and Markdown evidence in parallel with working readin
   expect(requests).toEqual([]);
   await tree.getByRole("button", { name: html.name }).click();
   const frame = page.locator('iframe[title="HTMLプレビュー"]');
-  await expect(frame).toHaveAttribute("sandbox", "");
+  await expect(frame).toHaveAttribute("sandbox", "allow-same-origin");
   await expect(frame.contentFrame().getByRole("heading", { name: "Build passed" })).toHaveCSS(
     "color",
     "rgb(0, 128, 128)",
@@ -432,4 +432,283 @@ test("preserves attachment links inside uploaded Markdown without fetching neste
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
   await expect(report.getByText(/画像を自動読み込みしません/)).toBeVisible();
   expect(requested).toEqual([item.body]);
+});
+
+test("scrolls the title away and anchors a comment to the second occurrence in an HTML preview", async ({
+  page,
+}) => {
+  const artifacts = [
+    {
+      ...html,
+      body: "<p>Build passed</p><details><summary>More</summary><p style='margin-top:1400px'>Build <b>passed</b> again</p></details>",
+    },
+  ];
+  const tree = await setup(page, artifacts);
+  await tree.getByRole("button", { name: html.name }).click();
+  const pane = page.locator(".github-artifact-viewer");
+  const header = pane.locator("header.walkthrough-viewer-header");
+  const frame = pane.locator("iframe");
+  const word = frame.contentFrame().locator("b");
+  await frame.contentFrame().getByText("More").click();
+  await expect(word).toHaveText("passed");
+  await expect(header.getByRole("button", { name: "HTMLソース" })).toBeVisible();
+  await expect(pane.locator(".github-artifact-html-toolbar")).toHaveCount(0);
+  expect((await header.boundingBox())!.height).toBeLessThanOrEqual(48);
+  await expect.poll(async () => (await frame.boundingBox())!.height).toBeGreaterThan(1400);
+  await word.dblclick();
+  await expect(header).not.toBeInViewport();
+  await expect(page.getByRole("tab", { name: html.name })).toBeInViewport();
+  const label = "選択したテキストへコメント";
+  await pane.getByRole("button", { name: label }).click();
+  const input = pane.getByRole("textbox", { name: label });
+  await expect(pane.locator("blockquote")).toHaveText("passed");
+  await input.fill("どのテストですか？");
+  await page.getByRole("tab", { name: "Pull Request.md" }).click();
+  await page.getByRole("tab", { name: html.name }).click();
+  await expect(input).toHaveValue("どのテストですか？");
+  const pending = page.waitForResponse(
+    (r) => r.url().endsWith("/api/comments") && r.request().method() === "POST",
+  );
+  await input.press("Control+Enter");
+  const response = await pending;
+  const { comment } = (await response.json()) as { comment: { id: string } };
+  try {
+    expect(response.request().postDataJSON()).toMatchObject({
+      target: {
+        kind: "github-artifact",
+        artifactId: html.id,
+        sourceDocumentHash: html.hash,
+        selection: {
+          view: "preview",
+          start: "Build passedMoreBuild ".length,
+          quotedText: "passed",
+        },
+      },
+    });
+    const marker = pane.getByRole("button", { name: "選択範囲のコメントを開く" });
+    await expect(marker).toBeVisible();
+    expect(Math.abs((await marker.boundingBox())!.y - (await word.boundingBox())!.y)).toBeLessThan(
+      30,
+    );
+    await marker.click();
+    await expect(pane.getByRole("dialog").getByText("どのテストですか？")).toBeVisible();
+    const card = page.locator(`.comment-sidebar [data-comment-id="${comment.id}"]`);
+    await expect(card.locator("blockquote")).toHaveText("passed");
+    await header.getByRole("button", { name: "HTMLソース" }).click();
+    await expect(marker).toHaveCount(0);
+    await card.getByRole("button", { name: "コメント対象を開く" }).click();
+    await expect(marker).toBeInViewport();
+    await expect(word).toBeInViewport();
+    artifacts[0] = { ...html, hash: "9".repeat(64) };
+    await page.request.post("/api/test/bump-revision", { data: { domains: ["githubArtifacts"] } });
+    await expect(pane.getByText("Outdated")).toBeVisible();
+    await expect(pane.locator("blockquote")).toHaveText("passed");
+    await expect(marker).toHaveCount(0);
+  } finally {
+    await page.request.delete(`/api/comments/${comment.id}`, { data: {} });
+  }
+});
+
+test("selects HTML source separately from the preview and protects a stale draft", async ({
+  page,
+}) => {
+  const artifacts = [html];
+  const tree = await setup(page, artifacts);
+  await tree.getByRole("button", { name: html.name }).click();
+  const pane = page.locator(".github-artifact-viewer");
+  const frame = pane.locator("iframe");
+  await expect(frame).toBeVisible();
+  expect(
+    await frame.evaluate((el) => {
+      const parent = el.closest(".document-pane")!;
+      return (
+        el.clientHeight >=
+        parent.clientHeight -
+          parent.querySelector(".document-tabs-shell")!.getBoundingClientRect().height
+      );
+    }),
+  ).toBe(true);
+  await pane.getByRole("button", { name: "HTMLソース" }).click();
+  await pane.locator(".github-artifact-source").evaluate((el) => {
+    const node = el.firstChild!;
+    const offset = node.textContent!.indexOf("<h1>");
+    window.getSelection()!.setBaseAndExtent(node, offset, node, offset + 4);
+  });
+  const action = pane.getByRole("button", { name: "選択したテキストへコメント" });
+  await action.click();
+  await expect(pane.locator("blockquote")).toHaveText("<h1>");
+  const input = pane.getByRole("textbox");
+  await input.fill("見出しの指定");
+  artifacts[0] = { ...html, hash: "8".repeat(64), body: "<h2>Updated</h2>" };
+  await page.request.post("/api/test/bump-revision", { data: { domains: ["githubArtifacts"] } });
+  await expect(pane.getByText(/選択し直してください/)).toBeVisible();
+  await expect(pane.getByRole("button", { name: "コメント", exact: true })).toBeDisabled();
+  await pane.locator(".github-artifact-source").evaluate((el) => {
+    window.getSelection()!.setBaseAndExtent(el.firstChild!, 0, el.firstChild!, 4);
+  });
+  await action.click();
+  await expect(input).toHaveValue("見出しの指定");
+  const posted = page.waitForResponse(
+    (r) => r.url().endsWith("/api/comments") && r.request().method() === "POST",
+  );
+  await input.press("Control+Enter");
+  const response = await posted;
+  const { comment } = (await response.json()) as { comment: { id: string } };
+  try {
+    expect(response.request().postDataJSON()).toMatchObject({
+      target: {
+        sourceDocumentHash: artifacts[0].hash,
+        selection: { view: "source", start: 0, quotedText: "<h2>" },
+      },
+    });
+    await expect(pane.locator(".walkthrough-html-marker")).toBeVisible();
+    await pane.getByRole("button", { name: "プレビューに戻る" }).click();
+    await expect(frame).toBeVisible();
+    await expect(pane.locator(".walkthrough-html-marker")).toHaveCount(0);
+  } finally {
+    await page.request.delete(`/api/comments/${comment.id}`, { data: {} });
+  }
+});
+
+test("comments on selected Markdown across inline formatting without including attachment controls", async ({
+  page,
+}) => {
+  await page.route(`**${base}/pr-7/attachment`, (route) =>
+    route.fulfill({
+      headers: { "x-rvw-preview-type": "text/plain" },
+      body: "nested text",
+    }),
+  );
+  const tree = await setup(page, [
+    { ...html, type: "generic", body: `# Results\n\nRun **two**[Plan](${fileUrl}) passed.` },
+  ]);
+  await tree.getByRole("button", { name: html.name }).click();
+  const pane = page.locator(".github-artifact-viewer");
+  await expect(pane.getByText("nested text")).toBeVisible();
+  await pane.locator(".github-artifact-markdown p").evaluate((p) => {
+    window.getSelection()!.setBaseAndExtent(p.firstChild!, 2, p.lastChild!, 5);
+  });
+  await pane.getByRole("button", { name: "選択したテキストへコメント" }).click();
+  await expect(pane.locator("blockquote")).toHaveText("n two pass");
+  const input = pane.getByRole("textbox");
+  await input.fill("再実行の条件は？");
+  const posted = page.waitForResponse(
+    (r) => r.url().endsWith("/api/comments") && r.request().method() === "POST",
+  );
+  await input.press("Control+Enter");
+  const response = await posted;
+  const { comment } = (await response.json()) as { comment: { id: string } };
+  try {
+    expect(response.request().postDataJSON()).toMatchObject({
+      target: {
+        selection: {
+          view: "preview",
+          start: "Results\nRu".length,
+          quotedText: "n two pass",
+        },
+      },
+    });
+    const marker = pane.getByRole("button", { name: "選択範囲のコメントを開く" });
+    await marker.click();
+    const dialog = pane.getByRole("dialog", { name: "Artifact上のコメント" });
+    await dialog.getByRole("button", { name: "コメントのその他の操作" }).click();
+    page.once("dialog", async (confirmation) => confirmation.accept());
+    await dialog.getByRole("menuitem", { name: "削除" }).click();
+    await expect(marker).toHaveCount(0);
+    await expect(dialog).toHaveCount(0);
+    await expect(pane.getByRole("heading", { name: "Results" })).toBeVisible();
+  } finally {
+    await page.request.delete(`/api/comments/${comment.id}`, { data: {} });
+  }
+});
+
+test("selects text across hidden content in an uploaded HTML file in the right pane", async ({
+  page,
+}) => {
+  const item = {
+    ...html,
+    id: `file-${"c".repeat(64)}`,
+    number: null,
+    type: "attachment",
+    name: "Notes.html",
+    body: "https://github.com/user-attachments/files/123/Notes.html",
+  };
+  await page.route(`**${base}/${item.id}`, (route) =>
+    route.fulfill({ json: { ok: true, artifact: item } }),
+  );
+  await page.route(`**${base}/${item.id}/attachment`, (route) =>
+    route.fulfill({
+      headers: { "x-rvw-preview-type": "text/html" },
+      body: "<h1>🗂 受け入れ条件</h1><p>結果は<span hidden>hidden</span><span style='display:none'><i>print only</i></span><b>成功</b>でした</p>",
+    }),
+  );
+  const tree = await setup(page, [html, item]);
+  await tree.getByRole("button", { name: html.name }).click();
+  await tree.getByRole("button", { name: item.name }).click({ modifiers: ["Control"] });
+  const right = page.locator('.document-pane[data-pane="right"]');
+  const left = page.locator('.document-pane[data-pane="left"]');
+  const report = right.frameLocator("iframe");
+  await expect(report.locator("h1")).toHaveText("🗂 受け入れ条件");
+  await report.locator("p").evaluate((p) => {
+    window.getSelection()!.setBaseAndExtent(p.firstChild!, 1, p.lastChild!, 1);
+  });
+  await right.getByRole("button", { name: "選択したテキストへコメント" }).click();
+  await expect(left.getByRole("textbox")).toHaveCount(0);
+  await expect(right.locator(".walkthrough-html-comment-composer blockquote")).toHaveText(
+    "果は成功で",
+  );
+  await expect(right.getByRole("textbox")).toBeFocused();
+  await right.getByRole("textbox").press("Escape");
+  await expect(right.locator("blockquote")).toHaveCount(0);
+  await expect(right.locator(".walkthrough-html-marker")).toHaveCount(0);
+});
+
+test("keeps a selection thread readable when its attachment fails and restores its marker on retry", async ({
+  page,
+}) => {
+  const item = {
+    ...html,
+    id: `file-${"e".repeat(64)}`,
+    number: null,
+    type: "attachment",
+    name: "Test.log",
+    body: "https://github.com/user-attachments/files/123/Test.log",
+  };
+  await page.route(`**${base}/${item.id}`, (route) =>
+    route.fulfill({ json: { ok: true, artifact: item } }),
+  );
+  let failed = true;
+  await page.route(`**${base}/${item.id}/attachment`, (route) =>
+    failed
+      ? route.fulfill({ status: 502, json: { error: { message: "一時的な読み込みエラー" } } })
+      : route.fulfill({ headers: { "x-rvw-preview-type": "text/plain" }, body: "status: passed" }),
+  );
+  const created = await page.request.post("/api/comments", {
+    data: {
+      pullRequestId,
+      target: {
+        kind: "github-artifact",
+        artifactId: item.id,
+        sourceDocumentHash: item.hash,
+        selection: { view: "preview", start: 8, quotedText: "passed" },
+      },
+      body: "再確認しました",
+      authorLabel: "Reviewer",
+    },
+  });
+  const { comment } = (await created.json()) as { comment: { id: string } };
+  try {
+    const tree = await setup(page, [item]);
+    await tree.getByRole("button", { name: item.name }).click();
+    const pane = page.locator(".github-artifact-viewer");
+    await expect(pane.getByRole("alert")).toContainText("一時的な読み込みエラー");
+    await expect(pane.locator("blockquote")).toHaveText("passed");
+    await expect(pane.getByText("再確認しました")).toBeVisible();
+    failed = false;
+    await pane.getByRole("button", { name: "再試行" }).click();
+    await expect(pane.getByRole("button", { name: "選択範囲のコメントを開く" })).toBeVisible();
+    await expect(pane.locator(".walkthrough-comment-area")).toHaveCount(0);
+  } finally {
+    await page.request.delete(`/api/comments/${comment.id}`, { data: {} });
+  }
 });

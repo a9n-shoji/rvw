@@ -1,6 +1,6 @@
 # rvw implementation specification
 
-**基準日:** 2026-12-19
+**基準日:** 2026-12-21
 **対象:** Phase 1のローカル実用品とPhase 2の配布
 **一次仕様:** この文書を実装・テスト・README・Skill契約のsource of truthとする。commitモデルへの
 移行は、それと無関係な既存のViewer、comment、CLI、security、配布要件を破棄しない。
@@ -44,7 +44,7 @@ runtimeにはならない。説明上の原則は`docs/product-principles.md`に
 rvwが担うもの:
 
 - GitHub PRの取得と最新メタデータcache
-- GitHub PR Artifactsの読み取り、PR本文中の添付ファイルのプレビュー、各文書全体へのローカルコメント
+- GitHub PR Artifactsの読み取り、PR本文中の添付ファイルのプレビュー、文書全体や選択テキストへのローカルコメント
 - PR commitのfetch、保持、一覧表示、選択
 - 任意の連続commit範囲とPR全体diff
 - 最新PRタイトル・本文を表す`Pull Request.md`
@@ -145,9 +145,13 @@ Artifactsには各レポートの最新の内容と、最後に同期したPR本
 項目がなく取得エラーもなければフォルダーを表示しない。通常クリックは左、Cmd / Ctrl + クリックは右の
 一時tabに開き、履歴とペイン移動に対応する。commit範囲の選択はレポートの内容に影響しない。
 関連commitが最新HEADと異なる場合は明示する。
+ArtifactとWalkthroughのtitleと操作はコンパクトなheaderにまとめ、本文とともにスクロールする。
+tab列は固定する。単独HTMLのプレビューとソースはheaderで切り替え、静的表示の制約はtooltipで示す。
 
-- `embedded_html` はサニタイズ後にsandbox属性が空のiframeで静的に表示する。CSPでスクリプト、
+- `embedded_html` はサニタイズ後に、単独表示では親が文字選択を読み取れる `sandbox="allow-same-origin"` のiframeで静的に表示する。
+  Markdown内の添付HTMLのsandbox属性は空のままとする。両方ともCSPでスクリプト、
   外部通信、フォームを禁止し、埋め込まれたスタイルと画像データに限定する。HTMLソースへ切り替えられる。
+  単独HTMLはtab列を除いたペインの高さを下限に本文に合わせて最大20,000pxまで伸ばし、それを超える部分は内部スクロールする。
 - `generic` は安全なGFMで表示する。未知の形式はテキストとして扱う。
 - MarkdownとPR本文の添付は `https://github.com/user-attachments/assets/<uuid>` と
   `https://github.com/user-attachments/files/<number>/<filename>` を対象とする。
@@ -702,7 +706,7 @@ interface Walkthrough {
 5. exact commitのコード行範囲
 6. diffのold/newいずれかのexact document
 7. stable IDを持つWalkthrough全体またはMarkdown source行範囲
-8. GitHub PR Artifact全体、またはPR本文の添付ファイル全体
+8. GitHub PR ArtifactまたはPR本文の添付ファイルの全体、もしくは選択テキスト
 
 ```typescript
 type CommentTarget =
@@ -712,6 +716,7 @@ type CommentTarget =
       artifactId: string;
       artifactName: string;
       sourceDocumentHash: string;
+      selection?: { view: "preview" | "source"; start: number; quotedText: string };
     }
   | {
       kind: "walkthrough";
@@ -747,6 +752,14 @@ GitHub Artifactの識別子はPR内のレポート番号 `pr-<number>` または
 本文・形式・関連commitのhash（本文添付ではURLのhash）を作成時のtransaction内で照合する。
 名称はserverが保存し、対象の削除やhash不一致時はスレッドを保持してOutdatedとする。
 添付コメントの配置判定ではPR本文の解析結果を同じリクエスト内で共有する。
+HTMLプレビューとソース、Markdown、テキストでは本文の選択範囲からローカルコメントを作成できる。
+`selection`を省略すると従来の文書全体となる。`source`はHTMLソース、`preview`はその他の本文表示を指す。
+`start`は表示対象内のtext nodeを文書順に連結した文字列に対する0始まりのUTF-16 offsetで、
+style、hidden属性の要素、HTMLでCSSが非表示にした文字、Markdown内に展開する別の添付ファイルと操作部分は含めない。
+`quotedText`にはその位置からの選択文字列を保持する。空白だけの文字列、NUL、8,192 UTF-16単位を超える引用は受け付けない。
+引用は利用者の入力として扱い、serverは描画や添付の再取得を行わない。viewerは保存したhash・表示種別・位置・引用が
+一致する場合だけ本文上にマーカーを置く。表示できない場合は元の引用とスレッドを文書上部に残す。コメント対象を開くと該当表示に切り替えて選択箇所へ移動する。
+更新後の選択コメント下書きは本文を保持し、新しい選択を明示するまで送信できない。
 コメント送信後は送信した下書きだけを破棄し、送信中の編集は保持する。
 過去のレポートを複製せず、GitHubへのコメント送信は行わない。
 
@@ -942,6 +955,7 @@ comment.edit
 comment.investigationGuard
 comment.codeReferences
 comment.githubArtifact
+comment.githubArtifactSelection
 comment.resolve
 comment.reopen
 pullRequest.sync
@@ -996,7 +1010,7 @@ stdinのrepository line comment例:
 
 `pullRequest`は登録済みPRの完全URLまたは全登録PRで一意な番号とする。targetは通常のPR全体、最新
 `Pull Request.md`全体／行範囲、exact commitのrepository file全体／行範囲、Walkthrough全体／行範囲、
-GitHub Artifact全体（artifactIdとsourceDocumentHashを指定）を受け付ける。行を省略した入力は`null`へ正規化し、line pair、commit、path、文書availability、
+GitHub Artifact全体または選択テキスト（artifactIdとsourceDocumentHashを指定し、範囲にはselectionを追加）を受け付ける。行を省略した入力は`null`へ正規化し、line pair、commit、path、文書availability、
 Walkthrough所属、本文byte上限はviewer作成と同じapplication serviceで検証する。
 任意の`references`は同じpostの`relatedCommitOid`を必須とし、Walkthroughと共通のschemaでcommit、
 UTF-8 document、path、line range、Markdown linkとの完全一致を検証する。参照はpost単位でありthreadへ
@@ -1287,8 +1301,8 @@ postを一つのSQLite transactionで物理削除し、change sequenceを更新�
 - `comment list`は登録済みPRをURLまたは番号で受け、`unresolved`を既定に`resolved` / `all`も選べる。
   `limit`は既定50、最大100、`offset`は既定0とし、`total`、`hasMore`、`nextOffset`を返す。
   各threadはURI、state、target要約、post件数、root postの先頭512 bytes、latest headに対してserviceが
-  導出したplacementだけを返し、PR本文は含めない。完全なtarget、全post、source excerptは
-  `comment get`だけが返す。
+  導出したplacementを返し、PR本文は含めない。GitHub Artifactのtargetは引用した選択範囲も返す。
+  全postとsource excerptは`comment get`だけが返す。
 - `comment get`はPR URL、repository path、最新title、base/head branchとOID、head repository owner/name、comparison base、comment
   target、posts、`createdHeadOid`、`latestHeadOid`、各postの`relatedCommitOid`、`references`、`lastModifiedBy`、latest headに対してserviceが
   導出したplacementを返す。既定ではPR本文を含めず、`--include-pr-body`指定時だけ最新の同期済み本文を
@@ -1337,7 +1351,7 @@ runtimeを持てる。通常の`rvw`と`rvw open`はこのsocketの内部`viewer
 `runtime.stop`操作で現在のdatabaseのruntimeだけを停止する。これらの内部操作は公開Agent capabilityにしない。
 内部socketは旧browser管理runtimeとの混在を拒否する。一覧targetでは`list: true`を送り、
 responseの`pullRequestId`は`null`にする。PR targetでは従来どおりreferenceを解決する。
-`viewer.open`はviewer leaseやstartup reservationを作らない。公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->9<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->11<!-- /rvw-value -->を要求する。
+`viewer.open`はviewer leaseやstartup reservationを作らない。公開CLI protocol <!-- rvw-value:PROTOCOL_VERSION -->9<!-- /rvw-value -->、内部socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->12<!-- /rvw-value -->を要求する。
 成功したpingの`protocolVersion`が内部socket protocolと違う場合も、そのruntimeは使わず再起動を案内する。
 Agent CLIはDBを直接開く前に
 socketへ同じapplication service操作を依頼する。`RVW_AGENT_SOCKET_PATH`未指定時はrequest送信前の接続失敗
@@ -1451,6 +1465,7 @@ CREATE TABLE comment_targets (
   walkthrough_id TEXT REFERENCES walkthroughs(id),
   artifact_id TEXT,
   artifact_name TEXT,
+  artifact_selection TEXT,
   start_line INTEGER,
   end_line INTEGER
 );
@@ -1542,6 +1557,7 @@ version参照をcommit OIDへ移し、旧PR本文コメントはquoteが復元�
 
 migration 031は廃止した関係図の専用テーブルと更新カウンターだけを削除し、Walkthroughへの変換は行わない。
 既存のPR、コメント、Walkthroughとその参照・アセット、保持済みGit refを維持する。
+migration 032でGitHub Artifactの選択範囲を格納する任意のJSON列を追加する。既存の全体コメントはNULLのまま維持する。
 
 ## 9. Application / API
 

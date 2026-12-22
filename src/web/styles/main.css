@@ -1456,6 +1456,7 @@ code {
   overflow-y: hidden;
 }
 .document-pane {
+  --document-tabs-height: 40px;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -1478,7 +1479,7 @@ code {
   z-index: 6;
   display: flex;
   min-width: 0;
-  height: 40px;
+  height: var(--document-tabs-height);
   border-bottom: 1px solid var(--line-strong);
   background: var(--panel-2);
 }
@@ -1487,7 +1488,7 @@ code {
 }
 .pane-find-layer {
   position: sticky;
-  top: 44px;
+  top: calc(var(--document-tabs-height) + 4px);
   z-index: 7;
   display: flex;
   height: 0;
@@ -1498,8 +1499,12 @@ code {
 .document-pane:has(.markdown-view-toolbar) .pane-find-layer {
   top: 86px;
 }
-.document-pane:has(.walkthrough-viewer, .github-artifact-viewer) .pane-find-layer {
-  top: 118px;
+.document-pane:has(> .walkthrough-viewer, > .github-artifact-viewer) {
+  --viewer-header-height: 46px;
+}
+.document-pane:has(> .walkthrough-viewer, > .github-artifact-viewer) .pane-find-layer {
+  /* Start below the title, then follow the sticky tab strip as the title scrolls out. */
+  margin-block: calc(var(--viewer-header-height) + 4px) calc(-4px - var(--viewer-header-height));
 }
 .pane-find-widget {
   display: flex;
@@ -1962,7 +1967,7 @@ code {
 }
 .markdown-view-toolbar {
   position: sticky;
-  top: 40px;
+  top: var(--document-tabs-height);
   z-index: 5;
   display: flex;
   min-height: 42px;
@@ -2522,29 +2527,26 @@ diffs-container > [slot="header-metadata"] {
 
 .walkthrough-viewer,
 .github-artifact-viewer {
-  min-height: calc(100% - 40px);
+  min-height: calc(100% - var(--document-tabs-height));
+  scroll-margin-top: var(--document-tabs-height);
   background: var(--panel);
 }
 .walkthrough-viewer-header {
-  position: sticky;
-  top: 40px;
-  z-index: 4;
+  container-type: inline-size;
   display: flex;
-  min-height: 74px;
+  min-height: var(--viewer-header-height);
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  padding: 12px 20px;
+  gap: 8px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  backdrop-filter: blur(12px);
 }
 .walkthrough-viewer-title {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   overflow: hidden;
 }
 .walkthrough-viewer-heading-copy {
@@ -2553,35 +2555,35 @@ diffs-container > [slot="header-metadata"] {
 }
 .walkthrough-viewer-icon {
   display: grid;
-  width: 38px;
-  height: 38px;
-  flex: 0 0 38px;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
   place-items: center;
   border: 1px solid color-mix(in srgb, var(--done) 42%, var(--line));
-  border-radius: 10px;
+  border-radius: 7px;
   background: color-mix(in srgb, var(--done) 12%, var(--panel));
   color: var(--done);
 }
-.walkthrough-viewer-icon svg {
-  width: 19px;
-  height: 19px;
+@container (width < 360px) {
+  .walkthrough-viewer-icon {
+    display: none;
+  }
 }
 .walkthrough-kicker {
   display: block;
-  margin-bottom: 3px;
+  margin-bottom: 1px;
   overflow: hidden;
   color: var(--muted);
-  font-size: 10px;
-  font-weight: 750;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  line-height: 14px;
   text-overflow: ellipsis;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 .walkthrough-viewer-title h2 {
   margin: 0;
   overflow: hidden;
-  font-size: 16px;
+  font-size: 14px;
+  line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2609,10 +2611,16 @@ diffs-container > [slot="header-metadata"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.walkthrough-reference-notice {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 20px;
+.walkthrough-reference-layer {
+  position: sticky;
+  top: calc(var(--document-tabs-height) + 8px);
+  z-index: 5;
+  display: flex;
+  height: 0;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding-right: 12px;
+  pointer-events: none;
 }
 .comment-reference-notice {
   display: inline-block;
@@ -2667,7 +2675,7 @@ diffs-container > [slot="header-metadata"] {
   width: min(1200px, 100%);
   min-width: 0;
   margin: 0 auto;
-  padding: 38px clamp(26px, 4vw, 58px) 100px;
+  padding: 22px clamp(26px, 4vw, 58px) 100px;
   font-size: 14px;
   line-height: 1.7;
 }
@@ -2683,7 +2691,7 @@ diffs-container > [slot="header-metadata"] {
 .walkthrough-markdown h3 {
   color: var(--text);
   line-height: 1.28;
-  scroll-margin-top: 130px;
+  scroll-margin-top: calc(var(--document-tabs-height) + 16px);
 }
 .walkthrough-markdown h1 {
   margin: 0 0 18px;
@@ -4967,11 +4975,6 @@ diffs-container > [slot="header-metadata"] {
   background: color-mix(in srgb, var(--accent) 9%, var(--panel));
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
-}
-.github-artifact-viewer .walkthrough-kicker {
-  letter-spacing: normal;
-  text-transform: none;
-  font-size: 11px;
 }
 .github-artifact-viewer .walkthrough-kicker a {
   color: var(--accent);

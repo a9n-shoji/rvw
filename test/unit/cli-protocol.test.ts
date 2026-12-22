@@ -218,6 +218,7 @@ describe("CLI protocol discovery", () => {
         "comment.investigationGuard",
         "comment.codeReferences",
         "comment.githubArtifact",
+        "comment.githubArtifactSelection",
         "comment.resolve",
         "comment.reopen",
         "pullRequest.sync",

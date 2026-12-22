@@ -1004,6 +1004,7 @@ export function createProgram(runtimeFactory: () => Runtime = defaultRuntimeFact
           "comment.investigationGuard",
           "comment.codeReferences",
           "comment.githubArtifact",
+          "comment.githubArtifactSelection",
           "comment.resolve",
           "comment.reopen",
           "pullRequest.sync",

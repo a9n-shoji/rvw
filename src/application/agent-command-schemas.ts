@@ -3,6 +3,7 @@ import {
   MAX_WALKTHROUGH_ASSETS,
 } from "../shared/walkthrough-assets.js";
 import { htmlCommentAnchorSchema } from "../shared/html-comment-anchor.js";
+import { githubArtifactSelectionSchema } from "../shared/github-artifact-selection.js";
 import { z } from "zod";
 import {
   DEFAULT_PULL_REQUEST_LIST_LIMIT,
@@ -41,6 +42,7 @@ export const githubArtifactCommentTargetSchema = z
     kind: z.literal("github-artifact"),
     artifactId: z.string().regex(GITHUB_ARTIFACT_ID_PATTERN),
     sourceDocumentHash: z.string().regex(CONTENT_FINGERPRINT_PATTERN),
+    selection: githubArtifactSelectionSchema.optional(),
   })
   .strict();
 

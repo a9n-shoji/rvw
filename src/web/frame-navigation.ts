@@ -28,3 +28,25 @@ export function subscribeFrameNavigation<Document>(
   frame.addEventListener("load", onReady);
   return () => frame.removeEventListener("load", onReady);
 }
+
+export function relayPreviewShortcut(event: KeyboardEvent): void {
+  if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+  const key = event.key.toLowerCase();
+  const isPaneFind = key === "f" && !event.shiftKey;
+  const isQuickOpen = key === "p" && !event.shiftKey;
+  const isFullTextSearch = key === "f" && event.shiftKey;
+  if (!isPaneFind && !isQuickOpen && !isFullTextSearch) return;
+  const relayed = new KeyboardEvent("keydown", {
+    key: event.key,
+    code: event.code,
+    location: event.location,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    shiftKey: event.shiftKey,
+    altKey: event.altKey,
+    repeat: event.repeat,
+    bubbles: true,
+    cancelable: true,
+  });
+  if (!window.document.dispatchEvent(relayed)) event.preventDefault();
+}

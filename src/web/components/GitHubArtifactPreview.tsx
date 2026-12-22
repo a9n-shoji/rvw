@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { fromHtml } from "hast-util-from-html";
 import { defaultSchema } from "hast-util-sanitize";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -17,8 +17,14 @@ import "../styles/github-artifact-preview.css";
 
 const PdfViewer = lazy(() => import("./PdfViewer.js"));
 
-function HtmlReport({ source }: { source: string }) {
-  const [showSource, setShowSource] = useState(false);
+interface TextReview {
+  showSource: boolean;
+  setSurface: (element: HTMLElement | "unavailable" | null) => void;
+}
+
+function HtmlReport({ source, review }: { source: string; review?: TextReview | undefined }) {
+  const [nestedSource, setNestedSource] = useState(false);
+  const showSource = review?.showSource ?? nestedSource;
   const html = useMemo(() => {
     try {
       return githubArtifactHtml(source);
@@ -28,28 +34,44 @@ function HtmlReport({ source }: { source: string }) {
   }, [source]);
 
   return (
-    <span className="github-artifact-html">
-      <span className="github-artifact-html-toolbar" data-pane-find-ignore>
-        <span className="github-artifact-note">
-          {html
-            ? "静的プレビュー · スクリプトと外部リソースは無効です"
-            : "HTMLをプレビューできません。"}
+    <span className={`github-artifact-html${review ? " github-artifact-html--standalone" : ""}`}>
+      {!html && (
+        <span className="github-artifact-note" role="alert">
+          HTMLをプレビューできません。
         </span>
-        {html && (
+      )}
+      {html && !review && (
+        <span className="github-artifact-html-toolbar" data-pane-find-ignore>
+          <span className="github-artifact-note">
+            静的プレビュー · スクリプトと外部リソースは無効です
+          </span>
           <button
             type="button"
             className="github-artifact-load"
             aria-pressed={showSource}
-            onClick={() => setShowSource(!showSource)}
+            onClick={() => setNestedSource(!showSource)}
           >
             {showSource ? "プレビューに戻る" : "HTMLソース"}
           </button>
-        )}
-      </span>
+        </span>
+      )}
       {html && !showSource ? (
-        <iframe title="HTMLプレビュー" sandbox="" referrerPolicy="no-referrer" srcDoc={html} />
+        <iframe
+          ref={review?.setSurface}
+          title="HTMLプレビュー"
+          sandbox={review ? "allow-same-origin" : ""}
+          referrerPolicy="no-referrer"
+          data-pane-find-child-document={review ? true : undefined}
+          srcDoc={html}
+        />
       ) : (
-        <code className="github-artifact-source" data-pane-find-text>
+        <code
+          ref={review?.setSurface}
+          className="github-artifact-source"
+          data-artifact-source
+          data-has-preview={html ? true : undefined}
+          data-pane-find-text
+        >
           {source}
         </code>
       )}
@@ -97,12 +119,14 @@ function Attachment({
   label,
   auto,
   standalone = false,
+  review,
 }: {
   scope: AttachmentScope;
   url: string;
   label: string;
   auto: boolean;
   standalone?: boolean;
+  review?: TextReview | undefined;
 }) {
   const [enabled, setEnabled] = useState(auto);
   const query = useQuery({
@@ -122,6 +146,12 @@ function Attachment({
     staleTime: Infinity,
     gcTime: 0,
   });
+  const unavailable = query.isError || (query.data && query.data.text === undefined);
+  useLayoutEffect(() => {
+    if (!unavailable || !review) return;
+    review.setSurface("unavailable");
+    return () => review.setSurface(null);
+  }, [review, unavailable]);
   if (!enabled)
     return (
       <button
@@ -154,10 +184,11 @@ function Attachment({
   }
   if (blob && /^(image|video|audio)\//u.test(type)) return <Media blob={blob} label={label} />;
   if (text !== undefined) {
-    if (type.startsWith("text/html")) return <HtmlReport source={text} />;
-    if (standalone && type.startsWith("text/markdown")) return <MarkdownReport body={text} />;
+    if (type.startsWith("text/html")) return <HtmlReport source={text} review={review} />;
+    if (standalone && type.startsWith("text/markdown"))
+      return <MarkdownReport body={text} review={review} />;
     return (
-      <code className="github-artifact-source" data-pane-find-text>
+      <code ref={review?.setSurface} className="github-artifact-source" data-pane-find-text>
         {text}
       </code>
     );
@@ -200,7 +231,15 @@ function markAttachments() {
   };
 }
 
-function MarkdownReport({ body, scope }: { body: string; scope?: AttachmentScope }) {
+function MarkdownReport({
+  body,
+  scope,
+  review,
+}: {
+  body: string;
+  scope?: AttachmentScope;
+  review?: TextReview | undefined;
+}) {
   const components = useMemo<Components>(
     () => ({
       table: PreviewMarkdownTable,
@@ -215,12 +254,14 @@ function MarkdownReport({ body, scope }: { body: string; scope?: AttachmentScope
       img: ({ src, alt, title, node }) => {
         const url = canonicalArtifactAttachmentUrl(src);
         return url && scope ? (
-          <Attachment
-            scope={scope}
-            url={url}
-            label={alt || "添付ファイル"}
-            auto={node?.properties.dataAutoLoad === true}
-          />
+          <span data-artifact-attachment>
+            <Attachment
+              scope={scope}
+              url={url}
+              label={alt || "添付ファイル"}
+              auto={node?.properties.dataAutoLoad === true}
+            />
+          </span>
         ) : (
           <MarkdownImagePlaceholder alt={alt} title={title} sourceAttributes={{}} />
         );
@@ -232,7 +273,11 @@ function MarkdownReport({ body, scope }: { body: string; scope?: AttachmentScope
   );
 
   return (
-    <article className="markdown-preview github-artifact-markdown" data-pane-find-text>
+    <article
+      ref={review?.setSurface}
+      className="markdown-preview github-artifact-markdown"
+      data-pane-find-text
+    >
       <ReactMarkdown
         rehypePlugins={[
           rehypeRaw,
@@ -249,30 +294,34 @@ function MarkdownReport({ body, scope }: { body: string; scope?: AttachmentScope
   );
 }
 
-export function GitHubArtifactPreview({
+export const GitHubArtifactPreview = memo(function GitHubArtifactPreview({
   artifact,
   pullRequestId,
+  review,
 }: {
+  review?: TextReview;
   artifact: GitHubArtifactDetail;
   pullRequestId: string;
 }) {
   const { body, type, id, hash } = artifact;
   const scope = useMemo(() => ({ pullRequestId, artifactId: id, hash }), [pullRequestId, id, hash]);
-  if (type === "embedded_html") return <HtmlReport source={body} />;
-  if (type === "generic") return <MarkdownReport scope={scope} body={body} />;
+  if (type === "embedded_html") return <HtmlReport source={body} review={review} />;
+  if (type === "generic") return <MarkdownReport scope={scope} body={body} review={review} />;
   if (type === "attachment") {
     const url = canonicalArtifactAttachmentUrl(body);
     if (!url) return <span role="alert">添付ファイルのURLが不正です。</span>;
-    return <Attachment scope={scope} url={url} label={artifact.name} auto standalone />;
+    return (
+      <Attachment scope={scope} url={url} label={artifact.name} auto standalone review={review} />
+    );
   }
   return (
     <>
       <span className="github-artifact-note">
         未対応の形式（{type}）をテキストで表示しています。
       </span>
-      <code className="github-artifact-source" data-pane-find-text>
+      <code ref={review?.setSurface} className="github-artifact-source" data-pane-find-text>
         {body}
       </code>
     </>
   );
-}
+});

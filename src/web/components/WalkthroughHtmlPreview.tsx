@@ -24,7 +24,11 @@ import {
   type HtmlPreviewOverlayAction,
   type HtmlPreviewOverlayMarker,
 } from "../html-preview-overlay.js";
-import { shouldScrollPreviewNavigation, subscribeFrameNavigation } from "../frame-navigation.js";
+import {
+  relayPreviewShortcut,
+  shouldScrollPreviewNavigation,
+  subscribeFrameNavigation,
+} from "../frame-navigation.js";
 import { markdownAssetUrl } from "../markdown-links.js";
 import type { MarkdownSourceRange } from "../markdown-source-map.js";
 import type { ThemePreference } from "../theme.js";
@@ -578,28 +582,6 @@ export function WalkthroughHtmlPreview({
         });
       };
 
-      const onKeyDown = (event: KeyboardEvent): void => {
-        if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-        const key = event.key.toLowerCase();
-        const isPaneFind = key === "f" && !event.shiftKey;
-        const isQuickOpen = key === "p" && !event.shiftKey;
-        const isFullTextSearch = key === "f" && event.shiftKey;
-        if (!isPaneFind && !isQuickOpen && !isFullTextSearch) return;
-        const relayed = new KeyboardEvent("keydown", {
-          key: event.key,
-          code: event.code,
-          location: event.location,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          shiftKey: event.shiftKey,
-          altKey: event.altKey,
-          repeat: event.repeat,
-          bubbles: true,
-          cancelable: true,
-        });
-        if (!window.document.dispatchEvent(relayed)) event.preventDefault();
-      };
-
       const onClick = (event: MouseEvent): void => {
         const target = eventElement(event.target);
         const anchor = target?.closest<HTMLAnchorElement>("a[href]");
@@ -636,7 +618,7 @@ export function WalkthroughHtmlPreview({
       document.addEventListener("selectionchange", setSelectionAction);
       document.addEventListener("pointerup", setSelectionAction);
       document.addEventListener("pointermove", onPointerMove);
-      document.addEventListener("keydown", onKeyDown);
+      document.addEventListener("keydown", relayPreviewShortcut);
       document.addEventListener("click", onClick, true);
       document.addEventListener("toggle", updateLayout, true);
       let layoutFrame: number | null = null;
@@ -675,7 +657,7 @@ export function WalkthroughHtmlPreview({
         document.removeEventListener("selectionchange", setSelectionAction);
         document.removeEventListener("pointerup", setSelectionAction);
         document.removeEventListener("pointermove", onPointerMove);
-        document.removeEventListener("keydown", onKeyDown);
+        document.removeEventListener("keydown", relayPreviewShortcut);
         document.removeEventListener("click", onClick, true);
         document.removeEventListener("toggle", updateLayout, true);
         document.removeEventListener("scroll", scheduleLayout, true);

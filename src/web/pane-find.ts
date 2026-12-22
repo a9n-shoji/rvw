@@ -217,7 +217,7 @@ function orderedTextGroups(surface: HTMLElement): Text[][] {
     .map(({ nodes }) => nodes);
 }
 
-function rangeAtOffsets(nodes: readonly Text[], start: number, end: number): Range | null {
+export function rangeAtOffsets(nodes: readonly Text[], start: number, end: number): Range | null {
   let offset = 0;
   let startNode: Text | null = null;
   let endNode: Text | null = null;
@@ -225,7 +225,7 @@ function rangeAtOffsets(nodes: readonly Text[], start: number, end: number): Ran
   let endOffset = 0;
   for (const node of nodes) {
     const nextOffset = offset + node.data.length;
-    if (!startNode && start <= nextOffset) {
+    if (!startNode && start < nextOffset) {
       startNode = node;
       startOffset = Math.max(0, start - offset);
     }
