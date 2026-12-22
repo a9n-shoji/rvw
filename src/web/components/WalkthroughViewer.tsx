@@ -1154,6 +1154,7 @@ export function WalkthroughViewer({
     />
   );
 
+  const updatedAt = walkthroughUpdatedAtFormatter.format(new Date(walkthrough.updatedAt));
   return (
     <div className="walkthrough-viewer" ref={viewerRef}>
       <header className="walkthrough-viewer-header">
@@ -1162,10 +1163,13 @@ export function WalkthroughViewer({
             <WalkthroughIcon />
           </span>
           <div className="walkthrough-viewer-heading-copy">
-            <span className="walkthrough-kicker">
-              Agent-provided walkthrough · <span className="walkthrough-meta">最終更新 </span>
+            <span
+              className="walkthrough-kicker"
+              title={`Agent-provided walkthrough · 最終更新 ${updatedAt}`}
+            >
+              Walkthrough · 最終更新{" "}
               <time className="walkthrough-meta" dateTime={walkthrough.updatedAt}>
-                {walkthroughUpdatedAtFormatter.format(new Date(walkthrough.updatedAt))}
+                {updatedAt}
               </time>
             </span>
             <h2 title={walkthrough.title}>{walkthrough.title}</h2>
@@ -1199,7 +1203,9 @@ export function WalkthroughViewer({
             <DeleteIcon />
           </button>
         </div>
-        {referenceNotice && (
+      </header>
+      {referenceNotice && (
+        <div className="walkthrough-reference-layer">
           <div
             className="code-reference-notice walkthrough-reference-notice"
             role="status"
@@ -1207,8 +1213,8 @@ export function WalkthroughViewer({
           >
             {referenceNotice}
           </div>
-        )}
-      </header>
+        </div>
+      )}
       <ErrorNotice error={deleteWalkthrough.error} />
       <ErrorNotice error={placementQuery.error} />
       {(composerOpen || headerComments.length > 0) && (

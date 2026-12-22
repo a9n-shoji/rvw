@@ -5,6 +5,7 @@ import {
 } from "../../shared/walkthrough-assets.js";
 import { canonicalCommentWatchWriteKey } from "../../shared/comment-watch-write-key.js";
 import { htmlCommentAnchorSchema } from "../../shared/html-comment-anchor.js";
+import { githubArtifactSelectionSchema } from "../../shared/github-artifact-selection.js";
 import { createHash, randomUUID } from "node:crypto";
 import { storedCommentTargetKind, storedDocumentKind } from "../../domain/stored-comment-target.js";
 import {
@@ -1876,10 +1877,16 @@ export class RvwDatabase {
       this.database
         .prepare(
           `INSERT INTO comment_targets(
-            comment_id, target_kind, artifact_id, artifact_name, source_document_hash
-          ) VALUES (?, 'github_artifact', ?, ?, ?)`,
+            comment_id, target_kind, artifact_id, artifact_name, source_document_hash, artifact_selection
+          ) VALUES (?, 'github_artifact', ?, ?, ?, ?)`,
         )
-        .run(commentId, target.artifactId, target.artifactName, target.sourceDocumentHash);
+        .run(
+          commentId,
+          target.artifactId,
+          target.artifactName,
+          target.sourceDocumentHash,
+          target.selection ? JSON.stringify(target.selection) : null,
+        );
       return;
     }
     if (target.kind === "walkthrough") {
@@ -1935,14 +1942,19 @@ export class RvwDatabase {
       case "pull_request":
         target = { kind: "pull-request" };
         break;
-      case "github_artifact":
+      case "github_artifact": {
+        const selection = nullableString(row, "artifact_selection");
         target = {
           kind: "github-artifact",
           artifactId: stringValue(row, "artifact_id"),
           artifactName: stringValue(row, "artifact_name"),
           sourceDocumentHash: stringValue(row, "source_document_hash"),
+          ...(selection === null
+            ? {}
+            : { selection: githubArtifactSelectionSchema.parse(JSON.parse(selection)) }),
         };
         break;
+      }
       case "walkthrough":
         target = {
           kind: "walkthrough",

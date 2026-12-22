@@ -15,13 +15,17 @@ import {
   putCommentInCache,
 } from "../comment-query-cache.js";
 import type { ThemePreference } from "../theme.js";
+import { artifactCommentLabel } from "./ArtifactSelectionQuote.js";
 import { handleCommentSubmitShortcut } from "./CommentComposer.js";
 import { CommentThread } from "./CommentThread.js";
 import { ErrorNotice } from "./ErrorNotice.js";
 
 function selectionLabel(comment: ReviewComment): string {
   if (comment.target.kind === "pull-request") return "Pull Request全体";
-  if (comment.target.kind === "github-artifact") return comment.target.artifactName;
+  if (comment.target.kind === "github-artifact")
+    return comment.target.selection
+      ? artifactCommentLabel(comment.target)
+      : comment.target.artifactName;
   if (comment.target.kind === "walkthrough") return comment.target.walkthroughTitle;
   return comment.target.documentKind === "pull-request-markdown"
     ? "Pull Request.md"

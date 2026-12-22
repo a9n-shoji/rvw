@@ -1,0 +1,13 @@
+.artifact-selection-quote {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--line-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: var(--comment-ui-size);
+  line-height: 1.5;
+  max-height: calc(6em + 12px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

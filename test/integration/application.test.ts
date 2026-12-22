@@ -2882,6 +2882,47 @@ describe("RvwService commit workflow", () => {
     );
   });
 
+  it("keeps an exact Artifact selection in CLI get and list after the report changes", async () => {
+    const { repository, fake, service } = setup("rvw-artifact-selection-");
+    const report = {
+      number: 7,
+      name: "Tests",
+      type: "embedded_html",
+      body: "<p>🧪 Failed</p><p>🧪 Failed</p>",
+      commitOid: null,
+      creator: null,
+      updatedAt: null,
+    };
+    fake.artifacts = [report];
+    const { pullRequest } = await service.openPullRequest(undefined, repository);
+    await service.refreshGitHubArtifacts(pullRequest.id);
+    const target = {
+      kind: "github-artifact" as const,
+      artifactId: "pr-7",
+      sourceDocumentHash: service.getGitHubArtifact(pullRequest.id, "pr-7").hash,
+      selection: { view: "preview" as const, start: "🧪 Failed🧪".length, quotedText: " Failed" },
+    };
+    const input = { pullRequest: pullRequest.url, target, body: "Why did this fail?" };
+    const thread = await service.createCommentForReference(input);
+    const stored = { ...target, artifactName: report.name };
+    expect(thread.target).toEqual(stored);
+    fake.artifacts = [{ ...report, body: "<p>Passed</p>" }];
+    await service.refreshGitHubArtifacts(pullRequest.id);
+    await expect(service.createCommentForReference(input)).rejects.toMatchObject({
+      code: "STALE_CONTENT",
+    });
+    const get = formatCommentGetOutput(await service.getCommentReviewContext(thread.ref));
+    const list = formatCommentListOutput(
+      await service.listCommentReviewContexts(pullRequest.url, false),
+      "unresolved",
+    );
+    for (const item of [get, list.comments[0]!]) {
+      expect(item.comment.target).toEqual(stored);
+      expect(item.latestPlacement.outdated).toBe(true);
+      expect(JSON.stringify(item)).not.toContain(report.body);
+    }
+  });
+
   it("scopes attachment comments to the PR and marks a replaced PDF with the same filename outdated", async () => {
     const { repository, service, fake, database, base, firstHead } = setup("rvw-pdf-comments-");
     fake.pullRequest.body = "[Plan](https://github.com/user-attachments/files/10/plan.pdf)";

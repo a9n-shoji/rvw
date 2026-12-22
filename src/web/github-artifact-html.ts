@@ -2,7 +2,7 @@ import { fromHtml } from "hast-util-from-html";
 import { defaultSchema, sanitize, type Schema } from "hast-util-sanitize";
 import { toHtml } from "hast-util-to-html";
 
-// Only static document markup is useful in an opaque sandbox. Preserve the report's own
+// Only static document markup is useful in the scriptless sandbox. Preserve the report's own
 // CSS, including selectors and inline SVG diagrams, but never offer navigation or forms.
 const staticReport: Schema = {
   tagNames: [
@@ -50,6 +50,21 @@ export function githubArtifactHtml(source: string): string {
     tagName: "meta",
     properties: { httpEquiv: ["Content-Security-Policy"], content: policy },
     children: [],
+  });
+  head.children.push({
+    type: "element",
+    tagName: "style",
+    properties: {},
+    children: [
+      {
+        type: "text",
+        value: `
+      ::highlight(rvw-artifact-left), ::highlight(rvw-artifact-right) { background-color: rgb(245 172 45 / 40%); }
+      ::highlight(rvw-pane-find-left-match), ::highlight(rvw-pane-find-right-match) { background-color: rgb(234 179 8 / 42%); }
+      ::highlight(rvw-pane-find-left-current), ::highlight(rvw-pane-find-right-current) { background-color: rgb(245 139 10 / 82%); color: #17120a; }
+    `,
+      },
+    ],
   });
   // The serializer writes style text verbatim. In SVG this may contain decoded closing tags.
   const pending = [...root.children];

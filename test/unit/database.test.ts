@@ -377,10 +377,24 @@ describe("RvwDatabase", () => {
       updatedAt: github.updatedAt,
     });
     old.replaceGitHubArtifacts(pr.id, [], [artifact]);
+    const whole = old.createComment({
+      pullRequestId: pr.id,
+      createdHeadOid: github.headOid,
+      target: { kind: "pull-request" },
+      body: "Check the report",
+    });
     const revisions = old.getRevisionSnapshot();
     old.close();
 
     const raw = new DatabaseSync(filePath);
+    // The historical artifact target has no selection column.
+    raw
+      .prepare(
+        `UPDATE comment_targets SET target_kind = 'github_artifact',
+          artifact_id = ?, artifact_name = ?, source_document_hash = ?
+          WHERE comment_id = ?`,
+      )
+      .run(artifact.id, artifact.name, artifact.hash, whole.id);
     raw
       .prepare("INSERT INTO structures VALUES ('map', ?, ?, 'Title', 'Scope', '{}', ?, ?)")
       .run(pr.id, github.headOid, github.createdAt, github.updatedAt);
@@ -397,6 +411,12 @@ describe("RvwDatabase", () => {
     expect(upgraded.getWalkthrough(walkthrough.id)).toEqual(walkthrough);
     expectBundledAssets(upgraded);
     expect(upgraded.getComment(thread.id)).toEqual(thread);
+    expect(upgraded.getComment(whole.id)?.target).toStrictEqual({
+      kind: "github-artifact",
+      artifactId: artifact.id,
+      artifactName: artifact.name,
+      sourceDocumentHash: artifact.hash,
+    });
     expect(upgraded.getGitHubArtifact(pr.id, artifact.id)).toEqual(artifact);
     expect(upgraded.getRevisionSnapshot()).toEqual(revisions);
     upgraded.close();

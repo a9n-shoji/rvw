@@ -1,5 +1,8 @@
 import type { WalkthroughAssetMetadata } from "../shared/walkthrough-assets.js";
 import type { SerializedRvwError } from "../shared/errors.js";
+import type { GitHubArtifactSelection } from "../shared/github-artifact-selection.js";
+
+export type { GitHubArtifactSelection };
 
 export interface PullRequestIdentity {
   host: "github.com";
@@ -277,6 +280,7 @@ export type CommentTarget =
       artifactId: string;
       artifactName: string;
       sourceDocumentHash: string;
+      selection?: GitHubArtifactSelection;
     }
   | {
       kind: "walkthrough";

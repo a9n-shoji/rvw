@@ -309,12 +309,13 @@ describe("Agent socket", () => {
       operation: "comment.list",
       input: { reference: "https://github.com/acme/review-repo/pull/7" },
     },
-  ])("rejects socket v9 before $operation can return a GitHub artifact target", async (request) => {
+  ])("rejects old sockets before $operation can return an Artifact selection", async (request) => {
     const target = {
       kind: "github-artifact",
       artifactId: "pr-7",
       artifactName: "Build report",
       sourceDocumentHash: "a".repeat(64),
+      selection: { view: "preview", start: 0, quotedText: "Build passed" },
     };
     const item = { comment: { target } };
     const result = request.operation === "comment.get" ? item : { comments: [item] };
@@ -323,15 +324,17 @@ describe("Agent socket", () => {
       getCommentReviewContext: read,
       listCommentReviewContexts: read,
     } as unknown as RvwService;
-    await expect(
-      dispatchAgentSocketRequest(service, { ...request, protocolVersion: 9 }),
-    ).rejects.toMatchObject({
-      code: "STALE_PROTOCOL",
-      details: {
-        expectedProtocolVersion: AGENT_SOCKET_PROTOCOL_VERSION,
-        receivedProtocolVersion: 9,
-      },
-    });
+    for (const protocolVersion of [9, 11]) {
+      await expect(
+        dispatchAgentSocketRequest(service, { ...request, protocolVersion }),
+      ).rejects.toMatchObject({
+        code: "STALE_PROTOCOL",
+        details: {
+          expectedProtocolVersion: AGENT_SOCKET_PROTOCOL_VERSION,
+          receivedProtocolVersion: protocolVersion,
+        },
+      });
+    }
     expect(read).not.toHaveBeenCalled();
     await expect(
       dispatchAgentSocketRequest(service, {

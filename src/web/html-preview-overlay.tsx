@@ -2,8 +2,8 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import type { MarkdownSourceRange } from "./markdown-source-map.js";
 import { CommentIcon } from "./components/CommentComposer.js";
 
-export interface HtmlPreviewOverlayAction {
-  range: MarkdownSourceRange;
+export interface HtmlPreviewOverlayAction<T = MarkdownSourceRange> {
+  range: T;
   left: number;
   top: number;
   label: string;
@@ -20,7 +20,7 @@ export interface HtmlPreviewOverlayMarker {
   label: string;
 }
 
-export function HtmlPreviewOverlay({
+export function HtmlPreviewOverlay<T>({
   action,
   markers,
   composer,
@@ -28,14 +28,16 @@ export function HtmlPreviewOverlay({
   onComment,
   onActivateComment,
   renderCommentThread,
+  threadLabel = "HTML上のコメント",
 }: {
-  action: HtmlPreviewOverlayAction | null;
+  action: HtmlPreviewOverlayAction<T> | null;
   markers: HtmlPreviewOverlayMarker[];
   composer: ReactNode;
-  composerAnchor: HtmlPreviewOverlayAction | null;
-  onComment: (action: HtmlPreviewOverlayAction) => void;
+  composerAnchor: Pick<HtmlPreviewOverlayAction<T>, "left" | "top"> | null;
+  onComment: (action: HtmlPreviewOverlayAction<T>) => void;
   onActivateComment: (commentId: string) => void;
   renderCommentThread: (commentId: string) => ReactNode;
+  threadLabel?: string;
 }) {
   const [openCommentId, setOpenCommentId] = useState<string | null>(null);
   const threadId = useId();
@@ -96,7 +98,7 @@ export function HtmlPreviewOverlay({
           ref={threadRef}
           id={threadId}
           role="dialog"
-          aria-label="HTML上のコメント"
+          aria-label={threadLabel}
           tabIndex={-1}
           className="walkthrough-html-comment-thread"
           style={{

@@ -133,7 +133,7 @@ owner lock's release after cleanup; timeout is an error. A fresh UUID in each ow
 alongside file identity in the stop request, acknowledgement, and completion poll, preventing a
 replacement runtime from being targeted even if an inode is reused. Accepted application work drains
 even after its HTTP or socket client disconnects. `RVW_DATABASE_PATH` scopes
-both startup and stop. Private socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->11<!-- /rvw-value --> rejects mismatched clients before dispatch.
+both startup and stop. Private socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->12<!-- /rvw-value --> rejects mismatched clients before dispatch.
 The public Agent protocol is <!-- rvw-value:PROTOCOL_VERSION -->9<!-- /rvw-value -->. Stop remains a private operation. Explicit stop,
 SIGINT/SIGTERM, and process exit end the runtime; there is no browser-tab idle timeout.
 

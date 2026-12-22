@@ -8,6 +8,7 @@ import type {
   WalkthroughSummary,
 } from "../../domain/models.js";
 import { ApiError, api, type CommentsResponse } from "../api.js";
+import { artifactCommentLabel } from "../components/ArtifactSelectionQuote.js";
 import { CommentThread } from "../components/CommentThread.js";
 import { ErrorNotice } from "../components/ErrorNotice.js";
 import { readCommentReplyDraft, subscribeCommentReplyDrafts } from "../comment-draft-store.js";
@@ -46,7 +47,7 @@ export function commentReviewUrl(comment: ReviewComment, extra?: Record<string, 
 function targetLabel(comment: ReviewComment): string {
   const target = comment.target;
   if (target.kind === "pull-request") return "PR全体";
-  if (target.kind === "github-artifact") return `${target.artifactName} · Artifact全体`;
+  if (target.kind === "github-artifact") return artifactCommentLabel(target);
   const label =
     target.kind === "walkthrough"
       ? target.walkthroughTitle

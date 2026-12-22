@@ -157,6 +157,42 @@ describe("repository PDF preview", () => {
 });
 
 describe("GitHub PR artifacts API", () => {
+  it("saves a quoted upload selection locally without downloading the attachment again", async () => {
+    const { app, db, pr, github, list } = setup(
+      "[Log](https://github.com/user-attachments/files/123/build.html)",
+    );
+    const [upload] = await list();
+    const selection = { view: "source", start: 13, quotedText: "  Failed 🧪\n" };
+    const target = {
+      kind: "github-artifact",
+      artifactId: upload!.id,
+      sourceDocumentHash: upload!.hash,
+      selection,
+    };
+    const create = (fields: object) =>
+      app.request(`${origin}/api/comments`, {
+        method: "POST",
+        headers: { host, origin, "content-type": "application/json" },
+        body: JSON.stringify({
+          pullRequestId: pr.id,
+          target: { ...target, ...fields },
+          body: "What failed?",
+        }),
+      });
+    expect((await create({ selection: { ...selection, start: -1 } })).status).toBe(400);
+    expect((await create({ sourceDocumentHash: "f".repeat(64) })).status).toBe(409);
+    expect(db.listComments(pr.id)).toEqual([]);
+    const created = await create({});
+    expect(created.status).toBe(201);
+    const stored = { ...target, artifactName: "build.html" };
+    expect(await created.json()).toMatchObject({ comment: { target: stored } });
+    const fetched = await app.request(`${origin}/api/pull-requests/${pr.id}/comments`, {
+      headers: { host },
+    });
+    expect(await fetched.json()).toMatchObject({ comments: [{ target: stored }] });
+    expect(github.getArtifactAttachment).not.toHaveBeenCalled();
+  });
+
   it("limits the viewer to packaged PDF workers and local media blobs", async () => {
     const { get } = setup();
     const response = await get();

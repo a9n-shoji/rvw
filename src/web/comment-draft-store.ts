@@ -1,3 +1,4 @@
+import type { GitHubArtifactSelection } from "../domain/models.js";
 import type { SelectedLineRange } from "@pierre/diffs/react";
 import {
   documentPaneTransitions,
@@ -13,6 +14,7 @@ export interface CommentDraftState {
   markdownComposerOpen: boolean;
   fileComposerOpen: boolean;
   sourceDocumentHash?: string;
+  artifactSelection?: GitHubArtifactSelection;
 }
 
 export interface CommentDraftContext {

@@ -1,10 +1,17 @@
+.document-pane:has(> .github-artifact-viewer) {
+  container-type: size;
+}
 .github-artifact-viewer > [data-pane-find-surface] {
-  padding: 12px clamp(12px, 1.5vw, 24px) 24px;
+  position: relative;
+  padding: 8px clamp(12px, 1.5vw, 24px) 24px;
+}
+.github-artifact-viewer > [data-pane-find-surface]:has(.github-artifact-html--standalone) {
+  padding: 0;
 }
 .github-artifact-markdown {
   width: min(900px, 100%);
   margin-inline: auto;
-  padding: 24px clamp(16px, 4vw, 44px);
+  padding: 14px clamp(16px, 4vw, 44px);
   font-size: 14px;
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -42,9 +49,16 @@
 .github-artifact-html iframe {
   display: block;
   width: 100%;
-  height: max(320px, 68vh);
   background: white;
   color-scheme: light;
+  border: 0;
+}
+.github-artifact-html--standalone iframe {
+  /* Once the title scrolls away, the report fills the pane below the tab strip. */
+  min-height: calc(100cqh - var(--document-tabs-height));
+}
+.github-artifact-markdown .github-artifact-html iframe {
+  height: max(320px, 68vh);
   border: 1px solid var(--line);
   border-radius: 6px;
 }
@@ -83,6 +97,16 @@
   border-color: var(--line-strong);
   color: var(--text);
 }
+.walkthrough-viewer-actions .github-artifact-load {
+  height: 30px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.walkthrough-viewer-actions .github-artifact-load:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .github-artifact-pdf button {
   font-size: 16px;
 }
@@ -113,4 +137,12 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+::highlight(rvw-artifact-left),
+::highlight(rvw-artifact-right) {
+  background-color: rgb(245 172 45 / 40%);
+}
+.github-artifact-viewer .walkthrough-html-comment-composer .artifact-selection-quote {
+  margin: 0 0 8px;
 }

@@ -24,6 +24,7 @@ import type {
   DocumentContent,
   DocumentRef,
   GitHubArtifactDetail,
+  GitHubArtifactSelection,
   GitHubArtifactSummary,
   GitHubPullRequest,
   PullRequest,
@@ -89,6 +90,7 @@ import {
 } from "../shared/constants.js";
 import { findFixedStringMatches, takeSearchResults } from "../domain/search.js";
 import { asRvwError, RvwError, type SerializedRvwError } from "../shared/errors.js";
+import { githubArtifactSelectionSchema } from "../shared/github-artifact-selection.js";
 import {
   canonicalArtifactAttachmentUrl,
   canonicalGitHubAttachmentUrl,
@@ -270,7 +272,12 @@ export interface WalkthroughDeletePreview {
 
 export type CommentTargetRequest =
   | { kind: "pull-request" }
-  | { kind: "github-artifact"; artifactId: string; sourceDocumentHash: string }
+  | {
+      kind: "github-artifact";
+      artifactId: string;
+      sourceDocumentHash: string;
+      selection?: GitHubArtifactSelection | undefined;
+    }
   | {
       kind: "walkthrough";
       walkthroughId: string;
@@ -1660,7 +1667,13 @@ export class RvwService {
           status: 404,
         });
       }
-      return { ...target, artifactName: artifact.name };
+      const { selection, ...identity } = target;
+      if (selection === undefined) return { ...identity, artifactName: artifact.name };
+      const parsed = githubArtifactSelectionSchema.safeParse(selection);
+      if (!parsed.success) {
+        throw new RvwError("INVALID_INPUT", "GitHub Artifactの選択範囲が不正です。");
+      }
+      return { ...identity, artifactName: artifact.name, selection: parsed.data };
     }
     if (target.kind === "walkthrough") {
       const walkthrough = this.database.getWalkthrough(target.walkthroughId);

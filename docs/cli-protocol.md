@@ -216,8 +216,8 @@ Markdown source-range targets remain Walkthrough-only. The target is one of:
 }
 ```
 
-The `comment.githubArtifact` capability supports comments on a whole GitHub PR artifact or
-PR body upload.
+The `comment.githubArtifact` capability covers GitHub PR artifacts and PR body uploads.
+Omit `selection` to comment on the entire document.
 
 ```json
 {
@@ -230,6 +230,16 @@ PR body upload.
 Use an observed ID and hash for that PR. A removed or stale target is rejected.
 `pr-<number>` identifies a GitHub report and `file-<sha256>` identifies a canonical PR upload URL.
 The service supplies `artifactName`. This target does not accept line fields.
+
+Check for `comment.githubArtifactSelection` before creating a selection comment.
+For a text selection, the target also carries an object such as
+`"selection": {"view":"preview","start":6,"quotedText":"passed"}`. The view is `source` for
+HTML source and `preview` for rendered HTML, Markdown and plain text. The start is a zero-based
+UTF-16 offset (0 through 2147483647) in the concatenated text nodes of that view, excluding
+styles, hidden HTML content and nested attachments. The quote is nonblank, contains
+no NUL, and has at most 8192 UTF-16 code units. This is caller-provided text. The viewer checks
+the quote at its recorded position before showing a marker. The service checks the artifact hash
+without rendering the document or downloading an upload.
 
 Omitting both line fields creates a whole-document target and normalizes both values to `null`.
 Supplying only one line, reversing the range, selecting a line outside the document, naming an
@@ -308,7 +318,7 @@ truncation flag is true or the task needs broader context. `availability` has ex
 `exactSource` is `null` for PR, PR-Markdown, GitHub artifact, and Walkthrough targets. PR-Markdown targets contain a
 source document hash and optional quoted text; rvw does not retain the full historical PR body.
 Walkthrough targets include the complete current Walkthrough separately.
-For GitHub artifacts, list and get return the saved ID, name, and hash. The CLI omits report bodies
+For GitHub artifacts, list and get return the saved ID, name, hash and optional selection. The CLI omits report bodies
 and uploaded files. `latestPlacement.outdated` compares the current cached artifact with its target.
 A live PR metadata check does not refresh artifacts.
 
@@ -660,7 +670,7 @@ explicit socket makes the transport unavailable. Both expose `socketPath`, `sock
 `selectedTransport`, `selectedDatabasePath`, `fallbackReason`, and any OS-level `connectionDetails`.
 The non-JSON output shows the same diagnostic fields. The same socket also carries private
 `viewer.open` and `runtime.stop` lifecycle requests for `rvw` / `rvw open` and `rvw stop`.
-They are private operations. Internal socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->11<!-- /rvw-value --> pairs with public Agent
+They are private operations. Internal socket protocol <!-- rvw-value:AGENT_SOCKET_PROTOCOL_VERSION -->12<!-- /rvw-value --> pairs with public Agent
 protocol <!-- rvw-value:PROTOCOL_VERSION -->9<!-- /rvw-value -->. A version mismatch returns `STALE_PROTOCOL` before dispatch.
 Stop a running viewer with the matching CLI's `rvw stop` before upgrading, then start the new
 runtime with `rvw open`.
@@ -815,6 +825,7 @@ comment.edit
 comment.investigationGuard
 comment.codeReferences
 comment.githubArtifact
+comment.githubArtifactSelection
 comment.resolve
 comment.reopen
 pullRequest.sync

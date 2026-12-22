@@ -1,5 +1,21 @@
 # Architecture decisions
 
+## 2026-12-21 — Comment on selected text in GitHub reports and uploads
+
+Keep the report identity and hash check for both whole-document and selection comments. Migration
+032 adds an optional selection to the existing target. The viewer records the view, UTF-16 text
+offset and exact quote so it can distinguish repeated phrases. Only matching text at that offset
+receives a marker. A replaced report retains its original quotes and threads. The server treats the
+quote as user-supplied text and never downloads an attachment to verify it. Socket protocol 12
+prevents earlier clients with strict target schemas from decoding the new field.
+
+A parent document cannot read the selection of an opaque frame. Standalone GitHub HTML now uses
+the same scriptless `allow-same-origin` sandbox as Walkthrough. Sanitization and the frame CSP
+still prohibit scripts, navigation, form submission and external resources. The viewer owns the
+controls and highlights. A file embedded in a Markdown report has no independent position in that
+report's text, so its frame remains opaque. The compact header scrolls with the document and
+holds the source switch for standalone HTML. The tab strip stays visible.
+
 ## 2026-12-19 — Preserve completed replies and validate current evidence on delivery
 
 Retrying a batch used to restore the acknowledgement body. A crash after the comment edit and

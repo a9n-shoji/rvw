@@ -141,7 +141,7 @@ test("keeps agent explanation passive until a human opens a current code referen
   const walkthroughUpdatedAt = initialWalkthroughHeader.locator("time.walkthrough-meta");
   await expect(initialWalkthroughHeader).toContainText("最終更新");
   await expect(walkthroughUpdatedAt).toHaveAttribute("datetime", "2026-08-09T04:24:00.000Z");
-  expect((await initialWalkthroughHeader.boundingBox())?.height).toBe(74);
+  expect((await initialWalkthroughHeader.boundingBox())?.height).toBeLessThanOrEqual(48);
   await expect(page.getByText("Code references", { exact: true })).toHaveCount(0);
   await expect(page.locator(".document-tabs").getByRole("tab")).toHaveCount(2);
   await expect(page.locator(".walkthrough-diagram svg")).toBeVisible();
@@ -249,6 +249,7 @@ test("keeps agent explanation passive until a human opens a current code referen
   const walkthroughHeader = page.locator(
     '.document-pane[data-pane="left"] .walkthrough-viewer-header',
   );
+  await walkthroughHeader.scrollIntoViewIfNeeded();
   const headerBoxes = await Promise.all([
     walkthroughHeader.locator(".walkthrough-viewer-title").boundingBox(),
     walkthroughHeader.locator(".walkthrough-comment-button").boundingBox(),
@@ -1398,6 +1399,7 @@ test("keeps the review scope and reports a broken Walkthrough reference temporar
 
   const notice = page.locator(".walkthrough-reference-notice");
   await expect(notice).toHaveText(`リンク切れ · ${missingPath}`);
+  await expect(notice).toBeInViewport();
   await expect(commitPicker).toHaveAttribute("aria-label", initialCommitSelection!);
   await expect(page.getByRole("tab", { name: missingPath })).toHaveCount(0);
   await expect(page.locator('.document-pane[data-pane="right"]')).toHaveCount(0);

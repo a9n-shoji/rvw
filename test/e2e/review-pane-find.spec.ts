@@ -179,6 +179,21 @@ test("finds rendered text in a walkthrough without searching its viewer controls
   await page.keyboard.press("Control+F");
   const find = leftPane.getByRole("search", { name: "左ペイン内を検索" });
   const input = find.getByRole("textbox", { name: "ペイン内を検索" });
+  const title = leftPane.locator(".walkthrough-viewer-header");
+  const tabs = leftPane.locator(".document-tabs-shell");
+  await expect(find).toBeInViewport();
+  const findTop = () => find.evaluate((widget) => widget.getBoundingClientRect().top);
+  expect(await findTop()).toBeGreaterThanOrEqual(
+    await title.evaluate((header) => header.getBoundingClientRect().bottom),
+  );
+  await leftPane.evaluate((pane) => pane.scrollBy(0, 200));
+  await expect(title).not.toBeInViewport();
+  await expect(tabs).toBeInViewport();
+  await expect(find).toBeInViewport();
+  const gap =
+    (await findTop()) - (await tabs.evaluate((bar) => bar.getBoundingClientRect().bottom));
+  expect(gap).toBeGreaterThanOrEqual(0);
+  expect(gap).toBeLessThanOrEqual(8);
   await input.fill("表示位置は変わりません");
   await expect(find.locator(".pane-find-status")).toHaveText("1/1");
   await expect
